@@ -53,6 +53,12 @@ func testSale(t *testing.T, stock int) uuid.UUID {
 		VALUES ('reservation test', 100, $1, now() - interval '1 minute', now() + interval '1 hour', 'active')
 		RETURNING id`, stock).Scan(&saleID)
 	require.NoError(t, err)
+	rdb := testService.redis.GetClient()
+	pipe := rdb.Pipeline()
+	pipe.Set(context.Background(), fmt.Sprintf("{sale:%s}:available", saleID), stock, 0)
+	pipe.Set(context.Background(), fmt.Sprintf("{sale:%s}:reserved", saleID), 0, 0)
+	_, err = pipe.Exec(context.Background())
+	require.NoError(t, err)
 	return saleID
 }
 
