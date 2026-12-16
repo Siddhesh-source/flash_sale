@@ -1,5 +1,6 @@
 import http from 'k6/http';
 import { check } from 'k6';
+import { sleep } from 'k6';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 import crypto from 'k6/crypto';
 import encoding from 'k6/encoding';
@@ -72,6 +73,7 @@ function token(subject, role) {
 }
 
 export function teardown(data) {
+  sleep(5);
   const probeToken = token(`probe-${uuidv4()}`, 'user');
   const response = http.get(`${BASE_URL}/api/sales/${data.saleID}`, { headers: { Authorization: `Bearer ${probeToken}` } });
   check(response, { 'final sale readable': (r) => r.status === 200 });
