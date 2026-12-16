@@ -131,7 +131,6 @@ func (s *Service) admit(ctx context.Context) {
 			continue
 		}
 		for _, userID := range users {
-			_ = s.redis.ClearQueued(ctx, saleID, userID)
 			challenge := uuid.NewString()
 			total, _ := s.redis.GetClient().ZCard(ctx, fmt.Sprintf("{sale:%s}:waitlist", saleID)).Result()
 			difficulty := int(total / 100)
@@ -153,6 +152,9 @@ func (s *Service) Validate(ctx context.Context, saleID uuid.UUID, userID, token,
 	}
 	if token == "" {
 		if s.redis.IsQueued(ctx, saleID.String(), userID) {
+			return errors.New("admission token required")
+		}
+		if _, err := s.redis.LoadAdmission(ctx, saleID.String(), userID); err == nil {
 			return errors.New("admission token required")
 		}
 		return nil
@@ -179,5 +181,6 @@ func (s *Service) Consume(ctx context.Context, saleID uuid.UUID, userID, token s
 	if !consumed {
 		return errors.New("admission token already used")
 	}
+	_ = s.redis.ClearQueued(ctx, saleID.String(), userID)
 	return nil
 }

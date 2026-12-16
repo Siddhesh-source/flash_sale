@@ -61,6 +61,8 @@ jobs:
       RUNS: ${{ inputs.runs }}
       RESERVE_CONCURRENCY_LIMIT: ${{ inputs.reserve_limit }}
       RESERVE_LATENCY_TARGET_MILLISECONDS: ${{ inputs.reserve_target_ms }}
+      RATE_LIMIT_CAPACITY: 1000
+      RATE_LIMIT_RATE_PER_SEC: 1000
     steps:
       - uses: actions/checkout@v5
 
