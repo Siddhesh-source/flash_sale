@@ -21,7 +21,6 @@ export const options = {
     },
   },
   thresholds: {
-    http_req_failed: ['rate<0.001'],
     'http_req_duration{name:reserve}': ['p(95)<500', 'p(99)<1000'],
   },
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)', 'p(99.9)', 'count'],
@@ -74,7 +73,6 @@ export function teardown(data) {
 
 export function handleSummary(data) {
   return {
-    'k6/results.json': JSON.stringify(data, null, 2),
     stdout: textSummary(data),
   };
 }

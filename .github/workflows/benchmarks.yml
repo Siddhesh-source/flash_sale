@@ -70,6 +70,7 @@ jobs:
           mkdir -p benchmark-results
           for run in 1 2 3; do
             docker run --network host --rm \
+              --user 0:0 \
               -e BASE_URL=http://127.0.0.1:8080 \
               -e JWT_SECRET="$JWT_SECRET" -e RATE="$RATE" -e DURATION="$DURATION" \
               -v "$GITHUB_WORKSPACE/k6:/scripts:ro" \
