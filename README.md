@@ -39,7 +39,7 @@ Stock returns to the pool on exactly three edges (released, expired, failed), ea
 | Schema migrations | ✅ Embedded goose migrations, applied on startup |
 | Graceful shutdown | ✅ One context cancels every background worker on SIGINT/SIGTERM |
 | WebSocket hub | ✅ Room and per-user fan-out, covered by tests including a goroutine-leak check |
-| Reserve, confirm, release (HTTP) | ⚠️ The API still uses the old code path; it moves onto the new store next |
+| Reserve, confirm, release (HTTP) | ✅ Redis state transitions plus idempotent Postgres transitions; real Redis/Postgres regression tests |
 | Expiry, reconciliation | ⚠️ Known overselling bugs (C3, C5). Rebuilt in phase 4 |
 | Auth | ⚠️ None yet: callers pass `user_id` themselves. Added in phase 5 |
 
@@ -55,6 +55,21 @@ make run                 # API on http://localhost:8080 (run from the repo root)
 
 `GET /healthz` returns `503` while startup reconciliation runs, then `200`.
 
+### Reserve and confirm with curl
+
+Create a sale whose window is open, activate it, reserve one unit, then confirm the returned reservation:
+
+```bash
+SALE=$(curl -s -X POST http://localhost:8080/api/sales -H 'Content-Type: application/json' -d '{"name":"Demo","price_cents":4999,"total_stock":1,"start_time":"2026-01-01T00:00:00Z","end_time":"2030-01-01T00:00:00Z"}')
+SALE_ID=$(printf '%s' "$SALE" | jq -r .id)
+curl -i -X PATCH "http://localhost:8080/api/sales/$SALE_ID/status" -H 'Content-Type: application/json' -d '{"status":"active"}'
+RESERVATION=$(curl -s -X POST "http://localhost:8080/api/sales/$SALE_ID/reservations" -H 'X-User-ID: demo-user' -H 'Idempotency-Key: demo-1')
+RESERVATION_ID=$(printf '%s' "$RESERVATION" | jq -r .id)
+curl -i -X POST "http://localhost:8080/api/reservations/$RESERVATION_ID/confirm"
+```
+
+`X-User-ID` is temporary demo identity and is replaced by JWT authentication in phase 5.
+
 | Service | URL |
 |---|---|
 | API | http://localhost:8080 |
@@ -64,15 +79,15 @@ make run                 # API on http://localhost:8080 (run from the repo root)
 
 ## API (as currently implemented)
 
-This documents today's routes. Phase 5 replaces caller-supplied `user_id` with authentication and adds an OpenAPI contract.
+This documents today's routes. Phase 5 replaces the temporary caller-supplied identity header with authentication and adds an OpenAPI contract.
 
 | Method and path | Body / query | Success |
 |---|---|---|
 | `POST /api/sales` | `{"name", "price_cents", "total_stock", "start_time", "end_time"}` | `201` sale |
 | `GET /api/sales/{id}` | | `200` sale with `stats` (`available`, `reserved`, `total`) |
 | `PATCH /api/sales/{id}/status` | `{"status"}` | `204` |
-| `POST /api/sales/{id}/reserve` | `{"user_id", "item_id"}` (UUIDs), optional `Idempotency-Key` header | `201` reservation; `409` sold out; `429` rate limited |
-| `POST /api/reservations/{id}/confirm` | optional `Idempotency-Key` header | `200` order |
+| `POST /api/sales/{id}/reservations` | `X-User-ID` and optional `Idempotency-Key` headers | `201` reservation; `409` sold out or limit; `429` rate limited |
+| `POST /api/reservations/{id}/confirm` | | `200` order |
 | `DELETE /api/reservations/{id}` | | `204` |
 | `POST /api/sales/{id}/waitlist` | `{"user_id"}` | `201` `{"position"}`; `409` if stock is available or already queued |
 | `GET /api/sales/{id}/waitlist/position?user_id=` | | `200` `{"position"}` |
@@ -94,7 +109,7 @@ Environment variables (defaults in brackets):
 | `RATE_LIMIT_CAPACITY` [`10`], `RATE_LIMIT_RATE_PER_SEC` [`2`] | Per-caller token bucket |
 | `RECONCILIATION_INTERVAL_SECONDS` [`60`] | Redis/Postgres reconciliation interval |
 | `OTLP_ENDPOINT` [`localhost:4317`], `APP_ENV` [`development`] | Tracing |
-| `TEST_DATABASE_URL` (tests only) | Postgres for the store tests; they skip when it is unset |
+| `TEST_DATABASE_URL`, `TEST_REDIS_URL` (tests only) | Postgres and Redis for integration tests; they skip when either is unset |
 
 ## Development
 

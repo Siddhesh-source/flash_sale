@@ -103,3 +103,19 @@ Date: 2026-12-16 · Phase: 2 · Status: accepted
 Options: (A) testcontainers in every test run; (B) a database given by `TEST_DATABASE_URL`, skipped when unset; CI provides it as a service container.
 Decision: B.
 Why: no Docker needed to run them locally, fast, and CI always runs them. Testcontainers stays for the fault-injection suite, where the test must control the containers.
+
+## D-016: Reserve in Redis first and confirm in Postgres first
+Date: 2026-12-16 · Phase: 3 · Status: accepted
+Context: reserve needs cheap admission, while Postgres owns the final stock invariant.
+Options: Redis first for both transitions; Postgres first for both; Redis first for reserve with compensation and Postgres first for confirm.
+Decision: C.
+Why: a failed hold can be reversed by one reservation-specific compensation script; a failed confirm must not return stock while Postgres still says the hold is reserved.
+Consequences: confirm can temporarily leave Redis stale when Redis fails, so phase 4 reconciliation must repair it.
+
+## D-017: Keep reservation identity and limits inside the Redis reserve script
+Date: 2026-12-16 · Phase: 3 · Status: accepted
+Context: Go check-then-act logic caused duplicate holds and allowed one user to take all stock.
+Options: Go checks; Postgres-only checks; one Lua admission script with idempotency and a per-user set.
+Decision: C.
+Why: the check and counter mutation are one Redis operation, and every transition is keyed to the reservation hash.
+Consequences: Redis is a gate, not the source of truth; Postgres still rejects an invalid hold.

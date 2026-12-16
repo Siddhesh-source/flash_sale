@@ -36,18 +36,18 @@ const (
 )
 
 type Reservation struct {
-	ID        uuid.UUID
-	SaleID    uuid.UUID
-	UserID    string
-	Status    string
-	ExpiresAt time.Time
+	ID        uuid.UUID `json:"id"`
+	SaleID    uuid.UUID `json:"sale_id"`
+	UserID    string    `json:"user_id"`
+	Status    string    `json:"status"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type Order struct {
-	ID            uuid.UUID
-	ReservationID uuid.UUID
-	AmountCents   int64
-	Status        string
+	ID            uuid.UUID `json:"id"`
+	ReservationID uuid.UUID `json:"reservation_id"`
+	AmountCents   int64     `json:"amount_cents"`
+	Status        string    `json:"status"`
 }
 
 type Store struct {
@@ -59,7 +59,11 @@ func New(db *pgxpool.Pool) *Store { return &Store{db: db} }
 // HoldStock takes one unit of stock for userID and creates a reservation that
 // expires after ttl. With a non-empty idempotencyKey, repeating the call
 // returns the original reservation instead of holding more stock.
-func (s *Store) HoldStock(ctx context.Context, saleID uuid.UUID, userID, idempotencyKey string, ttl time.Duration) (Reservation, error) {
+func (s *Store) HoldStock(ctx context.Context, saleID uuid.UUID, userID, idempotencyKey string, ttl time.Duration, reservationIDs ...uuid.UUID) (Reservation, error) {
+	reservationID := uuid.New()
+	if len(reservationIDs) > 0 {
+		reservationID = reservationIDs[0]
+	}
 	if idempotencyKey != "" {
 		if r, err := s.reservationByKey(ctx, saleID, userID, idempotencyKey); !errors.Is(err, ErrNotFound) {
 			return r, err
@@ -76,12 +80,12 @@ func (s *Store) HoldStock(ctx context.Context, saleID uuid.UUID, userID, idempot
 			  AND held + sold < total_stock
 			RETURNING id
 		)
-		INSERT INTO reservations (sale_id, user_id, expires_at, idempotency_key)
-		SELECT id, $2, now() + make_interval(secs => $3), NULLIF($4, '') FROM s
+		INSERT INTO reservations (id, sale_id, user_id, expires_at, idempotency_key)
+		SELECT $2, id, $3, now() + make_interval(secs => $4), NULLIF($5, '') FROM s
 		RETURNING id, sale_id, user_id, status, expires_at`
 
 	var r Reservation
-	err := s.db.QueryRow(ctx, q, saleID, userID, ttl.Seconds(), idempotencyKey).
+	err := s.db.QueryRow(ctx, q, saleID, reservationID, userID, ttl.Seconds(), idempotencyKey).
 		Scan(&r.ID, &r.SaleID, &r.UserID, &r.Status, &r.ExpiresAt)
 	switch {
 	case err == nil:

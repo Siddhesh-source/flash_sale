@@ -1,0 +1,148 @@
+package reservation
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/Siddhesh-source/flash-sale/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/store"
+	"github.com/Siddhesh-source/flash-sale/migrations"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/stretchr/testify/require"
+)
+
+var testService *Service
+var testDB *pgxpool.Pool
+
+func TestMain(m *testing.M) {
+	databaseURL, redisURL := os.Getenv("TEST_DATABASE_URL"), os.Getenv("TEST_REDIS_URL")
+	if databaseURL == "" || redisURL == "" {
+		fmt.Println("reservation: TEST_DATABASE_URL and TEST_REDIS_URL not set, skipping integration tests")
+		os.Exit(0)
+	}
+	ctx := context.Background()
+	var err error
+	testDB, err = pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		panic(err)
+	}
+	if err := migrations.Up(ctx, stdlib.OpenDBFromPool(testDB)); err != nil {
+		panic(err)
+	}
+	client, err := redis.NewClient(redisURL)
+	if err != nil {
+		panic(err)
+	}
+	testService = NewService(client, testDB, 600)
+	code := m.Run()
+	client.Close()
+	testDB.Close()
+	os.Exit(code)
+}
+
+func testSale(t *testing.T, stock int) uuid.UUID {
+	t.Helper()
+	var saleID uuid.UUID
+	err := testDB.QueryRow(context.Background(), `
+		INSERT INTO sales (name, price_cents, total_stock, starts_at, ends_at, status)
+		VALUES ('reservation test', 100, $1, now() - interval '1 minute', now() + interval '1 hour', 'active')
+		RETURNING id`, stock).Scan(&saleID)
+	require.NoError(t, err)
+	return saleID
+}
+
+func redisCounts(t *testing.T, saleID uuid.UUID) (available, reserved int) {
+	t.Helper()
+	rdb := testService.redis.GetClient()
+	available, _ = rdb.Get(context.Background(), fmt.Sprintf("{sale:%s}:available", saleID)).Int()
+	reserved, _ = rdb.Get(context.Background(), fmt.Sprintf("{sale:%s}:reserved", saleID)).Int()
+	return
+}
+
+func TestC1_ConfirmFailureDoesNotDoubleRelease(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "c1-user", saleID, "c1")
+	require.NoError(t, err)
+	_, err = testDB.Exec(context.Background(), `UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1`, reservation.ID)
+	require.NoError(t, err)
+	_, err = testService.Confirm(context.Background(), reservation.ID)
+	require.ErrorIs(t, err, store.ErrWrongState)
+	state, err := testService.redis.GetClient().HGet(context.Background(), fmt.Sprintf("{sale:%s}:res:%s", saleID, reservation.ID), "state").Result()
+	require.NoError(t, err)
+	require.Equal(t, "reserved", state)
+	available, reserved := redisCounts(t, saleID)
+	require.Equal(t, 0, available)
+	require.Equal(t, 1, reserved)
+}
+
+func TestC2_ConcurrentConfirmCreatesOneOrder(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "c2-user", saleID, "c2")
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	orders := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := testService.Confirm(context.Background(), reservation.ID)
+			orders <- err
+		}()
+	}
+	wg.Wait()
+	close(orders)
+	for err := range orders {
+		require.NoError(t, err)
+	}
+	var count int
+	require.NoError(t, testDB.QueryRow(context.Background(), `SELECT count(*) FROM orders WHERE reservation_id = $1`, reservation.ID).Scan(&count))
+	require.Equal(t, 1, count)
+}
+
+func TestC4_ConcurrentReleaseReturnsStockOnce(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "c4-user", saleID, "c4")
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); results <- testService.Release(context.Background(), reservation.ID) }()
+	}
+	wg.Wait()
+	close(results)
+	for err := range results {
+		require.NoError(t, err)
+	}
+	available, reserved := redisCounts(t, saleID)
+	require.Equal(t, 1, available)
+	require.Equal(t, 0, reserved)
+}
+
+func TestC6_IdempotencyIsAtomic(t *testing.T) {
+	saleID := testSale(t, 1)
+	first, err := testService.Reserve(context.Background(), "c6-user", saleID, "same-key")
+	require.NoError(t, err)
+	second, err := testService.Reserve(context.Background(), "c6-user", saleID, "same-key")
+	require.NoError(t, err)
+	require.Equal(t, first.ID, second.ID)
+	var count int
+	require.NoError(t, testDB.QueryRow(context.Background(), `SELECT count(*) FROM reservations WHERE sale_id = $1`, saleID).Scan(&count))
+	require.Equal(t, 1, count)
+}
+
+func TestC7_PerUserLimitIsAtomic(t *testing.T) {
+	saleID := testSale(t, 2)
+	_, err := testService.Reserve(context.Background(), "c7-user", saleID, "first")
+	require.NoError(t, err)
+	_, err = testService.Reserve(context.Background(), "c7-user", saleID, "second")
+	require.ErrorIs(t, err, store.ErrAlreadyHolding)
+	available, reserved := redisCounts(t, saleID)
+	require.Equal(t, 1, available)
+	require.Equal(t, 1, reserved)
+}

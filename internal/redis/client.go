@@ -2,216 +2,118 @@ package redis
 
 import (
 	"context"
+	"embed"
 	"fmt"
-	"os"
-	"path/filepath"
+	"time"
 
 	"github.com/redis/go-redis/v9"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 )
 
-var tracer = otel.Tracer("flash-sale/redis")
+//go:embed scripts/*.lua
+var scripts embed.FS
 
 type Client struct {
-	rdb                *redis.Client
-	reserveSHA         string
-	releaseSHA         string
-	confirmSHA         string
-	waitlistJoinSHA    string
-	waitlistPromoteSHA string
+	rdb                                                           *redis.Client
+	reserveScript, confirmScript, releaseScript, compensateScript *redis.Script
+	waitlistJoinScript, waitlistPromoteScript                     *redis.Script
 }
 
 func NewClient(redisURL string) (*Client, error) {
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse redis URL: %w", err)
+		return nil, fmt.Errorf("parse redis URL: %w", err)
 	}
-
 	rdb := redis.NewClient(opts)
-
-	ctx := context.Background()
-	if err := rdb.Ping(ctx).Err(); err != nil {
-		return nil, fmt.Errorf("failed to connect to redis: %w", err)
+	if err := rdb.Ping(context.Background()).Err(); err != nil {
+		return nil, fmt.Errorf("connect redis: %w", err)
 	}
-
+	load := func(name string) (*redis.Script, error) {
+		body, err := scripts.ReadFile("scripts/" + name)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", name, err)
+		}
+		return redis.NewScript(string(body)), nil
+	}
 	client := &Client{rdb: rdb}
-
-	if err := client.loadScripts(ctx); err != nil {
-		return nil, fmt.Errorf("failed to load lua scripts: %w", err)
+	if client.reserveScript, err = load("reserve.lua"); err != nil {
+		return nil, err
 	}
-
+	if client.confirmScript, err = load("confirm.lua"); err != nil {
+		return nil, err
+	}
+	if client.releaseScript, err = load("release.lua"); err != nil {
+		return nil, err
+	}
+	if client.compensateScript, err = load("compensate.lua"); err != nil {
+		return nil, err
+	}
+	if client.waitlistJoinScript, err = load("waitlist_join.lua"); err != nil {
+		return nil, err
+	}
+	if client.waitlistPromoteScript, err = load("waitlist_promote.lua"); err != nil {
+		return nil, err
+	}
 	return client, nil
 }
 
-func (c *Client) loadScripts(ctx context.Context) error {
-	scriptsDir := "internal/redis/scripts"
+func saleKey(saleID, suffix string) string { return fmt.Sprintf("{sale:%s}:%s", saleID, suffix) }
 
-	reserveScript, err := os.ReadFile(filepath.Join(scriptsDir, "reserve.lua"))
+// Reserve returns 1 for a new hold, 2 for an idempotent replay, -1 for sold out,
+// and -2 when the user already has an active reservation.
+func (c *Client) Reserve(ctx context.Context, saleID, reservationID, userID, idempotencyKey string, ttl time.Duration) (int64, string, error) {
+	result, err := c.reserveScript.Run(ctx, c.rdb, []string{
+		saleKey(saleID, "available"), saleKey(saleID, "reserved"), saleKey(saleID, "res:"+reservationID),
+		saleKey(saleID, "idem:"+userID+":"+idempotencyKey), saleKey(saleID, "user:"+userID), saleKey(saleID, "expiry"),
+	}, userID, reservationID, idempotencyKey, int64(ttl/time.Second), time.Now().Add(ttl).Unix()).Result()
 	if err != nil {
-		return fmt.Errorf("failed to read reserve.lua: %w", err)
+		return 0, "", fmt.Errorf("reserve script: %w", err)
 	}
-	releaseScript, err := os.ReadFile(filepath.Join(scriptsDir, "release.lua"))
-	if err != nil {
-		return fmt.Errorf("failed to read release.lua: %w", err)
+	values, ok := result.([]interface{})
+	if !ok || len(values) == 0 {
+		return 0, "", fmt.Errorf("reserve script returned %T", result)
 	}
-	confirmScript, err := os.ReadFile(filepath.Join(scriptsDir, "confirm.lua"))
-	if err != nil {
-		return fmt.Errorf("failed to read confirm.lua: %w", err)
+	code, ok := values[0].(int64)
+	if !ok {
+		return 0, "", fmt.Errorf("reserve script returned invalid code")
 	}
-	waitlistJoinScript, err := os.ReadFile(filepath.Join(scriptsDir, "waitlist_join.lua"))
-	if err != nil {
-		return fmt.Errorf("failed to read waitlist_join.lua: %w", err)
+	if len(values) > 1 {
+		if id, ok := values[1].(string); ok {
+			return code, id, nil
+		}
 	}
-	waitlistPromoteScript, err := os.ReadFile(filepath.Join(scriptsDir, "waitlist_promote.lua"))
-	if err != nil {
-		return fmt.Errorf("failed to read waitlist_promote.lua: %w", err)
-	}
-
-	if c.reserveSHA, err = c.rdb.ScriptLoad(ctx, string(reserveScript)).Result(); err != nil {
-		return fmt.Errorf("failed to load reserve script: %w", err)
-	}
-	if c.releaseSHA, err = c.rdb.ScriptLoad(ctx, string(releaseScript)).Result(); err != nil {
-		return fmt.Errorf("failed to load release script: %w", err)
-	}
-	if c.confirmSHA, err = c.rdb.ScriptLoad(ctx, string(confirmScript)).Result(); err != nil {
-		return fmt.Errorf("failed to load confirm script: %w", err)
-	}
-	if c.waitlistJoinSHA, err = c.rdb.ScriptLoad(ctx, string(waitlistJoinScript)).Result(); err != nil {
-		return fmt.Errorf("failed to load waitlist_join script: %w", err)
-	}
-	if c.waitlistPromoteSHA, err = c.rdb.ScriptLoad(ctx, string(waitlistPromoteScript)).Result(); err != nil {
-		return fmt.Errorf("failed to load waitlist_promote script: %w", err)
-	}
-	return nil
+	return code, reservationID, nil
 }
 
-// Reserve atomically decrements available and increments reserved stock.
-// Returns 1 on success, -1 if sold out.
-func (c *Client) Reserve(ctx context.Context, saleID string) (int64, error) {
-	ctx, span := tracer.Start(ctx, "redis.reserve_lua")
-	defer span.End()
-
-	availableKey := fmt.Sprintf("sale:%s:available", saleID)
-	reservedKey := fmt.Sprintf("sale:%s:reserved", saleID)
-	span.SetAttributes(
-		attribute.String("redis.key", availableKey),
-		attribute.String("sale_id", saleID),
-	)
-
-	result, err := c.rdb.EvalSha(ctx, c.reserveSHA, []string{availableKey, reservedKey}).Result()
+func (c *Client) Confirm(ctx context.Context, saleID, reservationID, userID string) (int64, error) {
+	result, err := c.confirmScript.Run(ctx, c.rdb, []string{saleKey(saleID, "reserved"), saleKey(saleID, "res:"+reservationID), saleKey(saleID, "user:"+userID)}, reservationID, userID).Int64()
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return 0, fmt.Errorf("reserve script failed: %w", err)
+		return 0, fmt.Errorf("confirm script: %w", err)
 	}
-
-	v := result.(int64)
-	span.SetAttributes(attribute.Int64("redis.result", v))
-	return v, nil
+	return result, nil
 }
 
-// Release atomically increments available and decrements reserved stock.
-func (c *Client) Release(ctx context.Context, saleID string) error {
-	ctx, span := tracer.Start(ctx, "redis.release_lua")
-	defer span.End()
-
-	availableKey := fmt.Sprintf("sale:%s:available", saleID)
-	reservedKey := fmt.Sprintf("sale:%s:reserved", saleID)
-	span.SetAttributes(
-		attribute.String("redis.key", availableKey),
-		attribute.String("sale_id", saleID),
-	)
-
-	_, err := c.rdb.EvalSha(ctx, c.releaseSHA, []string{availableKey, reservedKey}).Result()
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return fmt.Errorf("release script failed: %w", err)
-	}
-	return nil
+func (c *Client) Release(ctx context.Context, saleID, reservationID, userID string) (int64, error) {
+	return c.transition(ctx, c.releaseScript, saleID, reservationID, userID, "release")
+}
+func (c *Client) Compensate(ctx context.Context, saleID, reservationID, userID string) (int64, error) {
+	return c.transition(ctx, c.compensateScript, saleID, reservationID, userID, "compensate")
 }
 
-// Confirm atomically decrements reserved stock (item sold).
-func (c *Client) Confirm(ctx context.Context, saleID string) (int64, error) {
-	ctx, span := tracer.Start(ctx, "redis.confirm_lua")
-	defer span.End()
-
-	reservedKey := fmt.Sprintf("sale:%s:reserved", saleID)
-	availableKey := fmt.Sprintf("sale:%s:available", saleID)
-	metaKey := fmt.Sprintf("sale:%s:meta", saleID)
-	span.SetAttributes(
-		attribute.String("redis.key", reservedKey),
-		attribute.String("sale_id", saleID),
-	)
-
-	result, err := c.rdb.EvalSha(ctx, c.confirmSHA, []string{reservedKey, availableKey, metaKey}).Result()
+func (c *Client) transition(ctx context.Context, script *redis.Script, saleID, reservationID, userID, name string) (int64, error) {
+	result, err := script.Run(ctx, c.rdb, []string{saleKey(saleID, "available"), saleKey(saleID, "reserved"), saleKey(saleID, "res:"+reservationID), saleKey(saleID, "user:"+userID)}, reservationID, userID).Int64()
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return 0, fmt.Errorf("confirm script failed: %w", err)
+		return 0, fmt.Errorf("%s script: %w", name, err)
 	}
-
-	v := result.(int64)
-	span.SetAttributes(attribute.Int64("redis.result", v))
-	return v, nil
+	return result, nil
 }
 
-// WaitlistJoin adds a user to the waitlist if stock is unavailable.
 func (c *Client) WaitlistJoin(ctx context.Context, saleID, userID string, timestamp int64) (int64, error) {
-	ctx, span := tracer.Start(ctx, "redis.waitlist_join_lua")
-	defer span.End()
-
-	availableKey := fmt.Sprintf("sale:%s:available", saleID)
-	waitlistKey := fmt.Sprintf("sale:%s:waitlist", saleID)
-	span.SetAttributes(
-		attribute.String("redis.key", waitlistKey),
-		attribute.String("sale_id", saleID),
-		attribute.String("user_id", userID),
-	)
-
-	result, err := c.rdb.EvalSha(ctx, c.waitlistJoinSHA, []string{availableKey, waitlistKey}, userID, timestamp).Result()
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return 0, fmt.Errorf("waitlist_join script failed: %w", err)
-	}
-
-	v := result.(int64)
-	span.SetAttributes(attribute.Int64("redis.result", v))
-	return v, nil
+	return c.waitlistJoinScript.Run(ctx, c.rdb, []string{saleKey(saleID, "available"), saleKey(saleID, "waitlist")}, userID, timestamp).Int64()
 }
 
-// WaitlistPromote pops the next user from the waitlist and reserves stock for them.
 func (c *Client) WaitlistPromote(ctx context.Context, saleID string) (string, error) {
-	ctx, span := tracer.Start(ctx, "redis.waitlist_promote_lua")
-	defer span.End()
-
-	waitlistKey := fmt.Sprintf("sale:%s:waitlist", saleID)
-	availableKey := fmt.Sprintf("sale:%s:available", saleID)
-	reservedKey := fmt.Sprintf("sale:%s:reserved", saleID)
-	span.SetAttributes(
-		attribute.String("redis.key", waitlistKey),
-		attribute.String("sale_id", saleID),
-	)
-
-	result, err := c.rdb.EvalSha(ctx, c.waitlistPromoteSHA, []string{waitlistKey, availableKey, reservedKey}).Result()
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return "", fmt.Errorf("waitlist_promote script failed: %w", err)
-	}
-
-	promoted := result.(string)
-	span.SetAttributes(attribute.String("promoted_user_id", promoted))
-	return promoted, nil
+	return c.waitlistPromoteScript.Run(ctx, c.rdb, []string{saleKey(saleID, "waitlist"), saleKey(saleID, "available"), saleKey(saleID, "reserved")}).Text()
 }
 
-func (c *Client) GetClient() *redis.Client {
-	return c.rdb
-}
-
-func (c *Client) Close() error {
-	return c.rdb.Close()
-}
+func (c *Client) GetClient() *redis.Client { return c.rdb }
+func (c *Client) Close() error             { return c.rdb.Close() }

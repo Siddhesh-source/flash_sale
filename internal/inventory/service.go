@@ -38,9 +38,9 @@ func (s *Service) CreateSale(ctx context.Context, sale *models.Sale) error {
 	}
 
 	rdb := s.redis.GetClient()
-	availableKey := fmt.Sprintf("sale:%s:available", sale.ID)
-	reservedKey := fmt.Sprintf("sale:%s:reserved", sale.ID)
-	metaKey := fmt.Sprintf("sale:%s:meta", sale.ID)
+	availableKey := fmt.Sprintf("{sale:%s}:available", sale.ID)
+	reservedKey := fmt.Sprintf("{sale:%s}:reserved", sale.ID)
+	metaKey := fmt.Sprintf("{sale:%s}:meta", sale.ID)
 
 	pipe := rdb.Pipeline()
 	pipe.Set(ctx, availableKey, sale.TotalStock, 0)
@@ -71,8 +71,8 @@ func (s *Service) GetSale(ctx context.Context, saleID uuid.UUID) (*models.Sale, 
 	}
 
 	rdb := s.redis.GetClient()
-	availableKey := fmt.Sprintf("sale:%s:available", saleID)
-	reservedKey := fmt.Sprintf("sale:%s:reserved", saleID)
+	availableKey := fmt.Sprintf("{sale:%s}:available", saleID)
+	reservedKey := fmt.Sprintf("{sale:%s}:reserved", saleID)
 
 	available, err := rdb.Get(ctx, availableKey).Int()
 	if err != nil {
@@ -101,7 +101,7 @@ func (s *Service) UpdateSaleStatus(ctx context.Context, saleID uuid.UUID, status
 	}
 
 	rdb := s.redis.GetClient()
-	metaKey := fmt.Sprintf("sale:%s:meta", saleID)
+	metaKey := fmt.Sprintf("{sale:%s}:meta", saleID)
 	err = rdb.HSet(ctx, metaKey, "status", string(status)).Err()
 	if err != nil {
 		return fmt.Errorf("failed to update redis status: %w", err)

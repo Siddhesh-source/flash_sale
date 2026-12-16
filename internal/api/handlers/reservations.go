@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -19,11 +21,6 @@ func NewReservationsHandler(reservationService *reservation.Service) *Reservatio
 	}
 }
 
-type ReserveRequest struct {
-	UserID uuid.UUID `json:"user_id"`
-	ItemID uuid.UUID `json:"item_id"`
-}
-
 func (h *ReservationsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
@@ -32,21 +29,21 @@ func (h *ReservationsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req ReserveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	userID := r.Header.Get("X-User-ID") // TODO(phase5): derive identity from JWT.
+	if userID == "" {
+		http.Error(w, "X-User-ID is required", http.StatusBadRequest)
 		return
 	}
 
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 
-	reservation, err := h.reservationService.Reserve(r.Context(), req.UserID, saleID, req.ItemID, idempotencyKey)
+	reservation, err := h.reservationService.Reserve(r.Context(), userID, saleID, idempotencyKey)
 	if err != nil {
-		if err.Error() == "sold out" {
-			http.Error(w, "Sold out", http.StatusConflict)
-			return
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrSoldOut) || errors.Is(err, store.ErrAlreadyHolding) {
+			status = http.StatusConflict
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), status)
 		return
 	}
 
@@ -63,9 +60,7 @@ func (h *ReservationsHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	idempotencyKey := r.Header.Get("Idempotency-Key")
-
-	order, err := h.reservationService.Confirm(r.Context(), reservationID, idempotencyKey)
+	order, err := h.reservationService.Confirm(r.Context(), reservationID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

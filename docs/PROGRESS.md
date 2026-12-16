@@ -1,13 +1,13 @@
 # Progress
 
-Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (not started). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
 | 0 | Audit and plan | Done (2026-12-16) | Audit in `docs/OVERHAUL.md` §2; docs, prompts and blog plan written |
 | 1 | Honest and green | Done (2026-12-16) | Builds; vet and lint clean; unit tests pass under `-race` in CI; README claims removed; dead code deleted |
 | 2 | Data model and Postgres invariant | Done (2026-12-16) | New schema (goose, on startup); `internal/store` with idempotent transitions; 7 tests against real Postgres, in CI too |
-| 3 | Redis gate and reserve/confirm/release | Not started | |
+| 3 | Redis gate and reserve/confirm/release | Done (2026-12-16) | Embedded one-transition Lua scripts, store-backed ordering, HTTP flow and real Redis/Postgres regression tests |
 | 4 | Expiry, reconciler, outbox, payment saga | Not started | |
 | 5 | Identity and API contract | Not started | |
 | 6 | Proof suite | Not started | |
@@ -30,14 +30,14 @@ Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (not
 
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
-- **Phase 3:** Lua scripts are read from `internal/redis/scripts` relative to the working directory, so the server only starts from the repo root. Embed them with `embed` when the scripts are rewritten.
-- **Phase 3:** `reservation`, `queue`, `recovery`, `worker` and `handlers/orders` still use the old schema (`item_id`, `amount`, `start_time`) and fail at runtime. Rewire them onto `internal/store`.
-- **Phase 3:** integration tests (`-tags integration`) target the old flow and can't pass (FKs to `users`/`sale_items`). Replace them with the named regression tests, then delete the old ones.
+- **Later:** Expiry sweeping, Redis reconciliation and order lookup return in phase 4 after the reserve/confirm/release path is proven.
 - **Phase 5:** errors still return `err.Error()` to clients in several handlers; replace with RFC 9457 problems.
 - **Phase 6:** chaos tests (`-tags chaos`) have lint findings (unchecked errors, an unused helper); rewrite them as part of the proof suite.
 - **Phase 6:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 
 ## Log
+
+- **2026-12-16, phase 3:** Rewired reserve, confirm and release onto `internal/store`. Redis now embeds one atomic script per transition; reserve owns idempotency and the one-active-hold user limit, compensates once when Postgres rejects a hold, and confirm writes Postgres before Redis. Added C1, C2, C4, C6 and C7 regression tests using real services. Deleted the old expiry, reconciler and order paths until their phase arrives.
 
 - **2026-12-16, phase 2:** Replaced the three old migrations with one goose migration (embedded, applied on startup): `sales` with `held`/`sold` and `CHECK (held + sold <= total_stock)`, `reservations` (text `user_id`, no FKs to users/items), `orders` (unique `reservation_id`, cents), `outbox`, append-only `audit_log`. New `internal/store`: `HoldStock`, `ConfirmReservation`, `ReleaseReservation`, `ExpireReservation`, each one SQL statement. Tests against real Postgres: the CHECK rejects oversells directly; 1,000 concurrent holds on 100 units leave exactly 100 held; every transition is safe to repeat; confirm after the deadline fails. CI gained a Postgres service. Upgraded testcontainers so its Docker client builds alongside goose's dependencies.
 

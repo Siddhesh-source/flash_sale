@@ -13,17 +13,13 @@ import (
 
 	"github.com/Siddhesh-source/flash-sale/internal/api"
 	"github.com/Siddhesh-source/flash-sale/internal/config"
-	"github.com/Siddhesh-source/flash-sale/internal/events"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
-	"github.com/Siddhesh-source/flash-sale/internal/queue"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
-	"github.com/Siddhesh-source/flash-sale/internal/recovery"
 	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/Siddhesh-source/flash-sale/internal/telemetry"
 	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
-	"github.com/Siddhesh-source/flash-sale/internal/worker"
 	"github.com/Siddhesh-source/flash-sale/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -75,10 +71,6 @@ func run() error {
 		return err
 	}
 
-	log.Println("running startup reconciliation")
-	if err := recovery.ReconcileOnStartup(ctx, db, redisClient.GetClient()); err != nil {
-		return fmt.Errorf("startup reconciliation: %w", err)
-	}
 	api.SetReconciliationComplete()
 
 	rateLimiter, err := ratelimit.NewLimiter(redisClient.GetClient(), cfg.RateLimitCapacity, cfg.RateLimitRatePerSec)
@@ -86,20 +78,12 @@ func run() error {
 		return fmt.Errorf("rate limiter: %w", err)
 	}
 
-	go worker.StartReconciliationWorker(ctx, db, redisClient.GetClient(), time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
-
-	publisher := events.NewPublisher(redisClient.GetClient())
 	inventoryService := inventory.NewService(redisClient, db)
-	reservationService := reservation.NewService(redisClient, db, cfg.ReservationTTLSeconds, publisher)
+	reservationService := reservation.NewService(redisClient, db, cfg.ReservationTTLSeconds)
 	waitlistService := waitlist.NewService(redisClient)
 
 	hub := ws.NewHub()
 	go hub.Run(ctx)
-
-	expiryHandler := queue.NewExpiryHandler(redisClient, db, cfg.ReservationTTLSeconds, publisher)
-	if err := expiryHandler.Start(ctx); err != nil {
-		return fmt.Errorf("expiry handler: %w", err)
-	}
 
 	// Fan out Redis pub/sub events to WebSocket clients. Channels look like
 	// "sale:<id>:pubsub" (everyone watching a sale) and "user:<id>:events" (one user).
@@ -107,7 +91,7 @@ func run() error {
 	go fanOut(ctx, redisClient, "user:*:events", hub.PublishToUser)
 
 	wsHandler := ws.NewHandler(hub, inventoryService)
-	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, db, rateLimiter)
+	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, rateLimiter)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.ServerPort,

@@ -166,6 +166,8 @@ sequenceDiagram
 
 ### Field notes
 
+- *2026-12-16, phase 3, Post 1:* C1 came from confirming in Redis and then compensating with an unconditional release after Postgres failed; the fix confirms Postgres first and leaves Redis untouched on that failure. C2 came from a plain status read followed by an unguarded update; the store's conditional transition makes concurrent confirms converge on one order. C4 was an unconditional Redis release; the release script checks the reservation hash state before returning stock. C6 was check-then-act idempotency; `SET`/lookup and the reserve mutation now happen in one Lua script. C7 had no per-user limit; the same script checks a user set before decrementing stock. The common lesson is that each bug crossed a state transition without owning it atomically.
+
 - *2026-12-16, audit:* found while cloning to plan the overhaul. The repo didn't even compile: `go.mod` asked for a module version that can't exist, and CI had failed on every run. The README still listed chaos-test "results". Lesson for the intro of Post 4: a claim is only as good as the test that could have refuted it.
 - *2026-12-16, phase 1:* Getting it to compile took two dependency fixes and five type errors. Then the first test that had ever run failed: not on behaviour, but on **goleak**: the WebSocket hub's goroutine could never stop, because nothing in the service had a shutdown path. The linter found 31 ignored errors, and several were the compensation calls on the C1 path: when "undo" failed, nobody would ever have known. Paragraph idea for Post 1: *silent failure is how overselling hides*: the bug and the missing log line are the same bug. Diagram idea: before/after of `main` with one root context fanning out to every worker.
 - *2026-12-16, phase 1 (fix):* I pushed "green" and CI went red: the race detector, which can't run on my laptop, found a data race in the WebSocket hub. Pulling the thread found four bugs, the subtlest being that `select` over separate register/unregister channels has no order, so a connection that fails instantly can be unregistered before it's registered and leak forever. The fix removed code: one goroutine, one FIFO channel, no mutex. Good short aside for Post 1 or a standalone note: *"select is random; if order matters, use one channel."* Diagram idea: two queues racing into a select vs one queue.
@@ -239,6 +241,8 @@ sequenceDiagram
 ```
 
 ### Field notes
+
+- *2026-12-16, phase 3, Post 2:* Each Redis script represents one edge in the state machine: reserve admits a hold, confirm consumes a hold, release returns a hold, and compensate undoes only a Postgres-rejected admission. Keeping the state check, counter update and reservation-hash update in one script means a retry sees the new state and does nothing. The sale ID is in every key's `{sale:<id>}` hash tag, so the keys stay together in Redis Cluster. Postgres remains the hard invariant and the store transitions remain one SQL statement each.
 
 - *2026-12-16, phase 2:* The last line of defence is one line of SQL:
 
