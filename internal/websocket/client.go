@@ -30,8 +30,9 @@ func NewClient(hub *Hub, conn *websocket.Conn) *Client {
 	}
 }
 
-// DirectSend enqueues a message directly without going through the hub.
-// Used by the WS handler to push the initial snapshot synchronously.
+// DirectSend queues payload without going through the hub; it drops the
+// message if the buffer is full. Call it only before Hub.Subscribe: after
+// that, the hub owns the channel and may close it.
 func (c *Client) DirectSend(payload []byte) {
 	select {
 	case c.send <- payload:

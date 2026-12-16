@@ -99,9 +99,8 @@ func setupIntegration(t *testing.T) (*ws.Hub, *inventory.Service, *reservation.S
 			return
 		}
 		client := ws.NewClient(hub, conn)
-		hub.Subscribe(saleID, userID, client)
 
-		// Send initial stock snapshot
+		// Send initial stock snapshot (before Subscribe, as the handler does)
 		saleUUID, err := uuid.Parse(saleID)
 		if err == nil {
 			_, stats, err := invSvc.GetSale(context.Background(), saleUUID)
@@ -115,6 +114,7 @@ func setupIntegration(t *testing.T) (*ws.Hub, *inventory.Service, *reservation.S
 				}
 			}
 		}
+		hub.Subscribe(saleID, userID, client)
 
 		go client.StartWritePump()
 		go client.StartReadPump()

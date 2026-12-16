@@ -1,7 +1,6 @@
 package websocket
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -55,9 +54,10 @@ func (h *Handler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := NewClient(h.hub, conn)
-	h.hub.Subscribe(saleID.String(), userID, client)
 
-	_, stats, err := h.inventoryService.GetSale(context.Background(), saleID)
+	// Queue the current stock before subscribing: until the hub knows about
+	// the client, nothing else can send to or close its channel.
+	_, stats, err := h.inventoryService.GetSale(r.Context(), saleID)
 	if err == nil {
 		initialMsg := map[string]interface{}{
 			"event": "stock_update",
@@ -66,9 +66,10 @@ func (h *Handler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 		if msgBytes, err := json.Marshal(initialMsg); err == nil {
-			client.send <- msgBytes
+			client.DirectSend(msgBytes)
 		}
 	}
+	h.hub.Subscribe(saleID.String(), userID, client)
 
 	go client.StartWritePump()
 	go client.StartReadPump()

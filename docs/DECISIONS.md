@@ -78,3 +78,10 @@ Decision: `signal.NotifyContext` in `run()`; every goroutine takes that context;
 Date: 2026-12-16 · Phase: 1 · Status: accepted
 Decision: `standard` (errcheck, govet, ineffassign, staticcheck, unused) + bodyclose, errorlint, misspell, unconvert; gofmt and goimports as formatters; the `std-error-handling` exclusion preset. Response-write errors are ignored explicitly (`_ =`) with a comment; side-effect errors are logged.
 Why: catches real bugs (it found 31 ignored errors, several on the overselling path) without style noise.
+
+## D-012: The WebSocket hub is a single-owner goroutine with one ordered op channel
+Date: 2026-12-16 · Phase: 1 · Status: accepted
+Context: the hub mixed a mutex with four channels. CI's race detector found unlocked map reads; review found a send-on-closed-channel panic, a double close, and an unregister that could overtake its register (Go's `select` picks among ready channels at random).
+Options: (A) more locking around the maps and channels; (B) one goroutine owns all state; every caller submits an operation on a single FIFO channel.
+Decision: B. Only `Run` touches the maps and only `Run` sends to or closes a client's channel; removal is idempotent; `submit` gives up once `Run` has stopped.
+Why: there is nothing to lock and ordering follows from the single FIFO channel, so the hub is easier to explain than to get wrong.
