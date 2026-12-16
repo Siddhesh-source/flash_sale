@@ -240,7 +240,13 @@ sequenceDiagram
 
 ### Field notes
 
-*(none yet)*
+- *2026-12-16, phase 2:* The last line of defence is one line of SQL:
+
+  ```sql
+  CONSTRAINT stock_never_oversold CHECK (held >= 0 AND sold >= 0 AND held + sold <= total_stock)
+  ```
+
+  The test that proves it uses no application code at all: `UPDATE sales SET sold = 2` on a 1-unit sale fails with `23514 check_violation`. Each transition is then a single statement whose `WHERE status = 'reserved'` both guards the state machine and makes retries harmless: a second release matches zero rows and changes nothing. Under contention, 1,000 goroutines holding 100 units ended with exactly 100 held. Postgres re-checks `held + sold < total_stock` after each row lock is released, so the losers see the new count. Paragraph idea: *"the WHERE clause is the state machine."* Diagram idea: the hold statement drawn as two boxes (UPDATE sales, then INSERT reservation) inside one atomic statement boundary.
 
 ---
 

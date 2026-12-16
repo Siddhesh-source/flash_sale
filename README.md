@@ -35,9 +35,11 @@ Stock returns to the pool on exactly three edges (released, expired, failed), ea
 |---|---|
 | Build, vet, lint, unit tests | ✅ Green in CI |
 | Configuration | ✅ Environment variables, validated at startup |
+| Postgres invariant | ✅ `CHECK (held + sold <= total_stock)`; hold, confirm, release and expire are single conditional statements, each safe to repeat. Tested against real Postgres, including 1,000 concurrent holds on 100 units |
+| Schema migrations | ✅ Embedded goose migrations, applied on startup |
 | Graceful shutdown | ✅ One context cancels every background worker on SIGINT/SIGTERM |
 | WebSocket hub | ✅ Room and per-user fan-out, covered by tests including a goroutine-leak check |
-| Reserve, confirm, release | ⚠️ Not working end to end yet: the schema requires users and items that nothing creates. Rebuilt in phases 2–3 |
+| Reserve, confirm, release (HTTP) | ⚠️ The API still uses the old code path; it moves onto the new store next |
 | Expiry, reconciliation | ⚠️ Known overselling bugs (C3, C5). Rebuilt in phase 4 |
 | Auth | ⚠️ None yet: callers pass `user_id` themselves. Added in phase 5 |
 
@@ -66,7 +68,7 @@ This documents today's routes. Phase 5 replaces caller-supplied `user_id` with a
 
 | Method and path | Body / query | Success |
 |---|---|---|
-| `POST /api/sales` | `{"name", "total_stock", "start_time", "end_time"}` | `201` sale |
+| `POST /api/sales` | `{"name", "price_cents", "total_stock", "start_time", "end_time"}` | `201` sale |
 | `GET /api/sales/{id}` | | `200` sale with `stats` (`available`, `reserved`, `total`) |
 | `PATCH /api/sales/{id}/status` | `{"status"}` | `204` |
 | `POST /api/sales/{id}/reserve` | `{"user_id", "item_id"}` (UUIDs), optional `Idempotency-Key` header | `201` reservation; `409` sold out; `429` rate limited |
@@ -92,12 +94,13 @@ Environment variables (defaults in brackets):
 | `RATE_LIMIT_CAPACITY` [`10`], `RATE_LIMIT_RATE_PER_SEC` [`2`] | Per-caller token bucket |
 | `RECONCILIATION_INTERVAL_SECONDS` [`60`] | Redis/Postgres reconciliation interval |
 | `OTLP_ENDPOINT` [`localhost:4317`], `APP_ENV` [`development`] | Tracing |
+| `TEST_DATABASE_URL` (tests only) | Postgres for the store tests; they skip when it is unset |
 
 ## Development
 
 ```bash
 make build              # compile to bin/
-make test               # unit tests with the race detector
+make test               # tests with the race detector (store tests need TEST_DATABASE_URL)
 make test-integration   # tests against live Redis and Postgres (make infra-up first)
 make test-chaos         # chaos tests via testcontainers (Docker)
 make lint               # golangci-lint
@@ -110,8 +113,9 @@ Integration and chaos tests are behind build tags because they exercise the flow
 cmd/server/      entry point and wiring
 internal/        api, reservation, inventory, waitlist, queue (expiry), worker (reconciler),
                  recovery, redis (client + Lua scripts), ratelimit, websocket, events,
+                 store (Postgres state transitions),
                  audit, metrics, telemetry, config, models
-migrations/      SQL schema
+migrations/      SQL schema (goose, embedded and applied on startup)
 chaos/           chaos tests (build tag: chaos)
 k6/              load-test scripts
 grafana/         dashboards and provisioning

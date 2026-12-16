@@ -33,5 +33,7 @@ Read `docs/OVERHAUL.md` (what and why), `docs/PROGRESS.md` (where we are) and `d
 ## Local setup (owner's machine)
 - Go: the `go` on PATH is broken. In Git Bash run `export GOROOT=D:/go-sdk/go PATH="/d/go-sdk/go/bin:/d/go-sdk/tools:$PATH"` first; golangci-lint is installed in `D:\go-sdk\tools`.
 - The race detector does not work locally (the MinGW gcc is 32-bit); CI runs `go test -race`.
+- Drive C: is nearly full: keep Go caches on D: with `GOMODCACHE=D:/go-sdk/cache/mod GOCACHE=D:/go-sdk/cache/build GOTMPDIR=D:/go-sdk/cache`.
+- Store tests need `TEST_DATABASE_URL`. A throwaway trust-auth cluster lives in `D:\mit wpu hackathob\.scratch\pgtest`: start it with `pg_ctl -D "D:/mit wpu hackathob/.scratch/pgtest" -o "-p 55432 -c listen_addresses=127.0.0.1" -l "D:/mit wpu hackathob/.scratch/pgtest/log.txt" start` (binaries in `C:\Program Files\PostgreSQL\18\bin`), then use `postgres://postgres@127.0.0.1:55432/flashsale_test?sslmode=disable`.
 - Docker Desktop is required for infrastructure, integration tests and testcontainers (not installed yet).
 - Integration and chaos tests are behind build tags: `-tags integration`, `-tags chaos`.

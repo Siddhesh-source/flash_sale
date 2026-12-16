@@ -85,3 +85,21 @@ Context: the hub mixed a mutex with four channels. CI's race detector found unlo
 Options: (A) more locking around the maps and channels; (B) one goroutine owns all state; every caller submits an operation on a single FIFO channel.
 Decision: B. Only `Run` touches the maps and only `Run` sends to or closes a client's channel; removal is idempotent; `submit` gives up once `Run` has stopped.
 Why: there is nothing to lock and ordering follows from the single FIFO channel, so the hub is easier to explain than to get wrong.
+
+## D-013: Each Postgres transition is one statement
+Date: 2026-12-16 · Phase: 2 · Status: accepted
+Context: a transition changes a reservation and the sale's counters; doing that in application code needs a transaction and careful error paths.
+Decision: one SQL statement per transition, using data-modifying CTEs (`WITH r AS (UPDATE reservations … WHERE status = 'reserved' RETURNING …) UPDATE sales …`). If any part fails, all of it fails. "Already done" shows up as zero rows.
+Why: atomic without explicit transactions, idempotent by the `WHERE status = 'reserved'` guard, and each one reads as a single sentence.
+
+## D-014: One active reservation per user per sale, enforced by an index
+Date: 2026-12-16 · Phase: 2 · Status: accepted
+Context: the plan had a `per_user_limit` column, but an index can't read another table and only a limit of 1 was ever planned.
+Decision: no `per_user_limit` column; a partial unique index on `(sale_id, user_id) WHERE status IN ('reserved', 'confirmed')`.
+Why: the rule that exists is enforced by the database; a configurable limit can come back if a real need appears.
+
+## D-015: Store tests use a real Postgres from TEST_DATABASE_URL
+Date: 2026-12-16 · Phase: 2 · Status: accepted
+Options: (A) testcontainers in every test run; (B) a database given by `TEST_DATABASE_URL`, skipped when unset; CI provides it as a service container.
+Decision: B.
+Why: no Docker needed to run them locally, fast, and CI always runs them. Testcontainers stays for the fault-injection suite, where the test must control the containers.

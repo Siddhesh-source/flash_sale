@@ -1,12 +1,12 @@
 # Progress
 
-Current phase: **Phase 2: Data model and the Postgres invariant** (not started). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (not started). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
 | 0 | Audit and plan | Done (2026-12-16) | Audit in `docs/OVERHAUL.md` §2; docs, prompts and blog plan written |
 | 1 | Honest and green | Done (2026-12-16) | Builds; vet and lint clean; unit tests pass under `-race` in CI; README claims removed; dead code deleted |
-| 2 | Data model and Postgres invariant | Not started | |
+| 2 | Data model and Postgres invariant | Done (2026-12-16) | New schema (goose, on startup); `internal/store` with idempotent transitions; 7 tests against real Postgres, in CI too |
 | 3 | Redis gate and reserve/confirm/release | Not started | |
 | 4 | Expiry, reconciler, outbox, payment saga | Not started | |
 | 5 | Identity and API contract | Not started | |
@@ -31,12 +31,15 @@ Current phase: **Phase 2: Data model and the Postgres invariant** (not started).
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
 - **Phase 3:** Lua scripts are read from `internal/redis/scripts` relative to the working directory, so the server only starts from the repo root. Embed them with `embed` when the scripts are rewritten.
+- **Phase 3:** `reservation`, `queue`, `recovery`, `worker` and `handlers/orders` still use the old schema (`item_id`, `amount`, `start_time`) and fail at runtime. Rewire them onto `internal/store`.
 - **Phase 3:** integration tests (`-tags integration`) target the old flow and can't pass (FKs to `users`/`sale_items`). Replace them with the named regression tests, then delete the old ones.
 - **Phase 5:** errors still return `err.Error()` to clients in several handlers; replace with RFC 9457 problems.
 - **Phase 6:** chaos tests (`-tags chaos`) have lint findings (unchecked errors, an unused helper); rewrite them as part of the proof suite.
 - **Phase 6:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 
 ## Log
+
+- **2026-12-16, phase 2:** Replaced the three old migrations with one goose migration (embedded, applied on startup): `sales` with `held`/`sold` and `CHECK (held + sold <= total_stock)`, `reservations` (text `user_id`, no FKs to users/items), `orders` (unique `reservation_id`, cents), `outbox`, append-only `audit_log`. New `internal/store`: `HoldStock`, `ConfirmReservation`, `ReleaseReservation`, `ExpireReservation`, each one SQL statement. Tests against real Postgres: the CHECK rejects oversells directly; 1,000 concurrent holds on 100 units leave exactly 100 held; every transition is safe to repeat; confirm after the deadline fails. CI gained a Postgres service. Upgraded testcontainers so its Docker client builds alongside goose's dependencies.
 
 - **2026-12-16, phase 1 (fix):** The first CI run was red: `go test -race` found a data race in the WebSocket hub (the race detector can't run locally). Root causes: publishers iterated a room map after releasing the lock; `PublishToUser` could send on a channel the hub had closed; a slow client could be closed twice; and with separate register/unregister channels an unregister could overtake its register and leak the client. Rewrote the hub so one goroutine owns all state and receives every operation through one FIFO channel. Two regression tests (stress-run 500×). Lesson: "green locally" without `-race` isn't green.
 - **2026-12-16, phase 1:** Fixed `go.mod` (impossible go-redis contrib version; `otelchi` moved to `github.com/riandyrn/otelchi`), committed `go.sum`, Go 1.27, module renamed to `github.com/Siddhesh-source/flash-sale`. Fixed the 5 compile errors. Deleted `internal/streams`, `internal/slo`, the Redis read replica, viper and an unused idempotency middleware. New typed env config with validation (+ tests). One root context now stops every background goroutine on shutdown; the WebSocket hub had no way to stop, and goleak caught it once tests could run. Recorded HTTP latency (the middleware started a timer it never used). Every previously ignored error is now handled or logged. Integration and chaos tests moved behind build tags. README rewritten with no unmeasured claims. CI: build, vet (all tags), `go test -race`, golangci-lint v2.
