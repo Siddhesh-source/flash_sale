@@ -65,6 +65,22 @@ type redisPostgres struct {
 	seq     atomic.Uint64
 }
 
+type redisPostgresMulti struct {
+	service *reservation.Service
+	sales   []uuid.UUID
+	seq     atomic.Uint64
+}
+
+func (i *redisPostgresMulti) Reserve(ctx context.Context, _ string) (bool, error) {
+	sequence := i.seq.Add(1)
+	sale := i.sales[(sequence-1)%uint64(len(i.sales))]
+	_, err := i.service.Reserve(ctx, fmt.Sprintf("benchmark-multi-user-%d", sequence), sale, fmt.Sprintf("benchmark-multi-key-%d", sequence))
+	if errors.Is(err, store.ErrSoldOut) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (i *redisPostgres) Reserve(ctx context.Context, _ string) (bool, error) {
 	sequence := i.seq.Add(1)
 	_, err := i.service.Reserve(ctx, fmt.Sprintf("benchmark-user-%d", sequence), i.sale, fmt.Sprintf("benchmark-key-%d", sequence))
@@ -142,4 +158,24 @@ func BenchmarkReservePGConditional(b *testing.B) {
 func BenchmarkReserveRedisPostgres(b *testing.B) {
 	environment := newEnvironment(b, b.N+1)
 	runParallelBenchmark(b, &redisPostgres{service: reservation.NewService(environment.redis, environment.db, 3600), sale: environment.sale})
+}
+
+func BenchmarkReserveRedisPostgres16Keys(b *testing.B) {
+	environment := newEnvironment(b, b.N+1)
+	sales := make([]uuid.UUID, 0, 16)
+	sales = append(sales, environment.sale)
+	service := inventory.NewService(environment.redis, environment.db)
+	for len(sales) < 16 {
+		sale, err := service.CreateSaleAndReturn(context.Background(), &inventory.SaleInput{
+			Name: "benchmark-hot-key", TotalStock: b.N + 1, StartTime: time.Now().Add(-time.Minute), EndTime: time.Now().Add(time.Hour),
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := environment.db.Exec(context.Background(), `UPDATE sales SET status='active' WHERE id=$1`, sale.ID); err != nil {
+			b.Fatal(err)
+		}
+		sales = append(sales, sale.ID)
+	}
+	runParallelBenchmark(b, &redisPostgresMulti{service: reservation.NewService(environment.redis, environment.db, 3600), sales: sales})
 }

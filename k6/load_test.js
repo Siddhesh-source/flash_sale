@@ -1,6 +1,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { sleep } from 'k6';
+import { Trend } from 'k6/metrics';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 import crypto from 'k6/crypto';
 import encoding from 'k6/encoding';
@@ -10,6 +11,7 @@ const RATE = Number(__ENV.RATE || 50000);
 const DURATION = __ENV.DURATION || '10s';
 const JWT_SECRET = __ENV.JWT_SECRET || 'change-me';
 const MODE = __ENV.MODE || 'stampede';
+const AdmittedReserveLatency = new Trend('admitted_reserve_latency');
 
 export const options = {
   scenarios: {
@@ -60,9 +62,12 @@ export default function (data) {
     tags: { name: 'reserve' },
   });
   check(response, {
-    'reserve admitted or sold out': (r) => r.status === 201 || r.status === 409,
-    'no server error': (r) => r.status < 500,
+    'reserve admitted, sold out or shed': (r) => r.status === 201 || r.status === 409 || r.status === 503,
+    'no unexpected server error': (r) => r.status < 500 || r.status === 503,
   });
+  if (response.status === 201 || response.status === 409) {
+    AdmittedReserveLatency.add(response.timings.duration);
+  }
 }
 
 function token(subject, role) {
@@ -94,5 +99,7 @@ function textSummary(data) {
   const requests = data.metrics.http_reqs || {};
   const values = duration.values || {};
   const requestValues = requests.values || {};
-  return `stampede requests=${requestValues.count || 0} p50=${values.med || 0}ms p95=${values['p(95)'] || 0}ms p99=${values['p(99)'] || 0}ms\n`;
+  const admitted = data.metrics.admitted_reserve_latency || {};
+  const admittedValues = admitted.values || {};
+  return `stampede requests=${requestValues.count || 0} p50=${values.med || 0}ms p95=${values['p(95)'] || 0}ms p99=${values['p(99)'] || 0}ms admitted_p99=${admittedValues['p(99)'] || 0}ms\n`;
 }

@@ -19,6 +19,14 @@ on:
         description: number of k6 repetitions
         required: false
         default: '3'
+      reserve_limit:
+        description: initial adaptive reserve concurrency limit
+        required: false
+        default: '100'
+      reserve_target_ms:
+        description: AIMD latency target in milliseconds
+        required: false
+        default: '100'
 
 jobs:
   benchmark:
@@ -47,6 +55,8 @@ jobs:
       JWT_SECRET: change-me
       SERVER_PORT: 8080
       RUNS: ${{ inputs.runs }}
+      RESERVE_CONCURRENCY_LIMIT: ${{ inputs.reserve_limit }}
+      RESERVE_LATENCY_TARGET_MILLISECONDS: ${{ inputs.reserve_target_ms }}
     steps:
       - uses: actions/checkout@v5
 
