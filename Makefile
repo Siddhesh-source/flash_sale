@@ -7,7 +7,7 @@ PKG      := ./...
 -include .env
 export
 
-.PHONY: all build run test test-integration test-proof test-chaos test-cover lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
+.PHONY: all build run test test-integration test-proof test-chaos test-cover benchmark stampede sustained lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
 
 all: tidy build
 
@@ -36,6 +36,18 @@ test-chaos:
 test-proof:
 	$(GO) test -tags proof -race -count=1 -timeout 20m ./proof/...
 
+## benchmark: run the three reserve-path baselines once
+benchmark:
+	$(GO) test -tags benchmark -run '^$$' -bench . -benchmem -benchtime=1x ./benchmarks/...
+
+## stampede: run the reproducible 1,000-unit k6 stampede
+stampede:
+	docker compose --profile load-test run --rm k6
+
+## sustained: run the ten-minute mixed-traffic k6 scenario
+sustained:
+	docker compose --profile load-test run --rm -e RATE=2000 -e DURATION=10m k6
+
 ## test-cover: run unit tests with a coverage report
 test-cover:
 	$(GO) test -race -coverprofile=coverage.txt -covermode=atomic ./...
@@ -60,9 +72,10 @@ verify:
 	$(GO) mod verify
 	$(GO) build ./...
 	$(GO) vet ./...
-	$(GO) vet -tags integration,chaos,proof ./...
+	$(GO) vet -tags integration,chaos,proof,benchmark ./...
 	$(GO) test -race -count=1 ./...
 	$(GO) test -race -tags proof -count=1 -timeout 20m ./proof/...
+	$(GO) test -tags benchmark -run '^$$' ./benchmarks/...
 	@if command -v golangci-lint >/dev/null 2>&1; then \
 		golangci-lint run ./...; \
 	else \

@@ -164,3 +164,13 @@ Why: the tests exercise the real state machine without forcing Docker onto every
 Date: 2026-12-16 · Phase: 6 · Status: accepted
 Decision: a failed Porcupine history writes a self-contained HTML visualization in the test temporary directory, and the Lua mutation sentinel explicitly exercises the guarded invalid transition.
 Why: a concurrent failure needs an inspectable history, while a mutation check demonstrates that the state guard is load-bearing.
+
+## D-027: Keep benchmark implementations behind a benchmark build tag
+Date: 2026-12-16 · Phase: 7 · Status: accepted
+Decision: put the three reserve-path implementations in `benchmarks/` behind `-tags benchmark`, and keep the production interface limited to the benchmark package.
+Why: the comparison needs one small shared reserve contract, but benchmark-only code should not enlarge the server binary or introduce abstractions into the request path.
+
+## D-028: Publish methodology before measurements
+Date: 2026-12-16 · Phase: 7 · Status: accepted
+Decision: check in the exact k6 scenarios, baseline command and a pending result table; never fill performance numbers without three runs, host metadata and raw JSON.
+Why: reproducibility is more valuable than an attractive but unverified throughput claim.

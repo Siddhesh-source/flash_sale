@@ -417,3 +417,5 @@ flowchart LR
 ### Field notes
 
 Linearizability is useful here because the Redis script and the Postgres transition are each atomic, but the application call spans both systems. The proof records invocation and return timestamps, then asks Porcupine whether one sequential history explains the overlapping reserve calls. A failed history is saved as HTML rather than reduced to a count, which makes the exact ordering reviewable.
+
+For the benchmark, I kept the question deliberately narrow: what does the Redis gate buy compared with two Postgres-only reserve paths? The harness now runs the same reserve-shaped workload against a row lock, a conditional update and the production Redis-plus-Postgres path. The surprising result so far is not a number—it is how much setup can invalidate a number. The report therefore records the exact command, host, versions and raw k6 JSON before any chart or README claim is allowed.

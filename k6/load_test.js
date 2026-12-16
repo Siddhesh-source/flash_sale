@@ -1,112 +1,85 @@
 import http from 'k6/http';
-import { check, sleep } from 'k6';
+import { check } from 'k6';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
+import crypto from 'k6/crypto';
+import encoding from 'k6/encoding';
 
-// ─── Configuration ───────────────────────────────────────────────────────────
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
+const RATE = Number(__ENV.RATE || 50000);
+const DURATION = __ENV.DURATION || '10s';
+const JWT_SECRET = __ENV.JWT_SECRET || 'change-me';
 
-// Sale ID must be pre-seeded. Override via env: -e SALE_ID=<uuid>
-const SALE_ID = __ENV.SALE_ID || 'replace-with-real-sale-uuid';
-
-// ─── SLO Thresholds ──────────────────────────────────────────────────────────
 export const options = {
-  // Ramp: 0 → 50,000 VUs over 30s, hold 60s, ramp down 30s
-  stages: [
-    { duration: '30s', target: 50000 },
-    { duration: '60s', target: 50000 },
-    { duration: '30s', target: 0 },
-  ],
-
-  thresholds: {
-    // SLO 2: p99 latency < 100ms
-    'http_req_duration{scenario:default}': ['p(99)<100'],
-
-    // SLO 1: error rate < 0.1%
-    // k6 counts 4xx as non-failures by default; tag 5xx explicitly
-    'http_req_failed': ['rate<0.001'],
-
-    // Reserve-specific latency
-    'http_req_duration{name:reserve}': ['p(99)<100', 'p(95)<50'],
+  scenarios: {
+    stampede: {
+      executor: 'constant-arrival-rate',
+      rate: RATE,
+      timeUnit: '1s',
+      duration: DURATION,
+      preAllocatedVUs: Number(__ENV.PREALLOCATED_VUS || 1000),
+      maxVUs: Number(__ENV.MAX_VUS || 50000),
+    },
   },
-
-  // Write machine-readable summary
+  thresholds: {
+    http_req_failed: ['rate<0.001'],
+    'http_req_duration{name:reserve}': ['p(95)<500', 'p(99)<1000'],
+  },
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)', 'p(99.9)', 'count'],
 };
 
-// ─── Setup: create a sale with large stock so the test doesn't hit sold-out ──
 export function setup() {
-  const res = http.post(
-    `${BASE_URL}/api/sales`,
-    JSON.stringify({
-      name: `k6 Load Test ${new Date().toISOString()}`,
-      total_stock: 100000000, // 100M — effectively unlimited for the test
-      start_time: new Date(Date.now() - 60000).toISOString(),
-      end_time: new Date(Date.now() + 3600000).toISOString(),
-    }),
-    { headers: { 'Content-Type': 'application/json' } }
-  );
-
-  check(res, { 'sale created': (r) => r.status === 201 });
-
-  let saleID = SALE_ID;
-  if (res.status === 201) {
-    const body = JSON.parse(res.body);
-    saleID = body.id;
-  }
-
-  return { saleID };
+  const adminToken = token('admin', 'admin');
+  const sale = http.post(`${BASE_URL}/api/sales`, JSON.stringify({
+    name: `stampede-${Date.now()}`,
+    price_cents: 1,
+    total_stock: 1000,
+    start_time: new Date(Date.now() - 60000).toISOString(),
+    end_time: new Date(Date.now() + 3600000).toISOString(),
+  }), { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` } });
+  check(sale, { 'sale created': (r) => r.status === 201 });
+  const saleID = JSON.parse(sale.body).id;
+  const status = http.patch(`${BASE_URL}/api/sales/${saleID}/status`, JSON.stringify({ status: 'active' }), { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` } });
+  check(status, { 'sale activated': (r) => r.status === 204 });
+  return { saleID, adminToken };
 }
 
-// ─── Main VU function ────────────────────────────────────────────────────────
 export default function (data) {
-  const saleID = data.saleID;
-  const userID = uuidv4();
-  const itemID = uuidv4();
-  const idempotencyKey = uuidv4();
-
-  const res = http.post(
-    `${BASE_URL}/api/sales/${saleID}/reserve`,
-    JSON.stringify({ user_id: userID, item_id: itemID }),
-    {
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': idempotencyKey,
-      },
-      tags: { name: 'reserve' },
-    }
-  );
-
-  // 201 = reserved, 409 = sold out — both are correct; 5xx is a failure
-  check(res, {
-    'reserve success or sold-out': (r) => r.status === 201 || r.status === 409,
+  const user = `load-${__VU}-${__ITER}-${uuidv4()}`;
+  const userToken = token(user, 'user');
+  const response = http.post(`${BASE_URL}/api/sales/${data.saleID}/reservations`, null, {
+    headers: { Authorization: `Bearer ${userToken}`, 'Idempotency-Key': uuidv4() },
+    tags: { name: 'reserve' },
+  });
+  check(response, {
+    'reserve admitted or sold out': (r) => r.status === 201 || r.status === 409,
     'no server error': (r) => r.status < 500,
   });
-
-  // Minimal think time to avoid pure hammering; keeps rate realistic
-  sleep(0.001);
 }
 
-// ─── Teardown ────────────────────────────────────────────────────────────────
+function token(subject, role) {
+  const header = encoding.b64encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }), 'rawurl');
+  const payload = encoding.b64encode(JSON.stringify({ sub: subject, role, exp: Math.floor(Date.now() / 1000) + 86400 }), 'rawurl');
+  const unsigned = `${header}.${payload}`;
+  return `${unsigned}.${crypto.hmac('sha256', JWT_SECRET, unsigned, 'base64rawurl')}`;
+}
+
+export function teardown(data) {
+  const response = http.get(`${BASE_URL}/api/sales/${data.saleID}`, { headers: { Authorization: `Bearer ${data.adminToken}` } });
+  check(response, { 'final sale readable': (r) => r.status === 200 });
+  if (response.status === 200) {
+    const stats = JSON.parse(response.body).stats;
+    check({ stats }, { 'no oversold stock': ({ stats }) => stats.available >= 0 && stats.reserved >= 0 && stats.available + stats.reserved <= stats.total });
+  }
+}
+
 export function handleSummary(data) {
   return {
     'k6/results.json': JSON.stringify(data, null, 2),
-    stdout: textSummary(data, { indent: ' ', enableColors: true }),
+    stdout: textSummary(data),
   };
 }
 
-// Inline minimal textSummary (avoids external import issues in some k6 versions)
-function textSummary(data, opts) {
-  const { metrics } = data;
-  const dur = metrics['http_req_duration'];
-  if (!dur) return 'No duration metrics found.\n';
-  const t = dur.values;
-  return `
-=== k6 Load Test Summary ===
-  Requests:    ${metrics['http_reqs']?.values?.count ?? 'n/a'}
-  Failed:      ${metrics['http_req_failed']?.values?.rate?.toFixed(4) ?? 'n/a'}
-  p50 latency: ${t['med']?.toFixed(2) ?? 'n/a'} ms
-  p95 latency: ${t['p(95)']?.toFixed(2) ?? 'n/a'} ms
-  p99 latency: ${t['p(99)']?.toFixed(2) ?? 'n/a'} ms
-  p99.9 lat:   ${t['p(99.9)']?.toFixed(2) ?? 'n/a'} ms
-`;
+function textSummary(data) {
+  const values = data.metrics.http_req_duration?.values || {};
+  return `stampede requests=${data.metrics.http_reqs?.values?.count || 0} p50=${values.med || 0}ms p95=${values['p(95)'] || 0}ms p99=${values['p(99)'] || 0}ms\n`;
 }

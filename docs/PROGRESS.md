@@ -11,7 +11,7 @@ Current phase: **Phase 6: Proof suite** (done). Phases and prompts: `docs/OVERHA
 | 4 | Expiry, reconciler, outbox, payment saga | Done (2026-12-16) | Atomic expiry claims, CAS reconciliation, transactional outbox relay and guarded payment simulator |
 | 5 | Identity and API contract | Done (2026-12-16) | HS256 identity, ownership checks, rate limits, RFC 9457 errors and OpenAPI route contract |
 | 6 | Proof suite | Done (2026-12-16) | Tagged real-service proof suite; `make verify` runs invariant, failure-matrix, linearizability, mutation and fuzz checks |
-| 7 | Benchmarks | Not started | |
+| 7 | Benchmarks | In progress | Reproducible k6 stampede, sustained scenario and three reserve-path baselines are wired; measurements remain pending on a Docker-capable host |
 | 8 | Reliability add-ons | Not started | |
 | 9 | Fairness and abuse add-ons | Not started | |
 | 10 | Control room, deploy and polish | Not started | |
@@ -38,8 +38,11 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
 - **Later:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 - **Later:** a fully process-killing harness and a production Toxiproxy topology; the proof suite keeps restart and timeout windows deterministic and isolated.
+- **Later:** benchmark result charts and README performance claims until a Docker-capable host records three-run medians with raw k6 JSON.
 
 ## Log
+
+- **2026-12-16, phase 7:** Added authenticated k6 constant-arrival stampede and sustained scenarios, three reserve-path Go baselines, and `docs/BENCHMARKS.md` with exact commands and a no-fabrication result table. Measurements are intentionally pending because this workstation has no Docker or k6 runtime.
 
 - **2026-12-16, phase 6:** Added a tagged proof suite with 5,000 concurrent clients, two-sweeper expiry races, CAS reconciliation races, failure-matrix tests, Porcupine reserve histories, a Lua state-guard mutation sentinel and fuzzed request decoders. `make verify` is now the single local and CI gate; service-backed proof tests use CI's real Redis/Postgres services or opt-in testcontainers.
 
