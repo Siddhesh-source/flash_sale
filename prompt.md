@@ -1,0 +1,303 @@
+# Build prompts
+
+Ten prompts, one per phase of `docs/OVERHAUL.md` §9. Run them **in order**, one per session. Paste the **ground rules** and then the phase prompt. A phase is done only when its "Done when" list is fully true.
+
+---
+
+## Ground rules (paste with every prompt)
+
+```text
+You are working on flash-sale, a Go flash-sale inventory engine. Before writing code:
+read CLAUDE.md, docs/OVERHAUL.md, docs/PROGRESS.md and docs/DECISIONS.md.
+
+Quality bar
+- Correctness first, then proof, then speed, then features.
+- Every state change follows the state machine in docs/OVERHAUL.md §3.1. Every
+  transition is atomic and idempotent: running it twice has the same effect as once.
+- Postgres is the source of truth and enforces sold + held <= total_stock. Redis is a fast gate.
+- No claim without evidence: never write a performance or reliability number unless it
+  was measured in this phase and recorded in docs/BENCHMARKS.md.
+
+Simplicity bar
+- Standard library first. Allowed: chi, pgx, go-redis, goose, testify, testcontainers,
+  porcupine, toxiproxy client, a JWT library, uPlot/htmx for the UI. Ask before adding anything else.
+- No ORM, no DI framework, no generic repository layer, no "utils" package.
+- An interface only when two real implementations exist.
+- Packages are named after domain concepts (sale, reservation, expiry), not layers.
+- Prefer one clear function over three clever ones. Delete code that does not serve the plan.
+- If a design needs more than two sentences and one diagram to explain, simplify it.
+
+Engineering bar
+- Errors: wrap with context (fmt.Errorf("reserve: %w", err)); map to RFC 9457 problems at
+  the HTTP edge only; never leak internal errors to clients.
+- Context and timeouts on every network call. No goroutine without a way to stop it.
+- Logs: log/slog, JSON, include trace_id, sale_id and reservation_id where known.
+- Tests: table-driven where it fits; real Redis and Postgres via testcontainers for
+  anything touching storage; `go test -race` must pass.
+- Keep `go vet`, golangci-lint and the full test suite green. Never commit red.
+
+Scope
+- Do only this phase. If you notice something for a later phase, add it to
+  docs/PROGRESS.md under "Later" instead of building it.
+- If the plan is wrong or unclear, stop and say so. Do not improvise a new design.
+
+Finish every phase by
+1. Running: go build ./... && go vet ./... && go test -race ./... (and make verify once it exists).
+2. Updating docs/PROGRESS.md (what's done, what's next), appending to docs/DECISIONS.md
+   for every decision made, and adding a field note to docs/CONTENT.md for the blog
+   this phase feeds (what happened, surprises, numbers, a diagram idea).
+3. Committing with a clear message. Push only if everything is green.
+```
+
+---
+
+## Phase 1: Honest and green
+
+```text
+Goal: the project builds, CI is green, and nothing in the repo claims more than the code does.
+
+Do
+1. Fix go.mod: remove the invalid go-redis contrib requirement; replace the otelchi import
+   with github.com/riandyrn/otelchi; run go mod tidy; commit go.sum. Move to the current Go
+   release in go.mod and CI.
+2. Fix the five compile errors listed in docs/OVERHAUL.md §2.1 (B4).
+3. Delete dead code: internal/streams, internal/slo, the Redis read replica (code,
+   config, compose service), and viper (read config from environment variables with a
+   small typed Config struct and validation at startup).
+4. Rename the module to github.com/Siddhesh-source/flash-sale.
+5. README: remove every unmeasured number and the "Results" section. Add a short
+   "Status: being rebuilt, see docs/OVERHAUL.md" note. Fix endpoint docs to match the code.
+6. Make CI run: build, vet, golangci-lint, unit tests. Chaos tests stay but are not
+   required yet.
+
+Done when
+- CI is green on main.
+- grep finds no unverified numbers in README.md.
+- docs/PROGRESS.md lists phase 1 as done.
+
+Blog: field note for Blog 1 (what "it doesn't even compile" taught you about trusting READMEs).
+```
+
+## Phase 2: Data model and the Postgres invariant
+
+```text
+Goal: Postgres alone refuses to oversell, even with no Redis at all.
+
+Do
+1. Replace the migrations with goose migrations implementing docs/OVERHAUL.md §3.6:
+   sales (price_cents, total_stock, held, sold, per_user_limit, starts_at, ends_at, status,
+   CHECK (held >= 0 AND sold >= 0 AND held + sold <= total_stock)), reservations
+   (user_id TEXT, status, expires_at, idempotency_key), orders (UNIQUE reservation_id,
+   amount_cents), outbox, audit_log (keep append-only protection).
+   Partial unique index: one active (reserved/confirmed) reservation per user per sale
+   when per_user_limit = 1.
+2. Drop the users and sale_items tables and foreign keys.
+3. Run migrations on startup and in CI.
+4. Write a small package `store` with one function per transition, each a single
+   conditional statement or short transaction, e.g. HoldStock, ConfirmReservation,
+   ReleaseReservation, ExpireReservation, each using WHERE status = 'reserved' and
+   RETURNING to detect "already done".
+5. Tests against real Postgres: 1,000 goroutines calling HoldStock on 100 units must end
+   with exactly 100 held; double release must change nothing the second time;
+   confirm after expiry must fail.
+
+Done when
+- The constraint test proves Postgres rejects an oversell on its own.
+- Every store function is idempotent and tested for "called twice".
+
+Blog: field note for Blog 2 (the constraint as the last line of defence; include the CHECK).
+```
+
+## Phase 3: Redis gate and the reserve/confirm/release flow
+
+```text
+Goal: the full happy path works end to end, and C1, C2, C4, C6 and C7 are fixed.
+
+Do
+1. Replace the Lua scripts with one script per transition, all keys hash-tagged {sale:<id>}:
+   reserve.lua (idempotency SET NX → per-user limit → available > 0 → decrement → create
+   res hash state=RESERVED → ZADD expiry), confirm.lua, release.lua, compensate.lua.
+   Each checks the current state in the res hash and is a no-op if the transition already
+   happened. Document each script's keys, args and return codes at the top.
+2. Implement the write ordering in docs/OVERHAUL.md §3.2 exactly: reserve = Redis then
+   Postgres (compensate on failure); confirm = Postgres then Redis.
+3. Handlers: POST /sales/{id}/reservations, POST /reservations/{id}/confirm,
+   DELETE /reservations/{id}, GET /sales/{id}. Use a temporary X-User-ID header until
+   phase 5 (mark it TODO(phase5)).
+4. Write each fixed bug as a regression test named after it (TestC1_ConfirmFailureDoesNotDoubleRelease, ...).
+5. Per-user limit and idempotency are enforced inside reserve.lua, not in Go.
+
+Done when
+- A curl walkthrough in README works: create sale → reserve → confirm.
+- Regression tests C1, C2, C4, C6 and C7 pass with -race.
+
+Blog: field notes for Blog 1 (each bug and its fix) and Blog 2 (why each script is one transition).
+```
+
+## Phase 4: Expiry, reconciler, outbox and payment saga
+
+```text
+Goal: holds expire reliably on any number of replicas, Redis drift is repaired safely,
+events are never lost, and payments settle exactly once. Fixes C3 and C5.
+
+Do
+1. Delete the keyspace-notification expiry handler. Add expire.lua (claims due IDs from
+   the expiry zset with ZRANGEBYSCORE + ZREM in one call, transitions each
+   RESERVED → EXPIRED) and a sweeper goroutine on every replica. Add the Postgres backstop
+   (expire reservations past expires_at that Redis missed).
+2. Rewrite the reconciler: compute expected counts from Postgres, apply with
+   reconcile.lua as a compare-and-set; abort and retry if counts moved. Emit
+   reconciliation_drift and reconciliation_corrections metrics.
+3. Transactional outbox: every transition writes an outbox row in the same transaction;
+   a relay publishes unpublished rows (WebSocket fan-out, payment simulator) and marks
+   them published. At-least-once delivery, so consumers are idempotent.
+4. Payment saga (add-on 5): an in-process simulator with configurable failure rate,
+   latency, duplicate and out-of-order webhooks. CONFIRMED → PAID or FAILED; FAILED and
+   payment timeout return stock exactly once.
+5. Tests: expiry on two concurrent sweepers processes each hold once; reconciler under
+   concurrent reserves never overwrites; webhook chaos keeps invariants.
+
+Done when
+- C3 and C5 regression tests pass.
+- Killing and restarting the server loses no expiries and no events.
+
+Blog: field notes for Blog 3 (lossy expiry, the reconciler that oversold, the outbox).
+```
+
+## Phase 5: Identity and API contract
+
+```text
+Goal: identity is proven, not claimed; errors are clean; the API has a written contract.
+
+Do
+1. JWT (HS256, secret from env): POST /auth/demo-token issues a token for a user name;
+   an `admin` role for sale management. Remove X-User-ID everywhere.
+2. Ownership checks on confirm and release; WebSocket auth by token.
+3. Rate limit by authenticated user, plus a per-IP limit for anonymous routes.
+4. Errors: one helper that writes RFC 9457 application/problem+json with the status codes
+   in docs/OVERHAUL.md §3.5. Domain errors are typed (errors.Is), mapped once at the edge.
+5. Write api/openapi.yaml for every route; add a CI check that routes and spec agree.
+
+Done when
+- No handler returns err.Error() to a client.
+- Tests cover 401, 403 (not your reservation), 404, 409, 410 and 429.
+
+Blog: field note for Blog 2 (designing errors as part of the API).
+```
+
+## Phase 6: Proof suite
+
+```text
+Goal: every guarantee in docs/OVERHAUL.md §4 is enforced by a test that runs in CI.
+
+Do
+1. Invariant stress test: 5,000 goroutines run a random mix of reserve, confirm,
+   release, expire (short TTL) and idempotent retries against testcontainers Redis and
+   Postgres. After the system settles: sold + held <= stock, Redis equals Postgres, every
+   order maps to exactly one confirmed reservation.
+2. Linearizability: record each operation's call and return times and results; model the
+   sale as a counter with holds; check with porcupine. Save a visualization on failure.
+3. Fault injection: Toxiproxy between the app and Redis/Postgres (latency, reset,
+   timeout); kill the server mid-confirm and restart. Re-run invariant checks after each.
+4. Implement every row of the failure-mode matrix (§4) as a named test.
+5. Fuzz the request decoders.
+6. Add `make verify` (everything) and run it in CI; add the badge to the README.
+
+Done when
+- make verify is green locally and in CI.
+- Breaking any one Lua script on purpose (e.g. remove the state check) makes the suite fail.
+  Prove this once and record it in docs/CONTENT.md.
+
+Blog: field notes for Blog 4 (include the "mutation" check above; it's the most convincing paragraph).
+```
+
+## Phase 7: Benchmarks
+
+```text
+Goal: real, reproducible numbers, and the trade-off chart that answers "why Redis?".
+
+Do
+1. Rewrite k6: stampede (1,000 units, 50,000 VUs, constant-arrival-rate), sustained
+   (10 min mixed). Assert oversold == 0 from the API at the end of every run.
+2. Add the baseline: a tiny Inventory interface with three implementations
+   (Postgres SELECT FOR UPDATE, Postgres conditional UPDATE, Redis gate + Postgres).
+   This is the one place an interface is justified; keep it to the reserve path.
+3. Run each scenario 3 times; report the median. Record hardware, OS, Go/Redis/Postgres
+   versions, exact commands and raw k6 JSON in docs/BENCHMARKS.md.
+4. Generate charts (throughput and P99 per implementation) as PNGs in docs/img/.
+5. Fill the README numbers and resume bullets only from docs/BENCHMARKS.md.
+
+Done when
+- docs/BENCHMARKS.md lets a stranger reproduce every number.
+- No goroutine or memory growth over the sustained run.
+
+Blog: field notes for Blog 5 (the three-way chart and what surprised you).
+```
+
+## Phase 8: Reliability add-ons
+
+```text
+Goal: graceful behaviour past capacity; measured decision on hot-key sharding.
+
+Do
+1. Add-on 1, load shedding: an adaptive concurrency limiter (AIMD on latency) in front of
+   reserve; excess requests get 503 + Retry-After immediately. Metrics: limit, in_flight, shed_total.
+2. Benchmark overload at 2× capacity with shedding on and off; chart admitted P99.
+3. Add-on 4, hot-key sharding: first run the hot-key benchmark. If one key is not the
+   bottleneck, record that in docs/DECISIONS.md and stop. If it is, split available into N
+   sub-counters under the same hash tag; reserve tries a random shard and moves on when
+   empty; re-run the invariant suite with N=16.
+
+Done when
+- Overload never produces timeouts, only fast 503s.
+- The sharding decision is backed by a number in docs/BENCHMARKS.md.
+
+Blog: field notes for Blog 5 ("a fast no beats a slow maybe"; "I measured before I optimized").
+```
+
+## Phase 9: Fairness and abuse add-ons
+
+```text
+Goal: a fair start and expensive cheating, in the simplest form that works.
+
+Do
+1. Add-on 2, waiting room: before starts_at, POST /sales/{id}/queue adds the user to a
+   sorted set by arrival. At start, an admitter issues HMAC-signed admission tokens
+   (sale, user, expiry) to batches at a fixed rate. reserve requires a valid token.
+   Expose queue position over the WebSocket.
+2. Add-on 3, bot defence: issue a hashcash proof-of-work challenge with the admission
+   token; difficulty rises with queue depth. Add per-account and per-IP velocity limits.
+3. Add bots to the k6 stampede (no PoW solving, high velocity) and measure the bot vs human success share.
+4. Tests: admission order equals arrival order within each batch; invalid, expired or
+   reused tokens are rejected.
+
+Done when
+- Fairness and bot-share numbers are in docs/BENCHMARKS.md.
+
+Blog: field notes for Blog 5 (fairness as a measurable property).
+```
+
+## Phase 10: Control room, deploy and polish
+
+```text
+Goal: anyone understands the project in 30 seconds and can verify it in 5 minutes.
+
+Do
+1. Control room (docs/OVERHAUL.md §7): one page, served with embed, plain HTML + htmx +
+   uPlot, no JS build step. Panels: storefront, counters (sold, held, available,
+   oversold, drift, shed, bots blocked), stampede (server-side bot simulator), chaos
+   (admin only, rate-limited, auto-reset). Data from /admin/stream (one snapshot/second).
+   The UI computes nothing; it only displays backend numbers.
+2. Multi-stage Dockerfile (distroless runtime); `make demo` starts everything, migrates,
+   seeds a sale and prints the URL.
+3. Deploy free: API (Fly.io or Render), Redis (Upstash), Postgres (Neon). Verify
+   the demo end to end on the live URL.
+4. Record a 20-second GIF: launch bots → kill Redis → OVERSOLD stays 0.
+5. README rewrite: pitch, GIF, guarantees table (each row links to its test), benchmark
+   charts, architecture diagram, quick start, API link, design links. Write docs/DESIGN.md.
+6. Finalize the five blog posts from docs/CONTENT.md (see docs/BLOG.md).
+
+Done when
+- The live URL works for a stranger with no instructions.
+- Every claim in README.md links to a test or to docs/BENCHMARKS.md.
+```

@@ -1,0 +1,57 @@
+# Decisions
+
+One entry per decision, newest last. Each entry says what was decided, the options considered, and why, in a few lines. These entries become the architecture-decision sections of the README and the blog.
+
+**Template**
+
+```
+## D-NNN: <decision as a short sentence>
+Date: YYYY-MM-DD · Phase: N · Status: accepted | superseded by D-MMM
+Context: what forced a choice.
+Options: A, B, C (one line each).
+Decision: the choice.
+Why: the deciding reasons, with a number or test if there is one.
+Consequences: what this costs or rules out.
+```
+
+---
+
+## D-001: Postgres enforces the stock invariant; Redis is only a fast gate
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Context: the audit found seven overselling bugs, all from treating Redis counters as the truth.
+Options: (A) Redis as truth with better scripts; (B) Postgres only; (C) Redis gate plus Postgres `CHECK (held + sold <= total_stock)`.
+Decision: C.
+Why: Redis rejects most of the stampede at memory speed; Postgres guarantees correctness even if Redis is wrong. Option B is measured against C in phase 7 to confirm the trade-off.
+Consequences: two stores and a compensation path to test.
+
+## D-002: One state machine; every transition at most once
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Context: four bugs (C1, C3, C4, C5) returned stock without checking it was still held.
+Decision: per-reservation state in Redis (hash) and Postgres (status column). Each transition is one Lua script or one conditional `UPDATE … WHERE status = 'reserved' RETURNING`.
+Why: makes double-return impossible by construction, not by careful ordering.
+
+## D-003: Expiry by sorted-set sweeper, not keyspace notifications
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Context: keyspace events are lost on reconnect, delivered to every replica, and need `CONFIG SET`, which managed Redis services block.
+Decision: a sorted set scored by deadline; `expire.lua` claims and transitions atomically; a Postgres backstop catches anything Redis lost.
+Consequences: expiry precision equals the sweep interval (target: 1 s).
+
+## D-004: Reconciler uses compare-and-set and reports drift
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Context: the old reconciler's blind `SET` overwrote live reservations (C5).
+Decision: compute expected counts, apply with a compare-and-set Lua script, retry if values moved; export drift as a metric.
+
+## D-005: Keep the stack small
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Decision: remove viper, the Redis read replica, `internal/streams` and `internal/slo`. No Kafka, Kubernetes, real Stripe, gRPC or React (see `docs/OVERHAUL.md` §10).
+Why: each adds moving parts without deepening the story; the outbox and simulator cover the same ground.
+
+## D-006: Five add-ons, each in its smallest provable form
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Decision: load shedding, waiting room, bot defence, hot-key sharding (only if measured to matter), payment saga. Multi-region and a custom WAL store are deferred.
+Why: each has a test, a number and a one-line story; the deferred ones double the system.
+
+## D-007: The web UI is a control room, not a shop
+Date: 2026-12-16 · Phase: 0 · Status: accepted
+Decision: one embedded page (htmx + uPlot, no build step) showing counters, a stampede and chaos controls. It displays backend numbers only.
+Why: it makes the guarantees visible in a 20-second GIF and a live interview demo, without turning a backend project into a frontend one.

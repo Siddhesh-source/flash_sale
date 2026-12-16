@@ -1,0 +1,403 @@
+# Blog content
+
+Drafts, diagrams and field notes for the five posts planned in `docs/BLOG.md`. Each post has three parts:
+
+- **Draft:** prose that follows the structure in `docs/BLOG.md`. Text in `{{double braces}}` is a placeholder to fill from real work. Never fill one with a guess.
+- **Diagrams:** Mermaid, ready to paste.
+- **Field notes:** appended at the end of each phase (newest last): what happened, surprises, numbers, diagram ideas.
+
+---
+
+## Post 1: Seven ways my flash sale oversold
+
+**Claim:** "Atomic" pieces don't make an atomic system; the bugs live *between* the steps.
+**Status:** draft ready from the audit (2026-12-16); publish after phases 3 and 4 ship the fixes.
+
+### Draft
+
+**Hook**
+
+A flash sale is a promise with a number on it: *we have 1,000 pairs, and we will sell exactly 1,000.* Sell 1,001 and someone who paid gets an apology email instead of shoes.
+
+My flash-sale engine made that promise in bold on its README: **zero overselling**, backed by atomic Redis Lua scripts. When I audited it, I found seven ways it oversold. One of them was the job whose only purpose was to *prevent* overselling.
+
+**TL;DR**
+
+- Every Redis script was atomic. The system still wasn't, because the bugs lived in the gaps *between* scripts, database writes and background jobs.
+- Four of the seven bugs share one root cause: a step that returns stock **without checking whether it had already been returned.**
+- The fix isn't more locks. It's one state machine where every transition can happen at most once, checked by the database as well as the cache.
+
+**Context**
+
+The design was reasonable. Redis holds two counters per sale, `available` and `reserved`, changed only by Lua scripts, which Redis runs without interruption. Postgres stores reservations and orders. A user reserves (stock is held for 10 minutes), then confirms (stock is sold), or the hold is released or expires (stock comes back). A background job reconciles Redis with Postgres every 60 seconds.
+
+{{diagram: architecture-before}}
+
+Each script, on its own, is correct. Here's what happens when you put them together.
+
+**Bug 1: the failed confirm that refunded stock twice**
+
+Confirming runs `confirm.lua` (decrement `reserved`), then writes the order to Postgres. If the Postgres write fails, the code "undoes" the confirm by calling the *release* script, which **adds one to `available`**. But the reservation is still marked `reserved` in Postgres, and its 10-minute timer is still running. When the timer fires, the expiry job releases it *again*.
+
+{{diagram: c1-double-release}}
+
+One item, returned to stock twice. The next buyer gets a pair of shoes that doesn't exist.
+
+**Bug 2: two confirms, two orders**
+
+The confirm path reads the reservation's status with a plain `SELECT`, checks it's `reserved`, then later runs `UPDATE reservations SET status = 'confirmed' WHERE id = $1`. Two concurrent confirms (a double-click, a client retry) both read `reserved`, both pass the check, and both write an order.
+
+{{diagram: c2-double-confirm}}
+
+The fix is one clause: `WHERE id = $1 AND status = 'reserved'`, then check how many rows changed. The database does the check and the write in one step.
+
+**Bug 3: confirmed and expired at the same time**
+
+A confirm that lands as the 10-minute timer fires races the expiry job. Both read `reserved`. One sells the item, the other returns it to stock.
+
+**Bug 4: the release button that printed stock**
+
+`release.lua` does `available + 1, reserved − 1`, unconditionally. Two concurrent `DELETE /reservations/{id}` requests both pass the Postgres status check and both run the script. One cancellation, two items back.
+
+**Bug 5: the safety net that oversold**
+
+The reconciler is meant to catch drift between Redis and Postgres. It counts active reservations and orders in Postgres, computes what `available` *should* be, and writes it to Redis with a plain `SET`.
+
+Under load, reservations keep landing between the count and the `SET`. Each one is overwritten, so Redis "forgets" that the item was taken.
+
+{{diagram: c5-reconciler-race}}
+
+Worse, it only counts reservations whose `expires_at` is in the future. One that has just passed its deadline but hasn't been processed yet is counted as *returned* by the reconciler, and then returned *again* when the expiry job gets to it.
+
+The job built to prevent overselling was the one most likely to cause it, and only under exactly the load it was built for.
+
+**Bug 6: the idempotency key that wasn't**
+
+Idempotency means "send the same request twice and get one effect." The code checked Redis for the key, did the work, then stored the key. Two identical requests arriving together both see "no key", and both reserve.
+
+**Bug 7: one user, all the stock**
+
+Nothing limited how many items one user could hold. A single script could reserve the whole sale.
+
+**The pattern**
+
+Lay the bugs side by side and a shape appears:
+
+| Bug | Root cause |
+|---|---|
+| 1, 3, 4, 5 | Stock is returned without checking it hasn't been returned already |
+| 2, 6 | Check, then act, as two separate steps |
+| 7 | A rule that was never written down |
+
+Atomic scripts protect a *single* step. A purchase is a *lifecycle*: reserved, then confirmed or released or expired. Correctness is a property of the lifecycle, not of any step in it.
+
+**The fix, in one sentence**
+
+Model the reservation as a state machine where stock comes back on exactly three edges, and make each edge something that can only happen once, checked by Redis for speed and by Postgres as the final word. That's Post 2.
+
+**Takeaways**
+
+1. Audit the *gaps* between atomic operations: the reads before writes, the undo paths, the background jobs.
+2. Every "undo" is a transition too. It needs the same at-most-once guarantee as the "do".
+3. Push check-then-act into one statement: `UPDATE … WHERE status = … RETURNING`, or a single Lua script.
+4. Background jobs see the system mid-flight. Never let them overwrite live data blindly.
+5. A guarantee written in a README is a hypothesis until a test tries to break it (Post 4).
+
+### Diagrams
+
+**architecture-before** (alt: "Client calls a Go API that updates Redis counters, writes Postgres, and runs expiry and reconciler jobs.")
+
+```mermaid
+flowchart LR
+    U[Users] --> API[Go API]
+    API -->|Lua scripts| R[(Redis<br/>available, reserved)]
+    API -->|reservations, orders| P[(Postgres)]
+    EXP[Expiry job<br/>keyspace events] --> R & P
+    REC[Reconciler<br/>every 60s] -->|reads counts| P
+    REC -->|SET counters| R
+```
+
+**c1-double-release** (alt: "A failed confirm releases stock, then the expiry timer releases the same reservation again.")
+
+```mermaid
+sequenceDiagram
+    participant A as Confirm request
+    participant R as Redis
+    participant P as Postgres
+    participant E as Expiry job
+    A->>R: confirm.lua (reserved −1)
+    A->>P: BEGIN · UPDATE · INSERT order
+    P-->>A: error → ROLLBACK
+    A->>R: release.lua (available +1, reserved −1)
+    Note over P: reservation still "reserved"
+    E->>P: status = reserved? yes
+    E->>R: release.lua (available +1)  ← second time
+    Note over R: one item counted back twice
+```
+
+**c2-double-confirm** (alt: "Two confirm requests both read status reserved and both create an order.")
+
+```mermaid
+sequenceDiagram
+    participant A as Confirm 1
+    participant P as Postgres
+    participant B as Confirm 2
+    A->>P: SELECT status → reserved
+    B->>P: SELECT status → reserved
+    A->>P: UPDATE … WHERE id=$1 · INSERT order
+    B->>P: UPDATE … WHERE id=$1 · INSERT order
+    Note over P: two orders, one item
+```
+
+**c5-reconciler-race** (alt: "The reconciler counts, a reservation lands, then the reconciler overwrites Redis with a stale count.")
+
+```mermaid
+sequenceDiagram
+    participant Rec as Reconciler
+    participant P as Postgres
+    participant R as Redis
+    participant U as Reserve request
+    Rec->>P: COUNT reservations, orders → expected available = 10
+    U->>R: reserve.lua → available 10 → 9
+    U->>P: INSERT reservation
+    Rec->>R: SET available = 10   ← overwrites the reserve
+    Note over R: 10 available, 9 really exist
+```
+
+### Field notes
+
+- *2026-12-16, audit:* found while cloning to plan the overhaul. The repo didn't even compile: `go.mod` asked for a module version that can't exist, and CI had failed on every run. The README still listed chaos-test "results". Lesson for the intro of Post 4: a claim is only as good as the test that could have refuted it.
+
+---
+
+## Post 2: One state machine, enforced twice
+
+**Claim:** use Redis as a fast gate and Postgres as the hard invariant, so neither has to be perfect.
+**Status:** design final (`docs/OVERHAUL.md` §3); draft after phases 2, 3 and 5.
+
+### Outline
+
+1. **Hook:** "If Redis is wrong, Postgres refuses." Why one sentence replaced a lot of defensive code.
+2. **TL;DR**
+3. **Context:** the requirement (1,000 items, 50,000 people, one second) and why each store alone fails: Postgres alone is correct but slow under contention ({{Post 5 number}}); Redis alone is fast but not the system of record.
+4. **The state machine:** the diagram; "stock comes back on exactly three edges".
+5. **Gate: one Lua script per transition.** Show `release.lua` (state check → transition → counter) in under 20 lines.
+6. **Invariant: the `CHECK` constraint** and the conditional `UPDATE … RETURNING`; the experiment where Redis is deliberately corrupted and Postgres still refuses ({{phase 2 field note}}).
+7. **Ordering writes:** reserve goes Redis then Postgres, with compensation; confirm goes Postgres then Redis. Why the order differs.
+8. **Errors are part of the API:** 409 vs 410 vs 503, and why "sold out" and "your hold expired" are different answers.
+9. **Trade-offs:** two stores to run; a compensation path to test; when Postgres alone is enough.
+10. **Takeaways.**
+
+### Diagrams
+
+**state-machine** (alt: "Reservation lifecycle: reserved, then confirmed, released or expired; confirmed becomes paid or failed.")
+
+```mermaid
+stateDiagram-v2
+    [*] --> RESERVED: reserve
+    RESERVED --> CONFIRMED: confirm
+    RESERVED --> RELEASED: release
+    RESERVED --> EXPIRED: hold timed out
+    CONFIRMED --> PAID: payment ok
+    CONFIRMED --> FAILED: payment failed
+    note right of RELEASED: stock returns (once)
+    note right of EXPIRED: stock returns (once)
+    note right of FAILED: stock returns (once)
+```
+
+**two-layers** (alt: "Requests pass a Redis gate that rejects most of them fast; Postgres enforces the stock limit on the rest.")
+
+```mermaid
+flowchart LR
+    U[50,000 requests] --> G{Redis gate<br/>one Lua script}
+    G -->|sold out / limit / duplicate| X[fast 409]
+    G -->|admitted ≈ stock| P{Postgres<br/>CHECK held+sold ≤ total}
+    P -->|ok| OK[201 reserved]
+    P -->|refused| C[compensate in Redis<br/>→ 409]
+```
+
+**reserve-ordering** (alt: "Reserve writes Redis first, then Postgres, and compensates Redis if Postgres refuses.")
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant R as Redis
+    participant P as Postgres
+    C->>A: reserve (Idempotency-Key)
+    A->>R: reserve.lua
+    R-->>A: ok
+    A->>P: UPDATE sales SET held = held+1 WHERE held+sold < total · INSERT reservation
+    alt refused or failed
+        A->>R: compensate.lua (at most once)
+        A-->>C: 409 / 503
+    else ok
+        A-->>C: 201
+    end
+```
+
+### Field notes
+
+*(none yet)*
+
+---
+
+## Post 3: The safety net that oversold
+
+**Claim:** background jobs (expiry, reconciliation, events) are where correctness quietly breaks.
+**Status:** design final (`docs/OVERHAUL.md` §3.3, §3.4, §3.2 outbox); draft after phase 4.
+
+### Outline
+
+1. **Hook:** the reconciler story from Post 1, bug 5, told from the other side: how to build a background job you can trust.
+2. **TL;DR**
+3. **Expiry, take 1: keyspace notifications.** Fire-and-forget pub/sub: lost on reconnect, delivered to every replica, blocked on managed Redis.
+4. **Expiry, take 2: a sorted set you sweep.** Score = deadline; `expire.lua` claims and transitions in one step; any number of replicas; a Postgres backstop. Show the script.
+5. **Reconciliation without overwriting:** measure drift, compare-and-set, alert. Drift is a bug report, not something to quietly fix.
+6. **Events without dual writes:** the transactional outbox; at-least-once delivery; idempotent consumers.
+7. **Payments that arrive twice, late or out of order:** the webhook chaos test ({{phase 4 field note}}).
+8. **Trade-offs:** sweep interval vs precision; outbox lag ({{number}}).
+9. **Takeaways.**
+
+### Diagrams
+
+**expiry-before-after** (alt: "Keyspace events can be lost or duplicated; a sorted-set sweeper claims each expiry exactly once.")
+
+```mermaid
+flowchart TB
+    subgraph Before[Keyspace notifications]
+        K[TTL key expires] -->|pub/sub, fire-and-forget| S1[Replica 1]
+        K --> S2[Replica 2]
+        S1 --> D[double release]
+        S2 --> D
+        K -.->|subscriber reconnecting| L[event lost → stock held forever]
+    end
+    subgraph After[Sorted-set sweeper]
+        Z[(expiry zset<br/>score = deadline)] -->|expire.lua: claim + transition| W1[Replica 1]
+        Z -->|already claimed → nothing| W2[Replica 2]
+        PG[(Postgres backstop)] -.->|catches anything Redis lost| W1
+    end
+```
+
+**outbox** (alt: "A state change and its event are written in one transaction; a relay publishes events afterwards.")
+
+```mermaid
+sequenceDiagram
+    participant A as API
+    participant P as Postgres
+    participant Rel as Outbox relay
+    participant WS as WebSocket / payments
+    A->>P: BEGIN · UPDATE reservation · INSERT outbox row · COMMIT
+    loop every 100 ms
+        Rel->>P: SELECT unpublished rows
+        Rel->>WS: publish (consumers are idempotent)
+        Rel->>P: mark published
+    end
+```
+
+### Field notes
+
+*(none yet)*
+
+---
+
+## Post 4: Proving it never oversells
+
+**Claim:** tests that check *histories* under injected faults beat tests that check outcomes.
+**Status:** draft after phase 6.
+
+### Outline
+
+1. **Hook:** "The old README said *chaos-tested*. The code didn't compile." What would have caught that? A test that could fail.
+2. **TL;DR**
+3. **Level 1, invariants:** 5,000 goroutines, random operations, then check `sold + held ≤ stock` and that Redis equals Postgres. Simple, and it catches a lot.
+4. **Level 2, linearizability, in plain words:** "every operation looks like it happened at one instant between its start and end." Recording a history; checking it with Porcupine. Show the model in under 20 lines.
+5. **Level 3, faults:** Toxiproxy latency, resets and timeouts; `kill -9` mid-confirm; the failure-mode matrix as tests.
+6. **Testing the tests:** delete the state check from `release.lua` and watch the suite fail ({{phase 6 field note: which test failed, how fast}}).
+7. **Making it cheap:** `make verify`, run in CI on every push.
+8. **Limits:** what this doesn't prove (formal verification, the TLA+ stretch).
+9. **Takeaways.**
+
+### Diagrams
+
+**proof-harness** (alt: "Concurrent clients record a history through faulty proxies; the checker verifies the history and invariants.")
+
+```mermaid
+flowchart LR
+    G[5,000 goroutines<br/>random ops] -->|record call/return| H[(history)]
+    G --> T1[Toxiproxy] --> R[(Redis)]
+    G --> API[API under test]
+    API --> T1
+    API --> T2[Toxiproxy] --> P[(Postgres)]
+    H --> PC{Porcupine<br/>linearizable?}
+    P --> INV{Invariants<br/>sold+held ≤ stock<br/>Redis = Postgres}
+    PC & INV --> V[pass / fail + visualization]
+```
+
+**linearizability-example** (alt: "Two overlapping reserves on one item: exactly one may succeed for the history to be linearizable.")
+
+```mermaid
+sequenceDiagram
+    participant A as Client A
+    participant S as Sale (1 item left)
+    participant B as Client B
+    A->>S: reserve() ──┐
+    B->>S: reserve() ──┤ overlapping in time
+    S-->>A: ok         │
+    S-->>B: sold_out ──┘
+    Note over S: linearizable: some single order (A then B) explains both results
+```
+
+### Field notes
+
+*(none yet)*
+
+---
+
+## Post 5: 50,000 users, 1,000 items: what Redis actually buys
+
+**Claim:** measure the trade-off with three designs and one stampede, then measure what happens past capacity.
+**Status:** draft after phases 7, 8 and 9.
+
+### Outline
+
+1. **Hook:** "Why not just lock the row?" is the first question in every review of this design. Here is the answer, with numbers.
+2. **TL;DR:** {{three bullets with numbers from docs/BENCHMARKS.md}}
+3. **The setup:** hardware, versions, the stampede shape, three runs and the median ({{conditions}}).
+4. **Three designs:** `SELECT … FOR UPDATE`; conditional `UPDATE`; Redis gate plus Postgres. Chart: throughput and P99 ({{chart}}).
+5. **What surprised me:** {{phase 7 field note}}
+6. **Past capacity:** with and without load shedding; "a fast no beats a slow maybe" ({{chart}}).
+7. **Measure before you optimize:** the hot-key experiment and the decision it led to ({{phase 8 field note}}).
+8. **Fairness and bots are measurable too:** out-of-order admissions and bot vs human success share ({{numbers}}).
+9. **Limits:** single region; one machine; synthetic traffic.
+10. **Takeaways.**
+
+### Diagrams
+
+**benchmark-setup** (alt: "k6 drives a stampede against three interchangeable inventory implementations on the same hardware.")
+
+```mermaid
+flowchart LR
+    K[k6<br/>50,000 VUs<br/>constant arrival] --> API[API]
+    API --> I{Inventory}
+    I --> A[Postgres<br/>SELECT FOR UPDATE]
+    I --> B[Postgres<br/>conditional UPDATE]
+    I --> C[Redis gate<br/>+ Postgres invariant]
+    API --> M[Prometheus] --> CH[charts in docs/img]
+```
+
+**load-shedding-loop** (alt: "An adaptive limiter raises its limit while latency is good and halves it when latency rises.")
+
+```mermaid
+flowchart LR
+    Req[request] --> L{"in_flight below limit?"}
+    L -->|no| S[503 + Retry-After<br/>immediately]
+    L -->|yes| W[serve]
+    W --> M[measure latency]
+    M -->|good| Up[limit + 1]
+    M -->|too slow| Down[limit × 0.5]
+```
+
+### Field notes
+
+*(none yet)*

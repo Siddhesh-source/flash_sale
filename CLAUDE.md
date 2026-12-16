@@ -1,0 +1,28 @@
+# flash-sale
+
+A Go flash-sale inventory engine whose one promise is: **it never oversells**, and we can prove it.
+
+## Before any task
+Read `docs/OVERHAUL.md` (what and why), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
+
+## Rules
+- **Correctness first,** then proof, then speed, then features.
+- **One state machine** (`docs/OVERHAUL.md` §3.1). Every transition is atomic and idempotent. Postgres enforces `sold + held <= total_stock`; Redis is only a fast gate.
+- **Simple, explainable Go:** standard library first; no ORM, no DI framework, no generic repository layer, no `utils` package; an interface only when two real implementations exist; packages named after domain concepts.
+- **No claim without evidence.** Numbers come only from `docs/BENCHMARKS.md`. Never invent results.
+- **Never commit red:** `go build ./... && go vet ./... && go test -race ./...` (and `make verify` once it exists) must pass.
+- **Stay in scope:** work only on the current phase; park other ideas under "Later" in `docs/PROGRESS.md`. Anything in `docs/OVERHAUL.md` §10 ("Not doing") needs the owner's go-ahead.
+
+## After every task
+1. Update `docs/PROGRESS.md`.
+2. Append to `docs/DECISIONS.md` for each decision (context, options, choice, why).
+3. Add a field note to `docs/CONTENT.md` under the blog it feeds (what happened, surprises, numbers, diagram ideas).
+4. Update any other doc you touched.
+
+## Writing
+- README and blog copy describe the system plainly: short sentences, active voice, concrete numbers, one idea per paragraph. Follow the conventions in `docs/BLOG.md`.
+- Diagrams are Mermaid in Markdown, so GitHub renders them.
+
+## Local setup (owner's machine)
+- Go: `D:\go-sdk\go\bin\go.exe` with `GOROOT=D:/go-sdk/go` (the `go` on PATH is broken).
+- Docker Desktop is required for infrastructure and testcontainers.
