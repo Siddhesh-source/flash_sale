@@ -18,6 +18,7 @@ const (
 type Sale struct {
 	ID         uuid.UUID  `json:"id"`
 	Name       string     `json:"name"`
+	PriceCents int64      `json:"price_cents"`
 	TotalStock int        `json:"total_stock"`
 	StartTime  time.Time  `json:"start_time"`
 	EndTime    time.Time  `json:"end_time"`

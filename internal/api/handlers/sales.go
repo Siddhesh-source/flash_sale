@@ -23,6 +23,7 @@ func NewSalesHandler(inventoryService *inventory.Service) *SalesHandler {
 
 type CreateSaleRequest struct {
 	Name       string    `json:"name"`
+	PriceCents int64     `json:"price_cents"`
 	TotalStock int       `json:"total_stock"`
 	StartTime  time.Time `json:"start_time"`
 	EndTime    time.Time `json:"end_time"`
@@ -46,6 +47,7 @@ func (h *SalesHandler) CreateSale(w http.ResponseWriter, r *http.Request) {
 
 	sale := &models.Sale{
 		Name:       req.Name,
+		PriceCents: req.PriceCents,
 		TotalStock: req.TotalStock,
 		StartTime:  req.StartTime,
 		EndTime:    req.EndTime,

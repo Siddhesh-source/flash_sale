@@ -24,7 +24,9 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
 	"github.com/Siddhesh-source/flash-sale/internal/worker"
+	"github.com/Siddhesh-source/flash-sale/migrations"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {
@@ -68,6 +70,10 @@ func run() error {
 		return fmt.Errorf("connect postgres: %w", err)
 	}
 	defer db.Close()
+
+	if err := migrations.Up(ctx, stdlib.OpenDBFromPool(db)); err != nil {
+		return err
+	}
 
 	log.Println("running startup reconciliation")
 	if err := recovery.ReconcileOnStartup(ctx, db, redisClient.GetClient()); err != nil {

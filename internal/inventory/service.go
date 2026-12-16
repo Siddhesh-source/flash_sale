@@ -29,10 +29,10 @@ func (s *Service) CreateSale(ctx context.Context, sale *models.Sale) error {
 	sale.Status = models.SaleStatusPending
 
 	query := `
-		INSERT INTO sales (id, name, total_stock, start_time, end_time, status, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO sales (id, name, price_cents, total_stock, starts_at, ends_at, status, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`
-	_, err := s.db.Exec(ctx, query, sale.ID, sale.Name, sale.TotalStock, sale.StartTime, sale.EndTime, sale.Status, sale.CreatedAt)
+	_, err := s.db.Exec(ctx, query, sale.ID, sale.Name, sale.PriceCents, sale.TotalStock, sale.StartTime, sale.EndTime, sale.Status, sale.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("failed to create sale: %w", err)
 	}
@@ -60,11 +60,11 @@ func (s *Service) CreateSale(ctx context.Context, sale *models.Sale) error {
 }
 
 func (s *Service) GetSale(ctx context.Context, saleID uuid.UUID) (*models.Sale, *models.SaleStats, error) {
-	query := `SELECT id, name, total_stock, start_time, end_time, status, created_at FROM sales WHERE id = $1`
+	query := `SELECT id, name, price_cents, total_stock, starts_at, ends_at, status, created_at FROM sales WHERE id = $1`
 
 	var sale models.Sale
 	err := s.db.QueryRow(ctx, query, saleID).Scan(
-		&sale.ID, &sale.Name, &sale.TotalStock, &sale.StartTime, &sale.EndTime, &sale.Status, &sale.CreatedAt,
+		&sale.ID, &sale.Name, &sale.PriceCents, &sale.TotalStock, &sale.StartTime, &sale.EndTime, &sale.Status, &sale.CreatedAt,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get sale: %w", err)
