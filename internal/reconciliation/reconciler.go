@@ -2,6 +2,7 @@ package reconciliation
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strconv"
 	"time"
@@ -87,7 +88,7 @@ func (r *Reconciler) reconcileSale(ctx context.Context, saleID uuid.UUID) error 
 func redisInt(ctx context.Context, client *redisclient.Client, saleID, suffix string) (int, error) {
 	value, err := client.GetClient().Get(ctx, "{sale:"+saleID+"}:"+suffix).Result()
 	if err != nil {
-		if err == redis.Nil {
+		if errors.Is(err, redis.Nil) {
 			return 0, nil
 		}
 		return 0, err
