@@ -6,10 +6,11 @@ import (
 )
 
 func TestLoadDefaults(t *testing.T) {
-	for _, k := range []string{"REDIS_URL", "DATABASE_URL", "SERVER_PORT", "RESERVATION_TTL_SECONDS",
+	for _, k := range []string{"REDIS_URL", "DATABASE_URL", "JWT_SECRET", "SERVER_PORT", "RESERVATION_TTL_SECONDS",
 		"RATE_LIMIT_CAPACITY", "RATE_LIMIT_RATE_PER_SEC", "RECONCILIATION_INTERVAL_SECONDS"} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("JWT_SECRET", "test-secret")
 
 	cfg, err := Load()
 	if err != nil {

@@ -1,40 +1,35 @@
 package api
 
 import (
-	"context"
+	"net"
 	"net/http"
 	"strconv"
 
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/metrics"
+	"github.com/Siddhesh-source/flash-sale/internal/problem"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
 )
-
-type contextKey string
-
-const userIDKey contextKey = "user_id"
 
 func RateLimitMiddleware(limiter *ratelimit.Limiter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			userID := r.Header.Get("X-User-ID")
-			if userID == "" {
-				userID = r.RemoteAddr
+			key := "ip:" + clientIP(r)
+			if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+				key = "user:" + claims.Subject
 			}
 
-			ctx := context.WithValue(r.Context(), userIDKey, userID)
-			r = r.WithContext(ctx)
-
-			allowed, remaining, err := limiter.Allow(r.Context(), userID)
+			allowed, remaining, err := limiter.Allow(r.Context(), key)
 			if err != nil {
-				http.Error(w, "Rate limiter error", http.StatusInternalServerError)
+				problem.Write(w, http.StatusInternalServerError, "Internal Server Error", "The rate limiter is unavailable.")
 				return
 			}
 
 			if !allowed {
-				metrics.RateLimitedTotal.WithLabelValues(userID).Inc()
+				metrics.RateLimitedTotal.WithLabelValues(key).Inc()
 				w.Header().Set("Retry-After", "1")
 				w.Header().Set("X-RateLimit-Remaining", "0")
-				http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
+				problem.Write(w, http.StatusTooManyRequests, "Too Many Requests", "Rate limit exceeded.")
 				return
 			}
 
@@ -42,4 +37,12 @@ func RateLimitMiddleware(limiter *ratelimit.Limiter) func(http.Handler) http.Han
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }

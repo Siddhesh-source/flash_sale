@@ -5,7 +5,9 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/problem"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -22,12 +24,14 @@ var upgrader = websocket.Upgrader{
 type Handler struct {
 	hub              *Hub
 	inventoryService *inventory.Service
+	authenticator    *auth.Authenticator
 }
 
-func NewHandler(hub *Hub, inventoryService *inventory.Service) *Handler {
+func NewHandler(hub *Hub, inventoryService *inventory.Service, authenticator *auth.Authenticator) *Handler {
 	return &Handler{
 		hub:              hub,
 		inventoryService: inventoryService,
+		authenticator:    authenticator,
 	}
 }
 
@@ -35,17 +39,16 @@ func (h *Handler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
 
-	userIDStr := r.URL.Query().Get("user_id")
-	var userID string
-	if userIDStr != "" {
-		if _, err := uuid.Parse(userIDStr); err == nil {
-			userID = userIDStr
-		}
+	claims, err := h.authenticator.Parse(auth.Token(r))
+	if err != nil {
+		problem.Write(w, http.StatusUnauthorized, "Unauthorized", "A valid bearer token is required.")
+		return
 	}
+	userID := claims.Subject
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {

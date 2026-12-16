@@ -40,6 +40,9 @@ jobs:
       - name: Build
         run: go build ./...
 
+      - name: Check API contract
+        run: go test ./internal/api -run TestOpenAPIContractContainsEveryRoute
+
       - name: Vet (including integration and chaos tests)
         run: |
           go vet ./...

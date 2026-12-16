@@ -139,3 +139,18 @@ Why: durable truth and idempotent consumers are safer than pretending Redis pub/
 Date: 2026-12-16 · Phase: 4 · Status: accepted
 Decision: the in-process simulator marks a payment failed when configured latency exceeds `PAYMENT_TIMEOUT_MILLISECONDS`; the same `confirmed -> failed` transition decrements sold stock once.
 Why: timeout is a payment outcome, not a second inventory path. Reusing the guarded transition keeps timeout, failure, duplicates and out-of-order delivery on one idempotent rule.
+
+## D-022: Use short-lived HS256 demo tokens for the API identity boundary
+Date: 2026-12-16 · Phase: 5 · Status: accepted
+Decision: the demo endpoint issues a 24-hour HS256 JWT signed by `JWT_SECRET`; the exact name `admin` receives the administrator role, and every other name receives the user role.
+Why: it removes spoofable caller identity from every route while keeping local setup small. A real identity provider, key rotation and refresh tokens remain later work.
+
+## D-023: Map domain errors to RFC 9457 at the HTTP edge
+Date: 2026-12-16 · Phase: 5 · Status: accepted
+Decision: handlers pass typed errors to one problem writer, which emits `application/problem+json` and stable status codes; handlers never send raw error strings.
+Why: clients can depend on status and problem shape without receiving database or implementation details.
+
+## D-024: Keep the API route contract checked in
+Date: 2026-12-16 · Phase: 5 · Status: accepted
+Decision: `api/openapi.yaml` is the handwritten contract and a CI test checks that every registered route has a path entry.
+Why: a small dependency-free check catches the most damaging documentation drift without introducing a code-generation toolchain.

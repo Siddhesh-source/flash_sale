@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 5: Identity and API contract** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -9,7 +9,7 @@ Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (don
 | 2 | Data model and Postgres invariant | Done (2026-12-16) | New schema (goose, on startup); `internal/store` with idempotent transitions; 7 tests against real Postgres, in CI too |
 | 3 | Redis gate and reserve/confirm/release | Done (2026-12-16) | Embedded one-transition Lua scripts, store-backed ordering, HTTP flow and real Redis/Postgres regression tests |
 | 4 | Expiry, reconciler, outbox, payment saga | Done (2026-12-16) | Atomic expiry claims, CAS reconciliation, transactional outbox relay and guarded payment simulator |
-| 5 | Identity and API contract | Not started | |
+| 5 | Identity and API contract | Done (2026-12-16) | HS256 identity, ownership checks, rate limits, RFC 9457 errors and OpenAPI route contract |
 | 6 | Proof suite | Not started | |
 | 7 | Benchmarks | Not started | |
 | 8 | Reliability add-ons | Not started | |
@@ -34,13 +34,16 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 - **Later:** Redis keyspace notifications remain deliberately out of scope; expiry uses polling so every replica follows the same path.
 - **Later:** A real payment provider, durable webhook ingress and multi-process payment orchestration remain out of scope.
-- **Phase 5:** errors still return `err.Error()` to clients in several handlers; replace with RFC 9457 problems.
+- **Later:** real identity-provider integration, refresh tokens and key rotation.
+- **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
 - **Phase 6:** chaos tests (`-tags chaos`) have lint findings (unchecked errors, an unused helper); rewrite them as part of the proof suite.
 - **Phase 6:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 
 ## Log
 
 - **2026-12-16, phase 3:** Rewired reserve, confirm and release onto `internal/store`. Redis now embeds one atomic script per transition; reserve owns idempotency and the one-active-hold user limit, compensates once when Postgres rejects a hold, and confirm writes Postgres before Redis. Added C1, C2, C4, C6 and C7 regression tests using real services. Deleted the old expiry, reconciler and order paths until their phase arrives.
+
+- **2026-12-16, phase 5:** Replaced caller-supplied identity with HS256 bearer tokens issued by the demo endpoint. Admin-only sale management, reservation ownership checks and WebSocket authentication now derive identity from verified claims. All handlers map typed domain errors once to RFC 9457 problem documents; authenticated requests rate-limit by subject and public requests by IP. Added an OpenAPI contract and a CI route coverage check.
 
 - **2026-12-16, phase 2:** Replaced the three old migrations with one goose migration (embedded, applied on startup): `sales` with `held`/`sold` and `CHECK (held + sold <= total_stock)`, `reservations` (text `user_id`, no FKs to users/items), `orders` (unique `reservation_id`, cents), `outbox`, append-only `audit_log`. New `internal/store`: `HoldStock`, `ConfirmReservation`, `ReleaseReservation`, `ExpireReservation`, each one SQL statement. Tests against real Postgres: the CHECK rejects oversells directly; 1,000 concurrent holds on 100 units leave exactly 100 held; every transition is safe to repeat; confirm after the deadline fails. CI gained a Postgres service. Upgraded testcontainers so its Docker client builds alongside goose's dependencies.
 

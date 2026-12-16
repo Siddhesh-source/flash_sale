@@ -32,8 +32,17 @@ func NewLimiter(rdb *redis.Client, capacity, ratePerSec float64) (*Limiter, erro
 }
 
 func (l *Limiter) loadScript(ctx context.Context) error {
-	scriptPath := filepath.Join("internal", "redis", "scripts", "token_bucket.lua")
-	script, err := os.ReadFile(scriptPath)
+	var script []byte
+	var err error
+	for _, scriptPath := range []string{
+		filepath.Join("internal", "redis", "scripts", "token_bucket.lua"),
+		filepath.Join("..", "redis", "scripts", "token_bucket.lua"),
+	} {
+		script, err = os.ReadFile(scriptPath)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("failed to read token_bucket.lua: %w", err)
 	}

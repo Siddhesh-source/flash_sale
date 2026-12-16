@@ -7,6 +7,7 @@ import (
 
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
 	"github.com/Siddhesh-source/flash-sale/internal/models"
+	"github.com/Siddhesh-source/flash-sale/internal/problem"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -41,7 +42,7 @@ type UpdateStatusRequest struct {
 func (h *SalesHandler) CreateSale(w http.ResponseWriter, r *http.Request) {
 	var req CreateSaleRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The request body is invalid.")
 		return
 	}
 
@@ -54,7 +55,7 @@ func (h *SalesHandler) CreateSale(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.inventoryService.CreateSale(r.Context(), sale); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		problem.WriteError(w, err)
 		return
 	}
 
@@ -67,13 +68,13 @@ func (h *SalesHandler) GetSale(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
 
 	sale, stats, err := h.inventoryService.GetSale(r.Context(), saleID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		problem.WriteError(w, err)
 		return
 	}
 
@@ -85,18 +86,18 @@ func (h *SalesHandler) UpdateSaleStatus(w http.ResponseWriter, r *http.Request) 
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
 
 	var req UpdateStatusRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The request body is invalid.")
 		return
 	}
 
 	if err := h.inventoryService.UpdateSaleStatus(r.Context(), saleID, req.Status); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		problem.WriteError(w, err)
 		return
 	}
 

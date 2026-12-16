@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
+	"github.com/Siddhesh-source/flash-sale/internal/problem"
 	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -19,35 +21,17 @@ func NewWaitlistHandler(waitlistService *waitlist.Service) *WaitlistHandler {
 	}
 }
 
-type JoinWaitlistRequest struct {
-	UserID uuid.UUID `json:"user_id"`
-}
-
 func (h *WaitlistHandler) Join(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
-
-	var req JoinWaitlistRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	response, err := h.waitlistService.Join(r.Context(), saleID, req.UserID)
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	response, err := h.waitlistService.Join(r.Context(), saleID, claims.Subject)
 	if err != nil {
-		if err.Error() == "stock available" {
-			http.Error(w, "Stock available, please reserve directly", http.StatusConflict)
-			return
-		}
-		if err.Error() == "already in waitlist" {
-			http.Error(w, "Already in waitlist", http.StatusConflict)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		problem.WriteError(w, err)
 		return
 	}
 
@@ -60,25 +44,14 @@ func (h *WaitlistHandler) GetPosition(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
 
-	userIDStr := r.URL.Query().Get("user_id")
-	if userIDStr == "" {
-		http.Error(w, "user_id query parameter required", http.StatusBadRequest)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
+	response, err := h.waitlistService.GetPosition(r.Context(), saleID, claims.Subject)
 	if err != nil {
-		http.Error(w, "Invalid user ID", http.StatusBadRequest)
-		return
-	}
-
-	response, err := h.waitlistService.GetPosition(r.Context(), saleID, userID)
-	if err != nil {
-		http.Error(w, "User not in waitlist", http.StatusNotFound)
+		problem.WriteError(w, err)
 		return
 	}
 
@@ -90,18 +63,13 @@ func (h *WaitlistHandler) Leave(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
 
-	var req JoinWaitlistRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	if err := h.waitlistService.Leave(r.Context(), saleID, req.UserID); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := h.waitlistService.Leave(r.Context(), saleID, claims.Subject); err != nil {
+		problem.WriteError(w, err)
 		return
 	}
 

@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
+	"time"
 
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
+	"github.com/Siddhesh-source/flash-sale/internal/problem"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/Siddhesh-source/flash-sale/internal/store"
 	"github.com/go-chi/chi/v5"
@@ -25,25 +27,21 @@ func (h *ReservationsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 	saleIDStr := chi.URLParam(r, "id")
 	saleID, err := uuid.Parse(saleIDStr)
 	if err != nil {
-		http.Error(w, "Invalid sale ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The sale ID is invalid.")
 		return
 	}
 
-	userID := r.Header.Get("X-User-ID") // TODO(phase5): derive identity from JWT.
-	if userID == "" {
-		http.Error(w, "X-User-ID is required", http.StatusBadRequest)
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		problem.Write(w, http.StatusUnauthorized, "Unauthorized", "A valid bearer token is required.")
 		return
 	}
 
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 
-	reservation, err := h.reservationService.Reserve(r.Context(), userID, saleID, idempotencyKey)
+	reservation, err := h.reservationService.Reserve(r.Context(), claims.Subject, saleID, idempotencyKey)
 	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, store.ErrSoldOut) || errors.Is(err, store.ErrAlreadyHolding) {
-			status = http.StatusConflict
-		}
-		http.Error(w, err.Error(), status)
+		problem.WriteError(w, err)
 		return
 	}
 
@@ -56,13 +54,27 @@ func (h *ReservationsHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 	reservationIDStr := chi.URLParam(r, "id")
 	reservationID, err := uuid.Parse(reservationIDStr)
 	if err != nil {
-		http.Error(w, "Invalid reservation ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The reservation ID is invalid.")
+		return
+	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	current, err := h.reservationService.Get(r.Context(), reservationID)
+	if err != nil {
+		problem.WriteError(w, err)
+		return
+	}
+	if current.UserID != claims.Subject {
+		problem.Write(w, http.StatusForbidden, "Forbidden", "The reservation belongs to another user.")
+		return
+	}
+	if current.Status == store.StatusExpired || time.Now().After(current.ExpiresAt) {
+		problem.Write(w, http.StatusGone, "Gone", "The reservation has expired.")
 		return
 	}
 
 	order, err := h.reservationService.Confirm(r.Context(), reservationID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		problem.WriteError(w, err)
 		return
 	}
 
@@ -75,12 +87,26 @@ func (h *ReservationsHandler) Release(w http.ResponseWriter, r *http.Request) {
 	reservationIDStr := chi.URLParam(r, "id")
 	reservationID, err := uuid.Parse(reservationIDStr)
 	if err != nil {
-		http.Error(w, "Invalid reservation ID", http.StatusBadRequest)
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The reservation ID is invalid.")
+		return
+	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	current, err := h.reservationService.Get(r.Context(), reservationID)
+	if err != nil {
+		problem.WriteError(w, err)
+		return
+	}
+	if current.UserID != claims.Subject {
+		problem.Write(w, http.StatusForbidden, "Forbidden", "The reservation belongs to another user.")
+		return
+	}
+	if current.Status == store.StatusExpired || time.Now().After(current.ExpiresAt) {
+		problem.Write(w, http.StatusGone, "Gone", "The reservation has expired.")
 		return
 	}
 
 	if err := h.reservationService.Release(r.Context(), reservationID); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		problem.WriteError(w, err)
 		return
 	}
 

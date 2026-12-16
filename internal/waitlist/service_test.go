@@ -51,7 +51,7 @@ func TestJoinWaitlistWhenStockAvailable(t *testing.T) {
 	require.NoError(t, err)
 
 	userID := uuid.New()
-	_, err = waitlistService.Join(ctx, sale.ID, userID)
+	_, err = waitlistService.Join(ctx, sale.ID, userID.String())
 	assert.Error(t, err)
 	assert.Equal(t, "stock available", err.Error())
 }
@@ -75,11 +75,11 @@ func TestJoinWaitlistTwice(t *testing.T) {
 
 	userID := uuid.New()
 
-	join1, err := waitlistService.Join(ctx, sale.ID, userID)
+	join1, err := waitlistService.Join(ctx, sale.ID, userID.String())
 	require.NoError(t, err)
 	assert.Equal(t, 1, join1.Position)
 
-	_, err = waitlistService.Join(ctx, sale.ID, userID)
+	_, err = waitlistService.Join(ctx, sale.ID, userID.String())
 	assert.Error(t, err)
 	assert.Equal(t, "already in waitlist", err.Error())
 }

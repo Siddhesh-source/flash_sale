@@ -40,8 +40,8 @@ Stock returns to the pool on exactly three edges (released, expired, failed), ea
 | Graceful shutdown | ✅ One context cancels every background worker on SIGINT/SIGTERM |
 | WebSocket hub | ✅ Room and per-user fan-out, covered by tests including a goroutine-leak check |
 | Reserve, confirm, release (HTTP) | ✅ Redis state transitions plus idempotent Postgres transitions; real Redis/Postgres regression tests |
-| Expiry, reconciliation | ⚠️ Known overselling bugs (C3, C5). Rebuilt in phase 4 |
-| Auth | ⚠️ None yet: callers pass `user_id` themselves. Added in phase 5 |
+| Expiry, reconciliation | ✅ Replica-safe expiry claims, Postgres backstop, CAS reconciliation, transactional outbox and payment saga |
+| Auth and API contract | ✅ HS256 bearer JWTs, ownership checks, RFC 9457 errors, rate limits and `api/openapi.yaml` |
 
 ## Getting started
 
@@ -55,20 +55,22 @@ make run                 # API on http://localhost:8080 (run from the repo root)
 
 `GET /healthz` returns `503` while startup reconciliation runs, then `200`.
 
-### Reserve and confirm with curl
+### Create, reserve and confirm with curl
 
 Create a sale whose window is open, activate it, reserve one unit, then confirm the returned reservation:
 
 ```bash
-SALE=$(curl -s -X POST http://localhost:8080/api/sales -H 'Content-Type: application/json' -d '{"name":"Demo","price_cents":4999,"total_stock":1,"start_time":"2026-01-01T00:00:00Z","end_time":"2030-01-01T00:00:00Z"}')
+ADMIN_TOKEN=$(curl -s -X POST http://localhost:8080/auth/demo-token -H 'Content-Type: application/json' -d '{"name":"admin"}' | jq -r .token)
+USER_TOKEN=$(curl -s -X POST http://localhost:8080/auth/demo-token -H 'Content-Type: application/json' -d '{"name":"demo-user"}' | jq -r .token)
+SALE=$(curl -s -X POST http://localhost:8080/api/sales -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' -d '{"name":"Demo","price_cents":4999,"total_stock":1,"start_time":"2026-01-01T00:00:00Z","end_time":"2030-01-01T00:00:00Z"}')
 SALE_ID=$(printf '%s' "$SALE" | jq -r .id)
-curl -i -X PATCH "http://localhost:8080/api/sales/$SALE_ID/status" -H 'Content-Type: application/json' -d '{"status":"active"}'
-RESERVATION=$(curl -s -X POST "http://localhost:8080/api/sales/$SALE_ID/reservations" -H 'X-User-ID: demo-user' -H 'Idempotency-Key: demo-1')
+curl -i -X PATCH "http://localhost:8080/api/sales/$SALE_ID/status" -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' -d '{"status":"active"}'
+RESERVATION=$(curl -s -X POST "http://localhost:8080/api/sales/$SALE_ID/reservations" -H "Authorization: Bearer $USER_TOKEN" -H 'Idempotency-Key: demo-1')
 RESERVATION_ID=$(printf '%s' "$RESERVATION" | jq -r .id)
-curl -i -X POST "http://localhost:8080/api/reservations/$RESERVATION_ID/confirm"
+curl -i -X POST "http://localhost:8080/api/reservations/$RESERVATION_ID/confirm" -H "Authorization: Bearer $USER_TOKEN"
 ```
 
-`X-User-ID` is temporary demo identity and is replaced by JWT authentication in phase 5.
+The demo-token endpoint is intentionally simple; production deployments should replace it with a real identity provider.
 
 | Service | URL |
 |---|---|
@@ -77,23 +79,23 @@ curl -i -X POST "http://localhost:8080/api/reservations/$RESERVATION_ID/confirm"
 | Prometheus | http://localhost:9090 |
 | Jaeger | http://localhost:16686 |
 
-## API (as currently implemented)
+## API
 
-This documents today's routes. Phase 5 replaces the temporary caller-supplied identity header with authentication and adds an OpenAPI contract.
+The complete route contract is in [`api/openapi.yaml`](api/openapi.yaml). Protected routes use `Authorization: Bearer <JWT>`; the `admin` demo name is required for sale management.
 
 | Method and path | Body / query | Success |
 |---|---|---|
-| `POST /api/sales` | `{"name", "price_cents", "total_stock", "start_time", "end_time"}` | `201` sale |
+| `POST /auth/demo-token` | `{"name"}` | `201` JWT (`admin` gets the admin role) |
+| `POST /api/sales` | `{"name", "price_cents", "total_stock", "start_time", "end_time"}` | `201` sale; admin JWT |
 | `GET /api/sales/{id}` | | `200` sale with `stats` (`available`, `reserved`, `total`) |
 | `PATCH /api/sales/{id}/status` | `{"status"}` | `204` |
-| `POST /api/sales/{id}/reservations` | `X-User-ID` and optional `Idempotency-Key` headers | `201` reservation; `409` sold out or limit; `429` rate limited |
-| `POST /api/reservations/{id}/confirm` | | `200` order |
-| `DELETE /api/reservations/{id}` | | `204` |
-| `POST /api/sales/{id}/waitlist` | `{"user_id"}` | `201` `{"position"}`; `409` if stock is available or already queued |
-| `GET /api/sales/{id}/waitlist/position?user_id=` | | `200` `{"position"}` |
-| `DELETE /api/sales/{id}/waitlist` | `{"user_id"}` | `204` |
-| `GET /api/orders/{id}` | | `200` order |
-| `GET /ws/sales/{id}?user_id=` | | WebSocket: `stock_update`, `sale_ended`, `waitlist_promoted`, `reservation_expiring` |
+| `POST /api/sales/{id}/reservations` | Bearer JWT and optional `Idempotency-Key` | `201`; `401`, `409`, `429` on failure |
+| `POST /api/reservations/{id}/confirm` | Bearer JWT; owner only | `200`; `401`, `403`, `409`, `410` on failure |
+| `DELETE /api/reservations/{id}` | Bearer JWT; owner only | `204`; `401`, `403`, `409`, `410` on failure |
+| `POST /api/sales/{id}/waitlist` | Bearer JWT | `201`; `409` if stock is available or already queued |
+| `GET /api/sales/{id}/waitlist/position` | Bearer JWT | `200` `{"position"}` |
+| `DELETE /api/sales/{id}/waitlist` | Bearer JWT | `204` |
+| `GET /ws/sales/{id}` | Bearer JWT or `access_token` query parameter | WebSocket events |
 | `GET /healthz`, `GET /metrics` | | health; Prometheus metrics |
 
 ## Configuration
@@ -106,6 +108,7 @@ Environment variables (defaults in brackets):
 |---|---|
 | `REDIS_URL` [`redis://localhost:6379`] | Redis connection |
 | `DATABASE_URL` [`postgres://user:pass@localhost:5432/flashsale?sslmode=disable`] | Postgres connection |
+| `JWT_SECRET` | HS256 signing secret; required at startup |
 | `SERVER_PORT` [`8080`] | HTTP port |
 | `RESERVATION_TTL_SECONDS` [`600`] | How long a hold lasts |
 | `RATE_LIMIT_CAPACITY` [`10`], `RATE_LIMIT_RATE_PER_SEC` [`2`] | Per-caller token bucket |

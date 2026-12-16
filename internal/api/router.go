@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/Siddhesh-source/flash-sale/internal/api/handlers"
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
@@ -19,6 +20,7 @@ func NewRouter(
 	waitlistService *waitlist.Service,
 	wsHandler *ws.Handler,
 	rateLimiter *ratelimit.Limiter,
+	authenticator *auth.Authenticator,
 ) *chi.Mux {
 	r := chi.NewRouter()
 
@@ -32,28 +34,30 @@ func NewRouter(
 	salesHandler := handlers.NewSalesHandler(inventoryService)
 	reservationsHandler := handlers.NewReservationsHandler(reservationService)
 	waitlistHandler := handlers.NewWaitlistHandler(waitlistService)
+	authHandler := handlers.NewAuthHandler(authenticator)
 
 	// Prometheus scrape endpoint
 	r.Handle("/metrics", promhttp.Handler())
 	r.Get("/healthz", HealthzHandler)
+	r.With(RateLimitMiddleware(rateLimiter)).Post("/auth/demo-token", authHandler.DemoToken)
 
 	r.Route("/api", func(r chi.Router) {
-		r.Post("/sales", salesHandler.CreateSale)
-		r.Get("/sales/{id}", salesHandler.GetSale)
-		r.Patch("/sales/{id}/status", salesHandler.UpdateSaleStatus)
+		r.With(authenticator.RequireAdmin, RateLimitMiddleware(rateLimiter)).Post("/sales", salesHandler.CreateSale)
+		r.With(RateLimitMiddleware(rateLimiter)).Get("/sales/{id}", salesHandler.GetSale)
+		r.With(authenticator.RequireAdmin, RateLimitMiddleware(rateLimiter)).Patch("/sales/{id}/status", salesHandler.UpdateSaleStatus)
 
-		r.With(RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
-		r.With(RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/waitlist", waitlistHandler.Join)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/waitlist", waitlistHandler.Join)
 
-		r.Get("/sales/{id}/waitlist/position", waitlistHandler.GetPosition)
-		r.Delete("/sales/{id}/waitlist", waitlistHandler.Leave)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Get("/sales/{id}/waitlist/position", waitlistHandler.GetPosition)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Delete("/sales/{id}/waitlist", waitlistHandler.Leave)
 
-		r.Post("/reservations/{id}/confirm", reservationsHandler.Confirm)
-		r.Delete("/reservations/{id}", reservationsHandler.Release)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/reservations/{id}/confirm", reservationsHandler.Confirm)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Delete("/reservations/{id}", reservationsHandler.Release)
 
 	})
 
-	r.Get("/ws/sales/{id}", wsHandler.HandleWebSocket)
+	r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Get("/ws/sales/{id}", wsHandler.HandleWebSocket)
 
 	return r
 }

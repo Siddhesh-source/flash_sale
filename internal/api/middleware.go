@@ -4,6 +4,8 @@ import (
 	"log"
 	"net/http"
 	"time"
+
+	"github.com/Siddhesh-source/flash-sale/internal/problem"
 )
 
 func LoggingMiddleware(next http.Handler) http.Handler {
@@ -20,7 +22,7 @@ func RecoveryMiddleware(next http.Handler) http.Handler {
 		defer func() {
 			if err := recover(); err != nil {
 				log.Printf("Panic recovered: %v", err)
-				http.Error(w, "Internal server error", http.StatusInternalServerError)
+				problem.Write(w, http.StatusInternalServerError, "Internal Server Error", "The server could not complete the request.")
 			}
 		}()
 		next.ServeHTTP(w, r)

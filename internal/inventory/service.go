@@ -2,14 +2,18 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/models"
 	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+var ErrNotFound = errors.New("sale not found")
 
 type Service struct {
 	redis *redisclient.Client
@@ -67,6 +71,9 @@ func (s *Service) GetSale(ctx context.Context, saleID uuid.UUID) (*models.Sale, 
 		&sale.ID, &sale.Name, &sale.PriceCents, &sale.TotalStock, &sale.StartTime, &sale.EndTime, &sale.Status, &sale.CreatedAt,
 	)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, ErrNotFound
+		}
 		return nil, nil, fmt.Errorf("failed to get sale: %w", err)
 	}
 

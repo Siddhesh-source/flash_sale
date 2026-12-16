@@ -21,6 +21,10 @@ func NewService(redis *redisclient.Client, db *pgxpool.Pool, reservationTTL int)
 	return &Service{redis: redis, store: store.New(db), ttl: time.Duration(reservationTTL) * time.Second}
 }
 
+func (s *Service) Get(ctx context.Context, reservationID uuid.UUID) (store.Reservation, error) {
+	return s.store.Reservation(ctx, reservationID)
+}
+
 func (s *Service) Reserve(ctx context.Context, userID string, saleID uuid.UUID, idempotencyKey string) (store.Reservation, error) {
 	reservationID := uuid.New()
 	code, existingID, err := s.redis.Reserve(ctx, saleID.String(), reservationID.String(), userID, idempotencyKey, s.ttl)

@@ -13,6 +13,7 @@ import (
 type Config struct {
 	RedisURL                      string
 	DatabaseURL                   string
+	JWTSecret                     string
 	ServerPort                    string
 	ReservationTTLSeconds         int
 	RateLimitCapacity             float64
@@ -37,6 +38,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		RedisURL:                      str("REDIS_URL", "redis://localhost:6379"),
 		DatabaseURL:                   str("DATABASE_URL", "postgres://user:pass@localhost:5432/flashsale?sslmode=disable"),
+		JWTSecret:                     str("JWT_SECRET", ""),
 		ServerPort:                    str("SERVER_PORT", "8080"),
 		ReservationTTLSeconds:         integer("RESERVATION_TTL_SECONDS", 600, &errs),
 		RateLimitCapacity:             float("RATE_LIMIT_CAPACITY", 10, &errs),
@@ -55,6 +57,9 @@ func Load() (*Config, error) {
 
 	if cfg.ReservationTTLSeconds <= 0 {
 		errs = append(errs, errors.New("RESERVATION_TTL_SECONDS must be positive"))
+	}
+	if cfg.JWTSecret == "" {
+		errs = append(errs, errors.New("JWT_SECRET must be set"))
 	}
 	if cfg.RateLimitCapacity <= 0 || cfg.RateLimitRatePerSec <= 0 {
 		errs = append(errs, errors.New("RATE_LIMIT_CAPACITY and RATE_LIMIT_RATE_PER_SEC must be positive"))

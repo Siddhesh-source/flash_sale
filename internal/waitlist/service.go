@@ -2,11 +2,18 @@ package waitlist
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
+)
+
+var (
+	ErrStockAvailable = errors.New("stock available")
+	ErrAlreadyQueued  = errors.New("already in waitlist")
+	ErrNotFound       = errors.New("user not in waitlist")
 )
 
 type Service struct {
@@ -29,20 +36,20 @@ type PositionResponse struct {
 	TotalWaiting int `json:"total_waiting"`
 }
 
-func (s *Service) Join(ctx context.Context, saleID, userID uuid.UUID) (*JoinResponse, error) {
+func (s *Service) Join(ctx context.Context, saleID uuid.UUID, userID string) (*JoinResponse, error) {
 	timestamp := time.Now().Unix()
 
-	rank, err := s.redis.WaitlistJoin(ctx, saleID.String(), userID.String(), timestamp)
+	rank, err := s.redis.WaitlistJoin(ctx, saleID.String(), userID, timestamp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to join waitlist: %w", err)
 	}
 
 	if rank == -1 {
-		return nil, fmt.Errorf("stock available")
+		return nil, ErrStockAvailable
 	}
 
 	if rank == -2 {
-		return nil, fmt.Errorf("already in waitlist")
+		return nil, ErrAlreadyQueued
 	}
 
 	return &JoinResponse{
@@ -51,13 +58,13 @@ func (s *Service) Join(ctx context.Context, saleID, userID uuid.UUID) (*JoinResp
 	}, nil
 }
 
-func (s *Service) GetPosition(ctx context.Context, saleID, userID uuid.UUID) (*PositionResponse, error) {
+func (s *Service) GetPosition(ctx context.Context, saleID uuid.UUID, userID string) (*PositionResponse, error) {
 	rdb := s.redis.GetClient()
 	waitlistKey := fmt.Sprintf("sale:%s:waitlist", saleID)
 
-	rank, err := rdb.ZRank(ctx, waitlistKey, userID.String()).Result()
+	rank, err := rdb.ZRank(ctx, waitlistKey, userID).Result()
 	if err != nil {
-		return nil, fmt.Errorf("user not in waitlist")
+		return nil, ErrNotFound
 	}
 
 	total, err := rdb.ZCard(ctx, waitlistKey).Result()
@@ -71,17 +78,17 @@ func (s *Service) GetPosition(ctx context.Context, saleID, userID uuid.UUID) (*P
 	}, nil
 }
 
-func (s *Service) Leave(ctx context.Context, saleID, userID uuid.UUID) error {
+func (s *Service) Leave(ctx context.Context, saleID uuid.UUID, userID string) error {
 	rdb := s.redis.GetClient()
 	waitlistKey := fmt.Sprintf("sale:%s:waitlist", saleID)
 
-	removed, err := rdb.ZRem(ctx, waitlistKey, userID.String()).Result()
+	removed, err := rdb.ZRem(ctx, waitlistKey, userID).Result()
 	if err != nil {
 		return fmt.Errorf("failed to leave waitlist: %w", err)
 	}
 
 	if removed == 0 {
-		return fmt.Errorf("user not in waitlist")
+		return ErrNotFound
 	}
 
 	return nil

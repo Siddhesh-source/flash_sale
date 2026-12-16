@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/api"
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/config"
 	"github.com/Siddhesh-source/flash-sale/internal/events"
 	"github.com/Siddhesh-source/flash-sale/internal/expiry"
@@ -104,8 +105,9 @@ func run() error {
 	go fanOut(ctx, redisClient, "sale:*:pubsub", hub.Publish)
 	go fanOut(ctx, redisClient, "user:*:events", hub.PublishToUser)
 
-	wsHandler := ws.NewHandler(hub, inventoryService)
-	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, rateLimiter)
+	authenticator := auth.New(cfg.JWTSecret)
+	wsHandler := ws.NewHandler(hub, inventoryService, authenticator)
+	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, rateLimiter, authenticator)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.ServerPort,
