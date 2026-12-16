@@ -7,7 +7,7 @@ PKG      := ./...
 -include .env
 export
 
-.PHONY: all build run test test-integration test-proof test-chaos test-cover benchmark stampede sustained lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
+.PHONY: all build run test test-integration test-proof test-chaos test-cover benchmark stampede sustained charts lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
 
 all: tidy build
 
@@ -47,6 +47,10 @@ stampede:
 ## sustained: run the ten-minute mixed-traffic k6 scenario
 sustained:
 	docker compose --profile load-test run --rm -e RATE=2000 -e DURATION=10m k6
+
+## charts: regenerate benchmark PNG charts from the checked-in summary data
+charts:
+	$(GO) run ./cmd/benchmarkcharts -input benchmarks/data.csv -output-dir docs/img
 
 ## test-cover: run unit tests with a coverage report
 test-cover:

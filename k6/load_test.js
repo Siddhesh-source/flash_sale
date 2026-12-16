@@ -8,6 +8,7 @@ const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const RATE = Number(__ENV.RATE || 50000);
 const DURATION = __ENV.DURATION || '10s';
 const JWT_SECRET = __ENV.JWT_SECRET || 'change-me';
+const MODE = __ENV.MODE || 'stampede';
 
 export const options = {
   scenarios: {
@@ -45,6 +46,14 @@ export function setup() {
 export default function (data) {
   const user = `load-${__VU}-${__ITER}-${uuidv4()}`;
   const userToken = token(user, 'user');
+  if (MODE === 'mixed' && __ITER % 5 === 0) {
+    const response = http.get(`${BASE_URL}/api/sales/${data.saleID}`, {
+      headers: { Authorization: `Bearer ${data.adminToken}` },
+      tags: { name: 'read-sale' },
+    });
+    check(response, { 'sale read succeeds': (r) => r.status === 200 });
+    return;
+  }
   const response = http.post(`${BASE_URL}/api/sales/${data.saleID}/reservations`, null, {
     headers: { Authorization: `Bearer ${userToken}`, 'Idempotency-Key': uuidv4() },
     tags: { name: 'reserve' },

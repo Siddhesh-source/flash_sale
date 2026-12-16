@@ -11,6 +11,14 @@ on:
         description: k6 stampede duration
         required: false
         default: 10s
+      mode:
+        description: k6 traffic mode (stampede or mixed)
+        required: false
+        default: stampede
+      runs:
+        description: number of k6 repetitions
+        required: false
+        default: '3'
 
 jobs:
   benchmark:
@@ -38,6 +46,7 @@ jobs:
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: change-me
       SERVER_PORT: 8080
+      RUNS: ${{ inputs.runs }}
     steps:
       - uses: actions/checkout@v5
 
@@ -47,8 +56,10 @@ jobs:
 
       - name: Start API
         run: |
+          mkdir -p benchmark-results
           go build -o "$RUNNER_TEMP/flash-sale" ./cmd/server
           "$RUNNER_TEMP/flash-sale" > "$RUNNER_TEMP/server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/api.pid"
           for attempt in {1..30}; do
             curl --fail --silent http://localhost:8080/healthz && break
             sleep 1
@@ -57,7 +68,7 @@ jobs:
       - name: Run Postgres and Redis baselines
         run: |
           mkdir -p benchmark-results
-          for run in 1 2 3; do
+          for run in $(seq 1 "$RUNS"); do
             go test -tags benchmark -run '^$' -bench . -benchmem -benchtime=5s ./benchmarks/... \
               | tee "benchmark-results/baselines-run-${run}.txt"
           done
@@ -66,18 +77,33 @@ jobs:
         env:
           RATE: ${{ inputs.rate }}
           DURATION: ${{ inputs.duration }}
+          MODE: ${{ inputs.mode }}
+          RUNS: ${{ inputs.runs }}
         run: |
           mkdir -p benchmark-results
-          for run in 1 2 3; do
+          API_PID=$(cat "$RUNNER_TEMP/api.pid")
+          : > benchmark-results/process-samples.tsv
+          (
+            while kill -0 "$API_PID" 2>/dev/null; do
+              timestamp=$(date -u +%FT%TZ)
+              goroutines=$(curl --fail --silent http://127.0.0.1:8080/metrics | awk '$1 == "go_goroutines" {print $2; exit}')
+              resident=$(curl --fail --silent http://127.0.0.1:8080/metrics | awk '$1 == "process_resident_memory_bytes" {print $2; exit}')
+              printf '%s\t%s\t%s\n' "$timestamp" "${goroutines:-0}" "${resident:-0}" >> benchmark-results/process-samples.tsv
+              sleep 30
+            done
+          ) &
+          SAMPLER_PID=$!
+          for run in $(seq 1 "$RUNS"); do
             docker run --network host --rm \
               --user 0:0 \
               -e BASE_URL=http://127.0.0.1:8080 \
-              -e JWT_SECRET="$JWT_SECRET" -e RATE="$RATE" -e DURATION="$DURATION" \
+              -e JWT_SECRET="$JWT_SECRET" -e RATE="$RATE" -e DURATION="$DURATION" -e MODE="$MODE" \
               -v "$GITHUB_WORKSPACE/k6:/scripts:ro" \
               -v "$GITHUB_WORKSPACE/benchmark-results:/results" \
               grafana/k6:0.50.0 run \
               --summary-export "/results/k6-run-${run}.json" /scripts/load_test.js
           done
+          kill "$SAMPLER_PID" 2>/dev/null || true
 
       - name: Upload raw benchmark results
         if: always()
