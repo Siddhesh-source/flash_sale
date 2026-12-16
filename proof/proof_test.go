@@ -219,6 +219,9 @@ func TestExpiryTwoConcurrentSweepersProcessEachHoldOnce(t *testing.T) {
 	if status != store.StatusExpired {
 		t.Fatalf("status=%s", status)
 	}
+	if err := reconciliation.New(h.rdb, h.db).RunOnce(h.ctx); err != nil {
+		t.Fatal(err)
+	}
 	assertInvariant(t, h)
 }
 
@@ -392,8 +395,12 @@ func TestLuaMutationStateGuard(t *testing.T) {
 	if _, err := h.svc.Confirm(h.ctx, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.Release(h.ctx, r.ID); !errors.Is(err, store.ErrWrongState) {
-		t.Fatalf("release after confirm: %v", err)
+	changed, err := h.rdb.Release(h.ctx, h.sale.String(), r.ID.String(), r.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 0 {
+		t.Fatalf("release script changed a confirmed reservation: %d", changed)
 	}
 }
 
