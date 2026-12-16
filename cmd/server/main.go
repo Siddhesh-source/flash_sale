@@ -92,7 +92,8 @@ func run() error {
 	inventoryService := inventory.NewService(redisClient, db)
 	reservationService := reservation.NewService(redisClient, db, cfg.ReservationTTLSeconds)
 	reserveLimiter := loadshedding.New(cfg.ReserveConcurrencyLimit, time.Duration(cfg.ReserveLatencyTargetMilliseconds)*time.Millisecond)
-	waitlistService := waitlist.NewService(redisClient)
+	waitlistService := waitlist.NewService(redisClient, cfg.JWTSecret)
+	go waitlistService.Run(ctx)
 	go expiry.New(redisClient, db).Run(ctx, time.Duration(cfg.ExpirySweepIntervalSeconds)*time.Second)
 	go reconciler.Run(ctx, time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
 	simulator := payment.New(db, time.Duration(cfg.PaymentLatencyMilliseconds)*time.Millisecond, time.Duration(cfg.PaymentTimeoutMilliseconds)*time.Millisecond, cfg.PaymentFailureRate, cfg.PaymentDuplicateRate, cfg.PaymentOutOfOrderRate)
@@ -108,7 +109,7 @@ func run() error {
 	go fanOut(ctx, redisClient, "user:*:events", hub.PublishToUser)
 
 	authenticator := auth.New(cfg.JWTSecret)
-	wsHandler := ws.NewHandler(hub, inventoryService, authenticator)
+	wsHandler := ws.NewHandler(hub, inventoryService, authenticator, waitlistService)
 	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, rateLimiter, authenticator, reserveLimiter)
 
 	server := &http.Server{

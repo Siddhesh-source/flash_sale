@@ -8,6 +8,7 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
 	"github.com/Siddhesh-source/flash-sale/internal/problem"
+	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -25,13 +26,19 @@ type Handler struct {
 	hub              *Hub
 	inventoryService *inventory.Service
 	authenticator    *auth.Authenticator
+	waitlistService  *waitlist.Service
 }
 
-func NewHandler(hub *Hub, inventoryService *inventory.Service, authenticator *auth.Authenticator) *Handler {
+func NewHandler(hub *Hub, inventoryService *inventory.Service, authenticator *auth.Authenticator, waitlistServices ...*waitlist.Service) *Handler {
+	var queue *waitlist.Service
+	if len(waitlistServices) > 0 {
+		queue = waitlistServices[0]
+	}
 	return &Handler{
 		hub:              hub,
 		inventoryService: inventoryService,
 		authenticator:    authenticator,
+		waitlistService:  queue,
 	}
 }
 
@@ -70,6 +77,13 @@ func (h *Handler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		if msgBytes, err := json.Marshal(initialMsg); err == nil {
 			client.DirectSend(msgBytes)
+		}
+	}
+	if h.waitlistService != nil {
+		if position, err := h.waitlistService.GetPosition(r.Context(), saleID, userID); err == nil {
+			if msgBytes, err := json.Marshal(map[string]interface{}{"event": "queue_position", "data": position}); err == nil {
+				client.DirectSend(msgBytes)
+			}
 		}
 	}
 	h.hub.Subscribe(saleID.String(), userID, client)

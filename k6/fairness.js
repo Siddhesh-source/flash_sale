@@ -1,0 +1,77 @@
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+import { Trend } from 'k6/metrics';
+import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
+import crypto from 'k6/crypto';
+import encoding from 'k6/encoding';
+
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
+const JWT_SECRET = __ENV.JWT_SECRET || 'change-me';
+const HumanSuccess = new Trend('human_success');
+const BotSuccess = new Trend('bot_success');
+
+export const options = {
+  scenarios: {
+    fleet: { executor: 'constant-vus', vus: Number(__ENV.VUS || 20), duration: __ENV.DURATION || '15s' },
+  },
+};
+
+export function setup() {
+  const admin = token('admin', 'admin');
+  const sale = http.post(`${BASE_URL}/api/sales`, JSON.stringify({
+    name: `fairness-${Date.now()}`, price_cents: 1, total_stock: 100,
+    start_time: new Date(Date.now() + 3000).toISOString(),
+    end_time: new Date(Date.now() + 3600000).toISOString(),
+  }), { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin}` } });
+  check(sale, { 'fairness sale created': (r) => r.status === 201 });
+  const saleID = JSON.parse(sale.body).id;
+  const status = http.patch(`${BASE_URL}/api/sales/${saleID}/status`, JSON.stringify({ status: 'active' }), { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin}` } });
+  check(status, { 'fairness sale activated': (r) => r.status === 204 });
+  return { saleID };
+}
+
+export default function (data) {
+  const human = __VU % 2 === 0;
+  const user = `${human ? 'human' : 'bot'}-${__VU}`;
+  const auth = { Authorization: `Bearer ${token(user, 'user')}` };
+  if (__ITER === 0) {
+    http.post(`${BASE_URL}/api/sales/${data.saleID}/waitlist`, null, { headers: auth });
+    sleep(4);
+  }
+  const position = http.get(`${BASE_URL}/api/sales/${data.saleID}/waitlist/position`, { headers: auth });
+  if (position.status !== 200) return;
+  const waiting = JSON.parse(position.body);
+  const headers = { ...auth, 'Idempotency-Key': uuidv4() };
+  if (human && waiting.admission_token) {
+    headers['X-Admission-Token'] = waiting.admission_token;
+    headers['X-Admission-Proof'] = solve(waiting.admission_challenge, waiting.proof_difficulty);
+  }
+  const response = http.post(`${BASE_URL}/api/sales/${data.saleID}/reservations`, null, { headers });
+  const success = response.status === 201;
+  (human ? HumanSuccess : BotSuccess).add(success ? 1 : 0);
+  check(response, { 'human or bot response is bounded': (r) => r.status === 201 || r.status === 403 || r.status === 409 || r.status === 429 });
+}
+
+function solve(challenge, difficulty) {
+  for (let nonce = 0; ; nonce++) {
+    const proof = String(nonce);
+    const digest = crypto.sha256(`${challenge}:${proof}`, 'hex');
+    let bits = 0;
+    for (const char of digest) {
+      const value = parseInt(char, 16);
+      if (value === 0) { bits += 4; continue; }
+      if (value < 8) bits += 1;
+      if (value < 4) bits += 1;
+      if (value < 2) bits += 1;
+      break;
+    }
+    if (bits >= difficulty) return proof;
+  }
+}
+
+function token(subject, role) {
+  const header = encoding.b64encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }), 'rawurl');
+  const payload = encoding.b64encode(JSON.stringify({ sub: subject, role, exp: Math.floor(Date.now() / 1000) + 86400 }), 'rawurl');
+  const unsigned = `${header}.${payload}`;
+  return `${unsigned}.${crypto.hmac('sha256', JWT_SECRET, unsigned, 'base64rawurl')}`;
+}

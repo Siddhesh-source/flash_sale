@@ -13,9 +13,9 @@ import (
 var scripts embed.FS
 
 type Client struct {
-	rdb                                                                      *redis.Client
-	reserveScript, confirmScript, releaseScript, compensateScript            *redis.Script
-	waitlistJoinScript, waitlistPromoteScript, expireScript, reconcileScript *redis.Script
+	rdb                                                                                              *redis.Client
+	reserveScript, confirmScript, releaseScript, compensateScript                                    *redis.Script
+	waitlistJoinScript, waitlistPromoteScript, expireScript, reconcileScript, admissionConsumeScript *redis.Script
 }
 
 func NewClient(redisURL string) (*Client, error) {
@@ -57,6 +57,9 @@ func NewClient(redisURL string) (*Client, error) {
 		return nil, err
 	}
 	if client.reconcileScript, err = load("reconcile.lua"); err != nil {
+		return nil, err
+	}
+	if client.admissionConsumeScript, err = load("admission_consume.lua"); err != nil {
 		return nil, err
 	}
 	return client, nil
@@ -146,7 +149,63 @@ func (c *Client) transition(ctx context.Context, script *redis.Script, saleID, r
 }
 
 func (c *Client) WaitlistJoin(ctx context.Context, saleID, userID string, timestamp int64) (int64, error) {
-	return c.waitlistJoinScript.Run(ctx, c.rdb, []string{saleKey(saleID, "available"), saleKey(saleID, "waitlist")}, userID, timestamp).Int64()
+	return c.waitlistJoinScript.Run(ctx, c.rdb, []string{saleKey(saleID, "available"), saleKey(saleID, "waitlist"), saleKey(saleID, "meta")}, userID, timestamp).Int64()
+}
+
+func (c *Client) WaitlistRank(ctx context.Context, saleID, userID string) (int64, int64, error) {
+	key := saleKey(saleID, "waitlist")
+	rank, err := c.rdb.ZRank(ctx, key, userID).Result()
+	if err != nil {
+		return 0, 0, err
+	}
+	total, err := c.rdb.ZCard(ctx, key).Result()
+	return rank, total, err
+}
+
+func (c *Client) WaitlistPop(ctx context.Context, saleID string, count int64) ([]string, error) {
+	values, err := c.rdb.ZPopMin(ctx, saleKey(saleID, "waitlist"), count).Result()
+	if err != nil {
+		return nil, err
+	}
+	users := make([]string, 0, len(values))
+	for _, value := range values {
+		users = append(users, value.Member.(string))
+	}
+	return users, nil
+}
+
+func (c *Client) SaleIDs(ctx context.Context) ([]string, error) {
+	return c.rdb.SMembers(ctx, "sales").Result()
+}
+
+func (c *Client) SaleStart(ctx context.Context, saleID string) (int64, error) {
+	return c.rdb.HGet(ctx, saleKey(saleID, "meta"), "start_time").Int64()
+}
+
+func (c *Client) StoreAdmission(ctx context.Context, saleID, userID, token string, ttl time.Duration) error {
+	return c.rdb.Set(ctx, saleKey(saleID, "admitted:"+userID), token, ttl).Err()
+}
+
+func (c *Client) MarkQueued(ctx context.Context, saleID, userID string, ttl time.Duration) error {
+	return c.rdb.Set(ctx, saleKey(saleID, "queued:"+userID), "1", ttl).Err()
+}
+
+func (c *Client) IsQueued(ctx context.Context, saleID, userID string) bool {
+	return c.rdb.Exists(ctx, saleKey(saleID, "queued:"+userID)).Val() == 1
+}
+
+func (c *Client) ClearQueued(ctx context.Context, saleID, userID string) error {
+	return c.rdb.Del(ctx, saleKey(saleID, "queued:"+userID)).Err()
+}
+
+func (c *Client) LoadAdmission(ctx context.Context, saleID, userID string) (string, error) {
+	return c.rdb.Get(ctx, saleKey(saleID, "admitted:"+userID)).Result()
+}
+
+func (c *Client) ConsumeAdmission(ctx context.Context, saleID, userID string, token string) (bool, error) {
+	key := saleKey(saleID, "admitted:"+userID)
+	result, err := c.admissionConsumeScript.Run(ctx, c.rdb, []string{key}, token).Int64()
+	return result == 1, err
 }
 
 func (c *Client) WaitlistPromote(ctx context.Context, saleID string) (string, error) {

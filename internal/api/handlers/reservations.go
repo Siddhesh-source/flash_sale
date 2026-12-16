@@ -9,17 +9,24 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/problem"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/Siddhesh-source/flash-sale/internal/store"
+	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 type ReservationsHandler struct {
 	reservationService *reservation.Service
+	waitlistService    *waitlist.Service
 }
 
-func NewReservationsHandler(reservationService *reservation.Service) *ReservationsHandler {
+func NewReservationsHandler(reservationService *reservation.Service, waitlistService ...*waitlist.Service) *ReservationsHandler {
+	var queue *waitlist.Service
+	if len(waitlistService) > 0 {
+		queue = waitlistService[0]
+	}
 	return &ReservationsHandler{
 		reservationService: reservationService,
+		waitlistService:    queue,
 	}
 }
 
@@ -38,11 +45,20 @@ func (h *ReservationsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if h.waitlistService != nil {
+		if err := h.waitlistService.Validate(r.Context(), saleID, claims.Subject, r.Header.Get("X-Admission-Token"), r.Header.Get("X-Admission-Proof")); err != nil {
+			problem.Write(w, http.StatusForbidden, "Forbidden", "A valid admission token and proof are required.")
+			return
+		}
+	}
 
 	reservation, err := h.reservationService.Reserve(r.Context(), claims.Subject, saleID, idempotencyKey)
 	if err != nil {
 		problem.WriteError(w, err)
 		return
+	}
+	if h.waitlistService != nil {
+		_ = h.waitlistService.Consume(r.Context(), saleID, claims.Subject, r.Header.Get("X-Admission-Token"))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

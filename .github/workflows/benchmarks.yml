@@ -12,7 +12,7 @@ on:
         required: false
         default: 10s
       mode:
-        description: k6 traffic mode (stampede or mixed)
+        description: k6 traffic mode (stampede, mixed or fairness)
         required: false
         default: stampede
       runs:
@@ -27,6 +27,10 @@ on:
         description: AIMD latency target in milliseconds
         required: false
         default: '100'
+      vus:
+        description: virtual users for the fairness scenario
+        required: false
+        default: '20'
 
 jobs:
   benchmark:
@@ -104,14 +108,16 @@ jobs:
           ) &
           SAMPLER_PID=$!
           for run in $(seq 1 "$RUNS"); do
+            SCRIPT=load_test.js
+            if [ "$MODE" = fairness ]; then SCRIPT=fairness.js; fi
             docker run --network host --rm \
               --user 0:0 \
               -e BASE_URL=http://127.0.0.1:8080 \
-              -e JWT_SECRET="$JWT_SECRET" -e RATE="$RATE" -e DURATION="$DURATION" -e MODE="$MODE" \
+              -e JWT_SECRET="$JWT_SECRET" -e RATE="$RATE" -e DURATION="$DURATION" -e MODE="$MODE" -e VUS="${{ inputs.vus }}" \
               -v "$GITHUB_WORKSPACE/k6:/scripts:ro" \
               -v "$GITHUB_WORKSPACE/benchmark-results:/results" \
               grafana/k6:0.50.0 run \
-              --summary-export "/results/k6-run-${run}.json" /scripts/load_test.js
+              --summary-export "/results/k6-run-${run}.json" "/scripts/$SCRIPT"
           done
           kill "$SAMPLER_PID" 2>/dev/null || true
 

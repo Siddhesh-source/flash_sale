@@ -34,7 +34,7 @@ func NewRouter(
 	r.Use(RecoveryMiddleware)
 
 	salesHandler := handlers.NewSalesHandler(inventoryService)
-	reservationsHandler := handlers.NewReservationsHandler(reservationService)
+	reservationsHandler := handlers.NewReservationsHandler(reservationService, waitlistService)
 	waitlistHandler := handlers.NewWaitlistHandler(waitlistService)
 	authHandler := handlers.NewAuthHandler(authenticator)
 
@@ -48,7 +48,7 @@ func NewRouter(
 		r.With(RateLimitMiddleware(rateLimiter)).Get("/sales/{id}", salesHandler.GetSale)
 		r.With(authenticator.RequireAdmin, RateLimitMiddleware(rateLimiter)).Patch("/sales/{id}/status", salesHandler.UpdateSaleStatus)
 
-		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter), reserveLimiter.Handler).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
+		r.With(authenticator.Require, AbuseRateLimitMiddleware(rateLimiter), RateLimitMiddleware(rateLimiter), reserveLimiter.Handler).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/waitlist", waitlistHandler.Join)
 
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Get("/sales/{id}/waitlist/position", waitlistHandler.GetPosition)

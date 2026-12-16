@@ -49,6 +49,7 @@ func (s *Service) CreateSale(ctx context.Context, sale *models.Sale) error {
 	pipe := rdb.Pipeline()
 	pipe.Set(ctx, availableKey, sale.TotalStock, 0)
 	pipe.Set(ctx, reservedKey, 0, 0)
+	pipe.SAdd(ctx, "sales", sale.ID.String())
 	pipe.HSet(ctx, metaKey, map[string]interface{}{
 		"total":      sale.TotalStock,
 		"start_time": sale.StartTime.Unix(),
