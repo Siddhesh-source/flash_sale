@@ -1,0 +1,88 @@
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      rate:
+        description: k6 arrival rate per second
+        required: false
+        default: '50000'
+      duration:
+        description: k6 stampede duration
+        required: false
+        default: 10s
+
+jobs:
+  benchmark:
+    name: Measure reserve paths
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: flashsale_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/flashsale_test?sslmode=disable
+      TEST_REDIS_URL: redis://localhost:6379
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/flashsale_test?sslmode=disable
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: change-me
+      SERVER_PORT: 8080
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Start API
+        run: |
+          go build -o "$RUNNER_TEMP/flash-sale" ./cmd/server
+          "$RUNNER_TEMP/flash-sale" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for attempt in {1..30}; do
+            curl --fail --silent http://localhost:8080/healthz && break
+            sleep 1
+          done
+
+      - name: Run Postgres and Redis baselines
+        run: |
+          mkdir -p benchmark-results
+          for run in 1 2 3; do
+            go test -tags benchmark -run '^$' -bench . -benchmem -benchtime=5s ./benchmarks/... \
+              | tee "benchmark-results/baselines-run-${run}.txt"
+          done
+
+      - name: Run k6 stampedes
+        env:
+          RATE: ${{ inputs.rate }}
+          DURATION: ${{ inputs.duration }}
+        run: |
+          mkdir -p benchmark-results
+          for run in 1 2 3; do
+            docker run --network host --rm \
+              -e BASE_URL=http://127.0.0.1:8080 \
+              -e JWT_SECRET="$JWT_SECRET" -e RATE="$RATE" -e DURATION="$DURATION" \
+              -v "$GITHUB_WORKSPACE/k6:/scripts:ro" \
+              -v "$GITHUB_WORKSPACE/benchmark-results:/results" \
+              grafana/k6:0.50.0 run \
+              --summary-export "/results/k6-run-${run}.json" /scripts/load_test.js
+          done
+
+      - name: Upload raw benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results-${{ github.run_id }}
+          path: |
+            benchmark-results/
+            ${{ runner.temp }}/server.log

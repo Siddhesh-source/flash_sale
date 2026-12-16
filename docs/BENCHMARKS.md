@@ -6,6 +6,8 @@ This file contains only measurements that have been run from the commands below.
 
 Prerequisites: Docker, `docker compose`, k6 (the compose profile supplies k6), Go, and a running API built from this checkout.
 
+For a clean hosted run, use the GitHub Actions **Benchmarks** workflow (`workflow_dispatch`). It provisions Redis and Postgres, starts the API, runs each baseline and stampede three times, and uploads the raw files as an artifact. Set `rate=50000` and `duration=10s` for the publication scenario.
+
 ```bash
 cp .env.example .env
 make infra-up
