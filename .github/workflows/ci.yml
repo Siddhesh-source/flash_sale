@@ -34,22 +34,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Verify modules
-        run: go mod verify
-
-      - name: Build
-        run: go build ./...
-
-      - name: Check API contract
-        run: go test ./internal/api -run TestOpenAPIContractContainsEveryRoute
-
-      - name: Vet (including integration and chaos tests)
-        run: |
-          go vet ./...
-          go vet -tags integration,chaos ./...
-
-      - name: Tests (store tests use the Postgres service)
-        run: go test -race -count=1 ./...
+      - name: Verify
+        run: make verify
 
   lint:
     name: Lint

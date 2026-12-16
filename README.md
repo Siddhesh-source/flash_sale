@@ -1,6 +1,7 @@
 # flash-sale
 
 [![CI](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml/badge.svg)](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml)
+[![Proof suite](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml/badge.svg?event=push)](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml)
 
 A flash-sale inventory engine in Go: Redis for fast admission, Postgres as the record, WebSockets for live stock, and OpenTelemetry, Prometheus and Grafana for observability.
 
@@ -42,6 +43,7 @@ Stock returns to the pool on exactly three edges (released, expired, failed), ea
 | Reserve, confirm, release (HTTP) | ✅ Redis state transitions plus idempotent Postgres transitions; real Redis/Postgres regression tests |
 | Expiry, reconciliation | ✅ Replica-safe expiry claims, Postgres backstop, CAS reconciliation, transactional outbox and payment saga |
 | Auth and API contract | ✅ HS256 bearer JWTs, ownership checks, RFC 9457 errors, rate limits and `api/openapi.yaml` |
+| Proof suite | ✅ 5,000-client invariant stress, expiry/reconciliation races, failure matrix, Porcupine history checking, Lua mutation sentinel and decoder fuzzers |
 
 ## Getting started
 
@@ -125,6 +127,8 @@ make build              # compile to bin/
 make test               # tests with the race detector (store tests need TEST_DATABASE_URL)
 make test-integration   # tests against live Redis and Postgres (make infra-up first)
 make test-chaos         # chaos tests via testcontainers (Docker)
+make verify             # complete build, vet, test, proof and lint gate
+make fuzz               # request decoder fuzzers
 make lint               # golangci-lint
 make vet                # go vet, including tagged test files
 ```

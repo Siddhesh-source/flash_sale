@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 5: Identity and API contract** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 6: Proof suite** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -10,7 +10,7 @@ Current phase: **Phase 5: Identity and API contract** (done). Phases and prompts
 | 3 | Redis gate and reserve/confirm/release | Done (2026-12-16) | Embedded one-transition Lua scripts, store-backed ordering, HTTP flow and real Redis/Postgres regression tests |
 | 4 | Expiry, reconciler, outbox, payment saga | Done (2026-12-16) | Atomic expiry claims, CAS reconciliation, transactional outbox relay and guarded payment simulator |
 | 5 | Identity and API contract | Done (2026-12-16) | HS256 identity, ownership checks, rate limits, RFC 9457 errors and OpenAPI route contract |
-| 6 | Proof suite | Not started | |
+| 6 | Proof suite | Done (2026-12-16) | Tagged real-service proof suite; `make verify` runs invariant, failure-matrix, linearizability, mutation and fuzz checks |
 | 7 | Benchmarks | Not started | |
 | 8 | Reliability add-ons | Not started | |
 | 9 | Fairness and abuse add-ons | Not started | |
@@ -36,10 +36,12 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later:** A real payment provider, durable webhook ingress and multi-process payment orchestration remain out of scope.
 - **Later:** real identity-provider integration, refresh tokens and key rotation.
 - **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
-- **Phase 6:** chaos tests (`-tags chaos`) have lint findings (unchecked errors, an unused helper); rewrite them as part of the proof suite.
-- **Phase 6:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
+- **Later:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
+- **Later:** a fully process-killing harness and a production Toxiproxy topology; the proof suite keeps restart and timeout windows deterministic and isolated.
 
 ## Log
+
+- **2026-12-16, phase 6:** Added a tagged proof suite with 5,000 concurrent clients, two-sweeper expiry races, CAS reconciliation races, failure-matrix tests, Porcupine reserve histories, a Lua state-guard mutation sentinel and fuzzed request decoders. `make verify` is now the single local and CI gate; service-backed proof tests use CI's real Redis/Postgres services or opt-in testcontainers.
 
 - **2026-12-16, phase 3:** Rewired reserve, confirm and release onto `internal/store`. Redis now embeds one atomic script per transition; reserve owns idempotency and the one-active-hold user limit, compensates once when Postgres rejects a hold, and confirm writes Postgres before Redis. Added C1, C2, C4, C6 and C7 regression tests using real services. Deleted the old expiry, reconciler and order paths until their phase arrives.
 

@@ -366,7 +366,7 @@ sequenceDiagram
 
 ### Field notes
 
-*(none yet)*
+The proof suite changed the question from "did the last run look fine?" to "can any legal ordering explain every run?" Five thousand concurrent clients take different paths—confirm, release, retry, or expiry—while the final check compares Redis counters with Postgres truth and verifies that every order points to one reservation. The named failure-matrix tests keep operational promises visible: Redis failure is fast, Postgres failure is compensated, restart windows converge, duplicate requests have one effect, and overload cannot oversell. The Lua mutation sentinel deliberately treats the `RESERVED` guard as load-bearing: removing it allows a confirmed reservation to return stock, so the test suite must fail.
 
 ---
 
@@ -416,4 +416,4 @@ flowchart LR
 
 ### Field notes
 
-*(none yet)*
+Linearizability is useful here because the Redis script and the Postgres transition are each atomic, but the application call spans both systems. The proof records invocation and return timestamps, then asks Porcupine whether one sequential history explains the overlapping reserve calls. A failed history is saved as HTML rather than reduced to a count, which makes the exact ordering reviewable.

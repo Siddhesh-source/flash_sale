@@ -154,3 +154,13 @@ Why: clients can depend on status and problem shape without receiving database o
 Date: 2026-12-16 · Phase: 5 · Status: accepted
 Decision: `api/openapi.yaml` is the handwritten contract and a CI test checks that every registered route has a path entry.
 Why: a small dependency-free check catches the most damaging documentation drift without introducing a code-generation toolchain.
+
+## D-025: Make the proof suite a tagged, service-backed gate
+Date: 2026-12-16 · Phase: 6 · Status: accepted
+Decision: keep the expensive invariant, failure-matrix and linearizability tests behind the `proof` build tag; CI supplies real Redis/Postgres services, while `PROOF_TESTCONTAINERS=1` provisions isolated containers for local runs.
+Why: the tests exercise the real state machine without forcing Docker onto every unit-test invocation or workstation.
+
+## D-026: Treat proof failures as artifacts, not just assertions
+Date: 2026-12-16 · Phase: 6 · Status: accepted
+Decision: a failed Porcupine history writes a self-contained HTML visualization in the test temporary directory, and the Lua mutation sentinel explicitly exercises the guarded invalid transition.
+Why: a concurrent failure needs an inspectable history, while a mutation check demonstrates that the state guard is load-bearing.

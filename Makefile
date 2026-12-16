@@ -7,7 +7,7 @@ PKG      := ./...
 -include .env
 export
 
-.PHONY: all build run test test-integration test-chaos test-cover lint fmt vet tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
+.PHONY: all build run test test-integration test-proof test-chaos test-cover lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
 
 all: tidy build
 
@@ -30,7 +30,11 @@ test-integration:
 
 ## test-chaos: run chaos tests (requires Docker)
 test-chaos:
-	$(GO) test -tags chaos -v -timeout 10m ./chaos/...
+	$(GO) test -tags proof -v -timeout 20m ./proof/...
+
+## test-proof: run the invariant and failure proof suite (requires test services)
+test-proof:
+	$(GO) test -tags proof -race -count=1 -timeout 20m ./proof/...
 
 ## test-cover: run unit tests with a coverage report
 test-cover:
@@ -49,7 +53,21 @@ fmt:
 ## vet: run go vet, including tagged test files
 vet:
 	$(GO) vet $(PKG)
-	$(GO) vet -tags integration,chaos $(PKG)
+	$(GO) vet -tags integration,chaos,proof $(PKG)
+
+## verify: run the complete local quality gate
+verify:
+	$(GO) mod verify
+	$(GO) build ./...
+	$(GO) vet ./...
+	$(GO) vet -tags integration,chaos,proof ./...
+	$(GO) test -race -count=1 ./...
+	$(GO) test -race -tags proof -count=1 -timeout 20m ./proof/...
+	golangci-lint run ./...
+
+## fuzz: run request decoder fuzzers briefly
+fuzz:
+	$(GO) test ./internal/api/handlers -run=^$$ -fuzz=Fuzz -fuzztime=10s
 
 ## tidy: tidy and verify go modules
 tidy:
