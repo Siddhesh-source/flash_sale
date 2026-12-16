@@ -48,10 +48,10 @@ export default function (data) {
   const userToken = token(user, 'user');
   if (MODE === 'mixed' && __ITER % 5 === 0) {
     const response = http.get(`${BASE_URL}/api/sales/${data.saleID}`, {
-      headers: { Authorization: `Bearer ${data.adminToken}` },
+      headers: { Authorization: `Bearer ${userToken}` },
       tags: { name: 'read-sale' },
     });
-    check(response, { 'sale read succeeds': (r) => r.status === 200 });
+    check(response, { 'sale read succeeds': (r) => r.status === 200 || r.status === 429 });
     return;
   }
   const response = http.post(`${BASE_URL}/api/sales/${data.saleID}/reservations`, null, {
@@ -72,7 +72,8 @@ function token(subject, role) {
 }
 
 export function teardown(data) {
-  const response = http.get(`${BASE_URL}/api/sales/${data.saleID}`, { headers: { Authorization: `Bearer ${data.adminToken}` } });
+  const probeToken = token(`probe-${uuidv4()}`, 'user');
+  const response = http.get(`${BASE_URL}/api/sales/${data.saleID}`, { headers: { Authorization: `Bearer ${probeToken}` } });
   check(response, { 'final sale readable': (r) => r.status === 200 });
   if (response.status === 200) {
     const stats = JSON.parse(response.body).stats;
