@@ -80,6 +80,9 @@ export function handleSummary(data) {
 }
 
 function textSummary(data) {
-  const values = data.metrics.http_req_duration?.values || {};
-  return `stampede requests=${data.metrics.http_reqs?.values?.count || 0} p50=${values.med || 0}ms p95=${values['p(95)'] || 0}ms p99=${values['p(99)'] || 0}ms\n`;
+  const duration = data.metrics.http_req_duration || {};
+  const requests = data.metrics.http_reqs || {};
+  const values = duration.values || {};
+  const requestValues = requests.values || {};
+  return `stampede requests=${requestValues.count || 0} p50=${values.med || 0}ms p95=${values['p(95)'] || 0}ms p99=${values['p(99)'] || 0}ms\n`;
 }
