@@ -44,6 +44,7 @@ Stock returns to the pool on exactly three edges (released, expired, failed), ea
 | Expiry, reconciliation | ✅ Replica-safe expiry claims, Postgres backstop, CAS reconciliation, transactional outbox and payment saga |
 | Auth and API contract | ✅ HS256 bearer JWTs, ownership checks, RFC 9457 errors, rate limits and `api/openapi.yaml` |
 | Proof suite | ✅ 5,000-client invariant stress, expiry/reconciliation races, failure matrix, Porcupine history checking, Lua mutation sentinel and decoder fuzzers |
+| Benchmarks | ✅ Hosted three-run stampede and reserve-path baselines; results and commands are in `docs/BENCHMARKS.md` |
 
 ## Getting started
 

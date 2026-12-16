@@ -1,6 +1,6 @@
 # Benchmarks
 
-This file contains only measurements that have been run from the commands below. The repository currently contains the harness and scenarios; result tables stay marked `pending` until a run records raw output on a named machine.
+This file contains only measurements that have been run from the commands below. The latest hosted run is GitHub Actions `49873978801` on commit `489db10`, using an Ubuntu runner, Go 1.27, Redis 7, Postgres 16 and k6 0.50.0.
 
 ## Reproduce
 
@@ -44,10 +44,10 @@ Run each implementation three times with the same machine and database settings.
 
 | Scenario | Runs | Median | P50 | P95 | P99 | Oversold | Host / versions |
 |---|---:|---:|---:|---:|---:|---:|---|
-| 1,000-unit stampede | pending | pending | pending | pending | pending | pending | pending |
-| Postgres row-lock baseline | pending | pending | pending | pending | pending | pending | pending |
-| Postgres conditional baseline | pending | pending | pending | pending | pending | pending | pending |
-| Redis gate + Postgres | pending | pending | pending | pending | pending | pending | pending |
-| Ten-minute sustained mixed traffic | pending | pending | pending | pending | pending | pending | pending |
+| 1,000-unit stampede | 3 | 60,025 req/run | 140.45 ms | 347.40 ms | 470.59 ms | 0 | Ubuntu hosted runner; k6 0.50.0 |
+| Postgres row-lock baseline | 3 | 2,186.32 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
+| Postgres conditional baseline | 3 | 5,710.73 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
+| Redis gate + Postgres | 3 | 2,270.38 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
+| Ten-minute sustained mixed traffic | not run | — | — | — | — | — | — |
 
-No performance claim is copied into the README until this table has measured values and the corresponding raw JSON is available.
+The stampede target was 50,000 arrivals/s. The hosted runner completed a median 5,889.50 iterations/s and dropped 441,537 iterations because the API saturated; this is a capacity observation, not a claim of 50,000 served requests/s. All three runs reported zero failed checks and zero oversold stock. The raw JSON and baseline text are retained in artifact `benchmark-results-49873978801`.

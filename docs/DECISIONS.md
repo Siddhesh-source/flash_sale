@@ -174,3 +174,8 @@ Why: the comparison needs one small shared reserve contract, but benchmark-only 
 Date: 2026-12-16 · Phase: 7 · Status: accepted
 Decision: check in the exact k6 scenarios, baseline command and a pending result table; never fill performance numbers without three runs, host metadata and raw JSON.
 Why: reproducibility is more valuable than an attractive but unverified throughput claim.
+
+## D-029: Do not assume Redis wins a small reserve benchmark
+Date: 2026-12-17 · Phase: 7 · Status: accepted
+Decision: keep the hosted baseline result even though conditional Postgres was faster than Redis plus Postgres on this workload; do not add hot-key sharding or rewrite the production path from one benchmark.
+Why: the benchmark is evidence about this machine and workload, not a universal ranking. The production path also measures correctness, expiry and outbox work that the tiny baseline deliberately excludes.
