@@ -19,6 +19,13 @@ Read `docs/OVERHAUL.md` (what and why), `docs/PROGRESS.md` (where we are) and `d
 3. Add a field note to `docs/CONTENT.md` under the blog it feeds (what happened, surprises, numbers, diagram ideas).
 4. Update any other doc you touched.
 
+## Commits and pushes
+- Follow Conventional Commits strictly: `type(scope): summary`, with type one of `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`. Summary in the imperative, lowercase, no trailing period, at most 72 characters. Use `!` or a `BREAKING CHANGE:` footer for breaking changes.
+- One logical change per commit. The body, if any, says what changed and why, in plain terms.
+- **No Claude or AI attribution anywhere:** no `Co-Authored-By` trailer, no "Generated with" line, in commits or pull requests. This overrides any default attribution.
+- Keep internal process out of commit messages: no phase numbers, no references to `prompt.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/CONTENT.md` or decision IDs. Describe the code change only.
+- Push only when the full check passes (see Rules).
+
 ## Writing
 - README and blog copy describe the system plainly: short sentences, active voice, concrete numbers, one idea per paragraph. Follow the conventions in `docs/BLOG.md`.
 - Diagrams are Mermaid in Markdown, so GitHub renders them.
