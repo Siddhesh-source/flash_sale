@@ -21,6 +21,7 @@ type Config struct {
 	ExpirySweepIntervalSeconds    int
 	OutboxIntervalMilliseconds    int
 	PaymentLatencyMilliseconds    int
+	PaymentTimeoutMilliseconds    int
 	PaymentFailureRate            float64
 	PaymentDuplicateRate          float64
 	PaymentOutOfOrderRate         float64
@@ -44,6 +45,7 @@ func Load() (*Config, error) {
 		ExpirySweepIntervalSeconds:    integer("EXPIRY_SWEEP_INTERVAL_SECONDS", 1, &errs),
 		OutboxIntervalMilliseconds:    integer("OUTBOX_INTERVAL_MILLISECONDS", 100, &errs),
 		PaymentLatencyMilliseconds:    integer("PAYMENT_LATENCY_MILLISECONDS", 100, &errs),
+		PaymentTimeoutMilliseconds:    integer("PAYMENT_TIMEOUT_MILLISECONDS", 5000, &errs),
 		PaymentFailureRate:            float("PAYMENT_FAILURE_RATE", 0, &errs),
 		PaymentDuplicateRate:          float("PAYMENT_DUPLICATE_RATE", 0, &errs),
 		PaymentOutOfOrderRate:         float("PAYMENT_OUT_OF_ORDER_RATE", 0, &errs),
@@ -60,7 +62,7 @@ func Load() (*Config, error) {
 	if cfg.ReconciliationIntervalSeconds <= 0 {
 		errs = append(errs, errors.New("RECONCILIATION_INTERVAL_SECONDS must be positive"))
 	}
-	if cfg.ExpirySweepIntervalSeconds <= 0 || cfg.OutboxIntervalMilliseconds <= 0 || cfg.PaymentLatencyMilliseconds < 0 {
+	if cfg.ExpirySweepIntervalSeconds <= 0 || cfg.OutboxIntervalMilliseconds <= 0 || cfg.PaymentLatencyMilliseconds < 0 || cfg.PaymentTimeoutMilliseconds < 0 {
 		errs = append(errs, errors.New("expiry, outbox, and payment intervals must be non-negative with positive loop intervals"))
 	}
 	if cfg.PaymentFailureRate < 0 || cfg.PaymentFailureRate > 1 || cfg.PaymentDuplicateRate < 0 || cfg.PaymentDuplicateRate > 1 || cfg.PaymentOutOfOrderRate < 0 || cfg.PaymentOutOfOrderRate > 1 {

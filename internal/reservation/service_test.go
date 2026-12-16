@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Siddhesh-source/flash-sale/internal/events"
 	"github.com/Siddhesh-source/flash-sale/internal/expiry"
+	"github.com/Siddhesh-source/flash-sale/internal/outbox"
+	"github.com/Siddhesh-source/flash-sale/internal/payment"
 	"github.com/Siddhesh-source/flash-sale/internal/reconciliation"
 	"github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/Siddhesh-source/flash-sale/internal/store"
@@ -198,4 +201,89 @@ func TestC5_ReconcilerDoesNotOverwriteConcurrentReserve(t *testing.T) {
 	available, reserved := redisCounts(t, saleID)
 	require.Equal(t, stock.Total-stock.Held-stock.Sold, available)
 	require.Equal(t, stock.Held, reserved)
+}
+
+func TestC3_TwoConcurrentSweepersExpireEachHoldOnce(t *testing.T) {
+	saleID := testSale(t, 2)
+	first, err := testService.Reserve(context.Background(), "sweep-user-1", saleID, "sweep-1")
+	require.NoError(t, err)
+	second, err := testService.Reserve(context.Background(), "sweep-user-2", saleID, "sweep-2")
+	require.NoError(t, err)
+	_, err = testDB.Exec(context.Background(), `UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id IN ($1, $2)`, first.ID, second.ID)
+	require.NoError(t, err)
+	for _, reservation := range []store.Reservation{first, second} {
+		testService.redis.GetClient().ZAdd(context.Background(), fmt.Sprintf("{sale:%s}:expiry", saleID), redislib.Z{Score: float64(time.Now().Unix() - 1), Member: reservation.ID.String()})
+	}
+
+	sweeper := expiry.New(testService.redis, testDB)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); require.NoError(t, sweeper.Sweep(context.Background())) }()
+	}
+	wg.Wait()
+
+	var expired int
+	require.NoError(t, testDB.QueryRow(context.Background(), `SELECT count(*) FROM reservations WHERE sale_id = $1 AND status = 'expired'`, saleID).Scan(&expired))
+	require.Equal(t, 2, expired)
+	available, reserved := redisCounts(t, saleID)
+	require.Equal(t, 2, available)
+	require.Equal(t, 0, reserved)
+}
+
+func TestPaymentWebhookChaosPreservesStockInvariant(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "payment-chaos", saleID, "payment-chaos")
+	require.NoError(t, err)
+	_, err = testService.Confirm(context.Background(), reservation.ID)
+	require.NoError(t, err)
+	simulator := payment.New(testDB, 5*time.Millisecond, time.Millisecond, 0, 1, 1)
+	simulator.HandleConfirmed(saleID.String(), reservation.ID.String(), "payment-chaos")
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		current, lookupErr := store.New(testDB).Reservation(context.Background(), reservation.ID)
+		if lookupErr == nil && current.Status == store.StatusFailed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	current, err := store.New(testDB).Reservation(context.Background(), reservation.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusFailed, current.Status)
+	stock, err := store.New(testDB).SaleStock(context.Background(), saleID)
+	require.NoError(t, err)
+	require.Equal(t, 0, stock.Held)
+	require.Equal(t, 0, stock.Sold)
+	require.Equal(t, 1, stock.Total)
+}
+
+func TestC3_PostgresBackstopExpiresRedisMiss(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "backstop-user", saleID, "backstop")
+	require.NoError(t, err)
+	_, err = testDB.Exec(context.Background(), `UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1`, reservation.ID)
+	require.NoError(t, err)
+	_, err = testService.redis.GetClient().ZRem(context.Background(), fmt.Sprintf("{sale:%s}:expiry", saleID), reservation.ID.String()).Result()
+	require.NoError(t, err)
+
+	require.NoError(t, expiry.New(testService.redis, testDB).Sweep(context.Background()))
+	current, err := store.New(testDB).Reservation(context.Background(), reservation.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.StatusExpired, current.Status)
+}
+
+func TestOutboxRelayRestartPublishesUnpublishedEvents(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "outbox-user", saleID, "outbox")
+	require.NoError(t, err)
+	_, err = testService.Confirm(context.Background(), reservation.ID)
+	require.NoError(t, err)
+	first := outbox.New(testDB, events.NewPublisher(testService.redis.GetClient()), nil)
+	require.NoError(t, first.Publish(context.Background()))
+	second := outbox.New(testDB, events.NewPublisher(testService.redis.GetClient()), nil)
+	require.NoError(t, second.Publish(context.Background()))
+	var unpublished int
+	require.NoError(t, testDB.QueryRow(context.Background(), `SELECT count(*) FROM outbox WHERE sale_id = $1 AND published_at IS NULL`, saleID).Scan(&unpublished))
+	require.Equal(t, 0, unpublished)
 }

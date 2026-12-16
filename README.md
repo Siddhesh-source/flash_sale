@@ -98,7 +98,7 @@ This documents today's routes. Phase 5 replaces the temporary caller-supplied id
 
 ## Configuration
 
-Phase 4 reliability is now implemented: replicas poll an atomic Redis expiry claim, Postgres backstops missed expiries, reconciliation uses compare-and-set, and the transactional outbox relays events at least once. The payment simulator accepts `PAYMENT_LATENCY_MILLISECONDS`, `PAYMENT_FAILURE_RATE`, `PAYMENT_DUPLICATE_RATE`, and `PAYMENT_OUT_OF_ORDER_RATE`.
+Phase 4 reliability is now implemented: replicas poll an atomic Redis expiry claim, Postgres backstops missed expiries, reconciliation uses compare-and-set, and the transactional outbox relays events at least once. The payment simulator accepts `PAYMENT_LATENCY_MILLISECONDS`, `PAYMENT_TIMEOUT_MILLISECONDS`, `PAYMENT_FAILURE_RATE`, `PAYMENT_DUPLICATE_RATE`, and `PAYMENT_OUT_OF_ORDER_RATE`.
 
 Environment variables (defaults in brackets):
 

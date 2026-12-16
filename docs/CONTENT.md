@@ -309,7 +309,7 @@ sequenceDiagram
 
 ### Field notes
 
-**Field note — Phase 4:** C3 was fixed by making expiry and confirm compete on the same guarded Postgres state transition; only one can leave `reserved`, so stock cannot be returned twice. C5 was fixed by replacing blind Redis counter writes with compare-and-set; a reservation that lands during reconciliation causes a retry rather than an overwrite. Each Redis script owns one transition so its state check and counter mutation remain atomic; Postgres and the outbox remain the durable fallback.
+**Field note — Phase 4:** Lossy keyspace expiry was replaced with a sorted-set claim: `expire.lua` removes each due ID once, and the Postgres backstop catches a hold whose Redis claim or follow-up write was missed. C3 was fixed by making expiry and confirm compete on the same guarded Postgres state transition; only one can leave `reserved`, so stock cannot be returned twice. C5 was fixed by replacing blind Redis counter writes with compare-and-set; a reservation that lands during reconciliation causes a retry rather than an overwrite. The outbox fixes the other crash window: the state change and event commit together, and a restarted relay republishes rows until they are marked published. Each Redis script owns one transition so its state check and counter mutation remain atomic; payment settlement uses the same conditional state-machine rule for duplicate and out-of-order webhooks.
 
 ---
 

@@ -92,7 +92,7 @@ func run() error {
 	waitlistService := waitlist.NewService(redisClient)
 	go expiry.New(redisClient, db).Run(ctx, time.Duration(cfg.ExpirySweepIntervalSeconds)*time.Second)
 	go reconciler.Run(ctx, time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
-	simulator := payment.New(db, time.Duration(cfg.PaymentLatencyMilliseconds)*time.Millisecond, cfg.PaymentFailureRate, cfg.PaymentDuplicateRate, cfg.PaymentOutOfOrderRate)
+	simulator := payment.New(db, time.Duration(cfg.PaymentLatencyMilliseconds)*time.Millisecond, time.Duration(cfg.PaymentTimeoutMilliseconds)*time.Millisecond, cfg.PaymentFailureRate, cfg.PaymentDuplicateRate, cfg.PaymentOutOfOrderRate)
 	relay := outbox.New(db, events.NewPublisher(redisClient.GetClient()), simulator)
 	go relay.Run(ctx, time.Duration(cfg.OutboxIntervalMilliseconds)*time.Millisecond)
 

@@ -134,3 +134,8 @@ Why: blind `SET` can erase a reservation admitted between the read and correctio
 Date: 2026-12-16 · Phase: 4 · Status: accepted
 Decision: every state transition inserts its event in the same SQL statement; the relay publishes before marking the row published, so a crash can duplicate delivery but cannot lose the event.
 Why: durable truth and idempotent consumers are safer than pretending Redis pub/sub is a transaction coordinator. Payment settlement uses conditional state transitions, making duplicate and out-of-order webhooks harmless.
+
+## D-021: Treat payment timeout as a failed webhook
+Date: 2026-12-16 · Phase: 4 · Status: accepted
+Decision: the in-process simulator marks a payment failed when configured latency exceeds `PAYMENT_TIMEOUT_MILLISECONDS`; the same `confirmed -> failed` transition decrements sold stock once.
+Why: timeout is a payment outcome, not a second inventory path. Reusing the guarded transition keeps timeout, failure, duplicates and out-of-order delivery on one idempotent rule.

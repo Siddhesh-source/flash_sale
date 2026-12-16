@@ -13,13 +13,14 @@ import (
 type Simulator struct {
 	store          *store.Store
 	latency        time.Duration
+	timeout        time.Duration
 	failureRate    float64
 	duplicateRate  float64
 	outOfOrderRate float64
 }
 
-func New(db *pgxpool.Pool, latency time.Duration, failureRate, duplicateRate, outOfOrderRate float64) *Simulator {
-	return &Simulator{store: store.New(db), latency: latency, failureRate: failureRate, duplicateRate: duplicateRate, outOfOrderRate: outOfOrderRate}
+func New(db *pgxpool.Pool, latency, timeout time.Duration, failureRate, duplicateRate, outOfOrderRate float64) *Simulator {
+	return &Simulator{store: store.New(db), latency: latency, timeout: timeout, failureRate: failureRate, duplicateRate: duplicateRate, outOfOrderRate: outOfOrderRate}
 }
 
 func (s *Simulator) HandleConfirmed(saleID, reservationID, userID string) {
@@ -34,7 +35,7 @@ func (s *Simulator) settle(reservationID uuid.UUID) {
 	if s.latency > 0 {
 		time.Sleep(s.latency)
 	}
-	fail := rand.Float64() < s.failureRate
+	fail := (s.timeout > 0 && s.latency > s.timeout) || rand.Float64() < s.failureRate
 	if rand.Float64() < s.outOfOrderRate {
 		if fail {
 			_ = s.store.MarkPaid(context.Background(), reservationID)
