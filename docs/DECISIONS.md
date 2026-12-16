@@ -179,3 +179,8 @@ Why: reproducibility is more valuable than an attractive but unverified throughp
 Date: 2026-12-17 · Phase: 7 · Status: accepted
 Decision: keep the hosted baseline result even though conditional Postgres was faster than Redis plus Postgres on this workload; do not add hot-key sharding or rewrite the production path from one benchmark.
 Why: the benchmark is evidence about this machine and workload, not a universal ranking. The production path also measures correctness, expiry and outbox work that the tiny baseline deliberately excludes.
+
+## D-030: Treat sustained telemetry as part of benchmark evidence
+Date: 2026-12-17 · Phase: 7 · Status: accepted
+Decision: run one ten-minute mixed workload at 2,000 offered iterations/s, sample goroutines and resident memory every 30 seconds, and retain the raw artifact with the k6 summary.
+Why: a short stampede shows capacity but not whether resource usage keeps growing. The hosted run showed stable post-startup goroutines and resident memory alongside a passing final invariant check.

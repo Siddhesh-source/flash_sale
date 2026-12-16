@@ -1,12 +1,12 @@
 # Benchmarks
 
-This file contains only measurements that have been run from the commands below. The latest hosted run is GitHub Actions `49873978801` on commit `489db10`, using an Ubuntu runner, Go 1.27, Redis 7, Postgres 16 and k6 0.50.0.
+This file contains only measurements that have been run from the commands below. The latest hosted run is GitHub Actions `49883955028` on commit `42fb56e`, using an Ubuntu runner, Go 1.27, Redis 7, Postgres 16 and k6 0.50.0.
 
 ## Reproduce
 
 Prerequisites: Docker, `docker compose`, k6 (the compose profile supplies k6), Go, and a running API built from this checkout.
 
-For a clean hosted run, use the GitHub Actions **Benchmarks** workflow (`workflow_dispatch`). It provisions Redis and Postgres, starts the API, runs each baseline and stampede three times, and uploads the raw files as an artifact. Set `rate=50000` and `duration=10s` for the publication scenario.
+For a clean hosted run, use the GitHub Actions **Benchmarks** workflow (`workflow_dispatch`). It provisions Redis and Postgres, starts the API, runs each baseline and stampede three times by default, samples process memory and goroutines, and uploads the raw files as an artifact. Set `rate=50000`, `duration=10s`, `mode=stampede`, and `runs=3` for the publication scenario. For sustained mixed traffic, use `rate=2000`, `duration=10m`, `mode=mixed`, and `runs=1`.
 
 ```bash
 cp .env.example .env
@@ -48,6 +48,12 @@ Run each implementation three times with the same machine and database settings.
 | Postgres row-lock baseline | 3 | 2,186.32 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
 | Postgres conditional baseline | 3 | 5,710.73 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
 | Redis gate + Postgres | 3 | 2,270.38 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
-| Ten-minute sustained mixed traffic | not run | — | — | — | — | — | — |
+| Ten-minute sustained mixed traffic | 1 | 1,200,001 iterations; 1,983.44/s | 0.40 ms | 0.84 ms | 2.65 ms | 0 | Ubuntu hosted runner; 2,000/s offered |
 
 The stampede target was 50,000 arrivals/s. The hosted runner completed a median 5,889.50 iterations/s and dropped 441,537 iterations because the API saturated; this is a capacity observation, not a claim of 50,000 served requests/s. All three runs reported zero failed checks and zero oversold stock. The raw JSON and baseline text are retained in artifact `benchmark-results-49873978801`.
+
+The sustained run used 80% reserve requests and 20% sale reads for ten minutes. It completed 1,200,001 iterations at 1,983.44 iterations/s. The final stock check passed with zero oversold stock, and all 959,977 reserve-path checks reported no server errors. Process telemetry sampled every 30 seconds: goroutines rose from 27 during startup to a stable 1,027–1,030 under load; resident memory rose from 29.3 MiB during startup and then remained between 79.9 and 88.9 MiB. The raw results and telemetry are retained in artifact `benchmark-results-49883955028`.
+
+![Reserve throughput chart](img/benchmark-throughput.png)
+
+![Stampede latency chart](img/benchmark-latency.png)
