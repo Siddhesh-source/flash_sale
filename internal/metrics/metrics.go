@@ -54,6 +54,13 @@ var (
 		},
 	)
 
+	ReconciliationDrift = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "reconciliation_drift_total",
+			Help: "Redis/Postgres counter drift observations",
+		},
+	)
+
 	WebSocketConnections = promauto.NewGauge(
 		prometheus.GaugeOpts{
 			Name: "websocket_connections_active",

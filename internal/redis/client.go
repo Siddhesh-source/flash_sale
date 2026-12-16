@@ -13,9 +13,9 @@ import (
 var scripts embed.FS
 
 type Client struct {
-	rdb                                                           *redis.Client
-	reserveScript, confirmScript, releaseScript, compensateScript *redis.Script
-	waitlistJoinScript, waitlistPromoteScript                     *redis.Script
+	rdb                                                                      *redis.Client
+	reserveScript, confirmScript, releaseScript, compensateScript            *redis.Script
+	waitlistJoinScript, waitlistPromoteScript, expireScript, reconcileScript *redis.Script
 }
 
 func NewClient(redisURL string) (*Client, error) {
@@ -51,6 +51,12 @@ func NewClient(redisURL string) (*Client, error) {
 		return nil, err
 	}
 	if client.waitlistPromoteScript, err = load("waitlist_promote.lua"); err != nil {
+		return nil, err
+	}
+	if client.expireScript, err = load("expire.lua"); err != nil {
+		return nil, err
+	}
+	if client.reconcileScript, err = load("reconcile.lua"); err != nil {
 		return nil, err
 	}
 	return client, nil
@@ -97,6 +103,38 @@ func (c *Client) Release(ctx context.Context, saleID, reservationID, userID stri
 }
 func (c *Client) Compensate(ctx context.Context, saleID, reservationID, userID string) (int64, error) {
 	return c.transition(ctx, c.compensateScript, saleID, reservationID, userID, "compensate")
+}
+
+func (c *Client) Expire(ctx context.Context, saleID string, now time.Time, limit int) ([]string, error) {
+	values, err := c.expireScript.Run(ctx, c.rdb, []string{
+		saleKey(saleID, "available"), saleKey(saleID, "reserved"), saleKey(saleID, "expiry"),
+	}, now.Unix(), limit).Result()
+	if err != nil {
+		return nil, fmt.Errorf("expire script: %w", err)
+	}
+	items, ok := values.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("expire script returned %T", values)
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		id, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("expire script returned invalid reservation")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (c *Client) Reconcile(ctx context.Context, saleID string, observedAvailable, observedReserved, expectedAvailable, expectedReserved int) (bool, error) {
+	changed, err := c.reconcileScript.Run(ctx, c.rdb, []string{
+		saleKey(saleID, "available"), saleKey(saleID, "reserved"),
+	}, observedAvailable, observedReserved, expectedAvailable, expectedReserved).Int64()
+	if err != nil {
+		return false, fmt.Errorf("reconcile script: %w", err)
+	}
+	return changed == 1, nil
 }
 
 func (c *Client) transition(ctx context.Context, script *redis.Script, saleID, reservationID, userID, name string) (int64, error) {

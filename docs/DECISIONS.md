@@ -119,3 +119,18 @@ Options: Go checks; Postgres-only checks; one Lua admission script with idempote
 Decision: C.
 Why: the check and counter mutation are one Redis operation, and every transition is keyed to the reservation hash.
 Consequences: Redis is a gate, not the source of truth; Postgres still rejects an invalid hold.
+
+## D-018: Poll expiry with one Redis claim script per sale
+Date: 2026-12-16 · Phase: 4 · Status: accepted
+Decision: each replica periodically calls `expire.lua`, which claims due IDs with `ZRANGEBYSCORE` and `ZREM` and changes each live Redis reservation once; Postgres remains the backstop.
+Why: keyspace notifications are best-effort and would make expiry depend on one subscriber. A sorted-set claim is deterministic, idempotent and safe with concurrent sweepers.
+
+## D-019: Reconcile counters with compare-and-set
+Date: 2026-12-16 · Phase: 4 · Status: accepted
+Decision: compute expected available and reserved counts from Postgres, then let `reconcile.lua` write them only when the observed Redis counters have not moved.
+Why: blind `SET` can erase a reservation admitted between the read and correction. A failed compare-and-set is retried instead of overwriting live work.
+
+## D-020: Outbox delivery is at least once
+Date: 2026-12-16 · Phase: 4 · Status: accepted
+Decision: every state transition inserts its event in the same SQL statement; the relay publishes before marking the row published, so a crash can duplicate delivery but cannot lose the event.
+Why: durable truth and idempotent consumers are safer than pretending Redis pub/sub is a transaction coordinator. Payment settlement uses conditional state transitions, making duplicate and out-of-order webhooks harmless.

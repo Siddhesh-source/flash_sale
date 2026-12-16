@@ -309,7 +309,7 @@ sequenceDiagram
 
 ### Field notes
 
-*(none yet)*
+**Field note — Phase 4:** C3 was fixed by making expiry and confirm compete on the same guarded Postgres state transition; only one can leave `reserved`, so stock cannot be returned twice. C5 was fixed by replacing blind Redis counter writes with compare-and-set; a reservation that lands during reconciliation causes a retry rather than an overwrite. Each Redis script owns one transition so its state check and counter mutation remain atomic; Postgres and the outbox remain the durable fallback.
 
 ---
 

@@ -8,7 +8,7 @@ Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (don
 | 1 | Honest and green | Done (2026-12-16) | Builds; vet and lint clean; unit tests pass under `-race` in CI; README claims removed; dead code deleted |
 | 2 | Data model and Postgres invariant | Done (2026-12-16) | New schema (goose, on startup); `internal/store` with idempotent transitions; 7 tests against real Postgres, in CI too |
 | 3 | Redis gate and reserve/confirm/release | Done (2026-12-16) | Embedded one-transition Lua scripts, store-backed ordering, HTTP flow and real Redis/Postgres regression tests |
-| 4 | Expiry, reconciler, outbox, payment saga | Not started | |
+| 4 | Expiry, reconciler, outbox, payment saga | Done (2026-12-16) | Atomic expiry claims, CAS reconciliation, transactional outbox relay and guarded payment simulator |
 | 5 | Identity and API contract | Not started | |
 | 6 | Proof suite | Not started | |
 | 7 | Benchmarks | Not started | |
@@ -17,6 +17,8 @@ Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (don
 | 10 | Control room, deploy and polish | Not started | |
 
 ## Blog status
+
+Phase 4 is complete: expiry, reconciliation, transactional outbox delivery and the payment simulator are implemented and covered by real-service regression tests when `TEST_DATABASE_URL` and `TEST_REDIS_URL` are set.
 
 | Post | Status |
 |---|---|
@@ -30,7 +32,8 @@ Current phase: **Phase 3: Redis gate and the reserve/confirm/release flow** (don
 
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
-- **Later:** Expiry sweeping, Redis reconciliation and order lookup return in phase 4 after the reserve/confirm/release path is proven.
+- **Later:** Redis keyspace notifications remain deliberately out of scope; expiry uses polling so every replica follows the same path.
+- **Later:** A real payment provider, durable webhook ingress and multi-process payment orchestration remain out of scope.
 - **Phase 5:** errors still return `err.Error()` to clients in several handlers; replace with RFC 9457 problems.
 - **Phase 6:** chaos tests (`-tags chaos`) have lint findings (unchecked errors, an unused helper); rewrite them as part of the proof suite.
 - **Phase 6:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).

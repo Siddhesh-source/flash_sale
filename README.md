@@ -98,6 +98,8 @@ This documents today's routes. Phase 5 replaces the temporary caller-supplied id
 
 ## Configuration
 
+Phase 4 reliability is now implemented: replicas poll an atomic Redis expiry claim, Postgres backstops missed expiries, reconciliation uses compare-and-set, and the transactional outbox relays events at least once. The payment simulator accepts `PAYMENT_LATENCY_MILLISECONDS`, `PAYMENT_FAILURE_RATE`, `PAYMENT_DUPLICATE_RATE`, and `PAYMENT_OUT_OF_ORDER_RATE`.
+
 Environment variables (defaults in brackets):
 
 | Variable | Purpose |
@@ -108,6 +110,8 @@ Environment variables (defaults in brackets):
 | `RESERVATION_TTL_SECONDS` [`600`] | How long a hold lasts |
 | `RATE_LIMIT_CAPACITY` [`10`], `RATE_LIMIT_RATE_PER_SEC` [`2`] | Per-caller token bucket |
 | `RECONCILIATION_INTERVAL_SECONDS` [`60`] | Redis/Postgres reconciliation interval |
+| `EXPIRY_SWEEP_INTERVAL_SECONDS` [`1`] | Expiry sweep interval |
+| `OUTBOX_INTERVAL_MILLISECONDS` [`100`] | Outbox relay interval |
 | `OTLP_ENDPOINT` [`localhost:4317`], `APP_ENV` [`development`] | Tracing |
 | `TEST_DATABASE_URL`, `TEST_REDIS_URL` (tests only) | Postgres and Redis for integration tests; they skip when either is unset |
 

@@ -6,13 +6,17 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/Siddhesh-source/flash-sale/internal/expiry"
+	"github.com/Siddhesh-source/flash-sale/internal/reconciliation"
 	"github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/Siddhesh-source/flash-sale/internal/store"
 	"github.com/Siddhesh-source/flash-sale/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	redislib "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
 
@@ -151,4 +155,47 @@ func TestC7_PerUserLimitIsAtomic(t *testing.T) {
 	available, reserved := redisCounts(t, saleID)
 	require.Equal(t, 1, available)
 	require.Equal(t, 1, reserved)
+}
+
+func TestC3_ConfirmRacingExpiryDoesNotDoubleReturn(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "c3-user", saleID, "c3")
+	require.NoError(t, err)
+	_, err = testDB.Exec(context.Background(), `UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1`, reservation.ID)
+	require.NoError(t, err)
+	testService.redis.GetClient().ZAdd(context.Background(), fmt.Sprintf("{sale:%s}:expiry", saleID), redislib.Z{Score: float64(time.Now().Unix() - 1), Member: reservation.ID.String()})
+
+	sweeper := expiry.New(testService.redis, testDB)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _, _ = testService.Confirm(context.Background(), reservation.ID) }()
+	go func() { defer wg.Done(); _ = sweeper.Sweep(context.Background()) }()
+	wg.Wait()
+
+	var status string
+	var held, sold int
+	require.NoError(t, testDB.QueryRow(context.Background(), `SELECT status FROM reservations WHERE id = $1`, reservation.ID).Scan(&status))
+	require.NoError(t, testDB.QueryRow(context.Background(), `SELECT held, sold FROM sales WHERE id = $1`, saleID).Scan(&held, &sold))
+	require.Contains(t, []string{store.StatusExpired, store.StatusConfirmed}, status)
+	require.Equal(t, 0, held)
+	require.LessOrEqual(t, sold, 1)
+}
+
+func TestC5_ReconcilerDoesNotOverwriteConcurrentReserve(t *testing.T) {
+	saleID := testSale(t, 2)
+	reconciler := reconciliation.New(testService.redis, testDB)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = reconciler.RunOnce(context.Background()) }()
+	go func() { defer wg.Done(); _, _ = testService.Reserve(context.Background(), "c5-user", saleID, "c5") }()
+	wg.Wait()
+
+	reservation, err := testService.Reserve(context.Background(), "c5-user-2", saleID, "c5-2")
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, reservation.ID)
+	stock, err := store.New(testDB).SaleStock(context.Background(), saleID)
+	require.NoError(t, err)
+	available, reserved := redisCounts(t, saleID)
+	require.Equal(t, stock.Total-stock.Held-stock.Sold, available)
+	require.Equal(t, stock.Held, reserved)
 }

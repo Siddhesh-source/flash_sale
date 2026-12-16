@@ -33,6 +33,8 @@ const (
 	StatusConfirmed = "confirmed"
 	StatusReleased  = "released"
 	StatusExpired   = "expired"
+	StatusPaid      = "paid"
+	StatusFailed    = "failed"
 )
 
 type Reservation struct {
@@ -79,10 +81,16 @@ func (s *Store) HoldStock(ctx context.Context, saleID uuid.UUID, userID, idempot
 			WHERE id = $1 AND status = 'active' AND now() >= starts_at AND now() < ends_at
 			  AND held + sold < total_stock
 			RETURNING id
+		), r AS (
+			INSERT INTO reservations (id, sale_id, user_id, expires_at, idempotency_key)
+			SELECT $2, id, $3, now() + make_interval(secs => $4), NULLIF($5, '') FROM s
+			RETURNING id, sale_id, user_id, status, expires_at
+		), e AS (
+			INSERT INTO outbox (sale_id, event_type, payload)
+			SELECT sale_id, 'reservation_reserved', jsonb_build_object('reservation_id', id, 'user_id', user_id)
+			FROM r
 		)
-		INSERT INTO reservations (id, sale_id, user_id, expires_at, idempotency_key)
-		SELECT $2, id, $3, now() + make_interval(secs => $4), NULLIF($5, '') FROM s
-		RETURNING id, sale_id, user_id, status, expires_at`
+		SELECT id, sale_id, user_id, status, expires_at FROM r`
 
 	var r Reservation
 	err := s.db.QueryRow(ctx, q, saleID, reservationID, userID, ttl.Seconds(), idempotencyKey).
@@ -115,10 +123,16 @@ func (s *Store) ConfirmReservation(ctx context.Context, reservationID uuid.UUID)
 			UPDATE sales SET held = held - 1, sold = sold + 1
 			FROM r WHERE sales.id = r.sale_id
 			RETURNING sales.price_cents
-		)
-		INSERT INTO orders (reservation_id, amount_cents)
+		), o AS (
+			INSERT INTO orders (reservation_id, amount_cents)
 		SELECT r.id, s.price_cents FROM r CROSS JOIN s
-		RETURNING id, reservation_id, amount_cents, status`
+			RETURNING id, reservation_id, amount_cents, status
+		), e AS (
+			INSERT INTO outbox (sale_id, event_type, payload)
+			SELECT r.sale_id, 'reservation_confirmed', jsonb_build_object('reservation_id', r.id, 'order_id', o.id, 'user_id', r.user_id)
+			FROM r JOIN o ON o.reservation_id = r.id
+		)
+		SELECT id, reservation_id, amount_cents, status FROM o`
 
 	o, err := scanOrder(s.db.QueryRow(ctx, q, reservationID))
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -156,14 +170,133 @@ func (s *Store) returnStock(ctx context.Context, reservationID uuid.UUID, to str
 			UPDATE reservations SET status = $2, updated_at = now()
 			WHERE id = $1 AND status = 'reserved' AND (NOT $3 OR expires_at <= now())
 			RETURNING sale_id
+		), s AS (
+			UPDATE sales SET held = held - 1 FROM r WHERE sales.id = r.sale_id
+			RETURNING sales.id
+		), e AS (
+			INSERT INTO outbox (sale_id, event_type, payload)
+			SELECT r.sale_id, CASE WHEN $2 = 'expired' THEN 'reservation_expired' ELSE 'reservation_released' END,
+				jsonb_build_object('reservation_id', $1)
+			FROM r
 		)
-		UPDATE sales SET held = held - 1 FROM r WHERE sales.id = r.sale_id`
+		SELECT EXISTS (SELECT 1 FROM s)`
 
-	tag, err := s.db.Exec(ctx, q, reservationID, to, onlyIfExpired)
+	var changed bool
+	err := s.db.QueryRow(ctx, q, reservationID, to, onlyIfExpired).Scan(&changed)
 	if err != nil {
 		return false, fmt.Errorf("%s reservation: %w", to, err)
 	}
-	return tag.RowsAffected() == 1, nil
+	return changed, nil
+}
+
+// MarkPaid settles a confirmed reservation. Repeated webhook delivery is safe.
+func (s *Store) MarkPaid(ctx context.Context, reservationID uuid.UUID) error {
+	const q = `
+		WITH r AS (
+			UPDATE reservations SET status = 'paid', updated_at = now()
+			WHERE id = $1 AND status = 'confirmed'
+			RETURNING id, sale_id, user_id
+		), o AS (
+			UPDATE orders SET status = 'paid' WHERE reservation_id = $1 AND EXISTS (SELECT 1 FROM r) RETURNING id
+		), e AS (
+			INSERT INTO outbox (sale_id, event_type, payload)
+			SELECT sale_id, 'payment_paid', jsonb_build_object('reservation_id', r.id, 'user_id', r.user_id)
+			FROM r
+		)
+		SELECT EXISTS (SELECT 1 FROM r)`
+	var changed bool
+	if err := s.db.QueryRow(ctx, q, reservationID).Scan(&changed); err != nil {
+		return fmt.Errorf("mark paid: %w", err)
+	}
+	return nil
+}
+
+// MarkPaymentFailed fails a confirmed reservation and returns its sold unit.
+// The conditional transition makes duplicate and out-of-order webhooks harmless.
+func (s *Store) MarkPaymentFailed(ctx context.Context, reservationID uuid.UUID) error {
+	const q = `
+		WITH r AS (
+			UPDATE reservations SET status = 'failed', updated_at = now()
+			WHERE id = $1 AND status = 'confirmed'
+			RETURNING id, sale_id, user_id
+		), s AS (
+			UPDATE sales SET sold = sold - 1 FROM r WHERE sales.id = r.sale_id
+		), o AS (
+			UPDATE orders SET status = 'failed' WHERE reservation_id = $1 AND EXISTS (SELECT 1 FROM r)
+		), e AS (
+			INSERT INTO outbox (sale_id, event_type, payload)
+			SELECT sale_id, 'payment_failed', jsonb_build_object('reservation_id', r.id, 'user_id', r.user_id)
+			FROM r
+		)
+		SELECT EXISTS (SELECT 1 FROM r)`
+	var changed bool
+	if err := s.db.QueryRow(ctx, q, reservationID).Scan(&changed); err != nil {
+		return fmt.Errorf("mark payment failed: %w", err)
+	}
+	return nil
+}
+
+type SaleStock struct {
+	Total int
+	Held  int
+	Sold  int
+}
+
+func (s *Store) SaleStock(ctx context.Context, saleID uuid.UUID) (SaleStock, error) {
+	var stock SaleStock
+	err := s.db.QueryRow(ctx, `SELECT total_stock, held, sold FROM sales WHERE id = $1`, saleID).
+		Scan(&stock.Total, &stock.Held, &stock.Sold)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SaleStock{}, ErrNotFound
+	}
+	return stock, err
+}
+
+func (s *Store) SaleIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := s.db.Query(ctx, `SELECT id FROM sales ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Store) ExpireDue(ctx context.Context, limit int) (int, error) {
+	rows, err := s.db.Query(ctx, `SELECT id FROM reservations WHERE status = 'reserved' AND expires_at <= now() ORDER BY expires_at LIMIT $1`, limit)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	changed := 0
+	for _, id := range ids {
+		ok, err := s.ExpireReservation(ctx, id)
+		if err != nil {
+			return changed, err
+		}
+		if ok {
+			changed++
+		}
+	}
+	return changed, nil
 }
 
 // Reservation returns one reservation by ID.

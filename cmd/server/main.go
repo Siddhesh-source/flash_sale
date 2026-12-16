@@ -13,8 +13,13 @@ import (
 
 	"github.com/Siddhesh-source/flash-sale/internal/api"
 	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/events"
+	"github.com/Siddhesh-source/flash-sale/internal/expiry"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/outbox"
+	"github.com/Siddhesh-source/flash-sale/internal/payment"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
+	"github.com/Siddhesh-source/flash-sale/internal/reconciliation"
 	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/Siddhesh-source/flash-sale/internal/telemetry"
@@ -71,6 +76,10 @@ func run() error {
 		return err
 	}
 
+	reconciler := reconciliation.New(redisClient, db)
+	if err := reconciler.RunOnce(ctx); err != nil {
+		return fmt.Errorf("startup reconciliation: %w", err)
+	}
 	api.SetReconciliationComplete()
 
 	rateLimiter, err := ratelimit.NewLimiter(redisClient.GetClient(), cfg.RateLimitCapacity, cfg.RateLimitRatePerSec)
@@ -81,6 +90,11 @@ func run() error {
 	inventoryService := inventory.NewService(redisClient, db)
 	reservationService := reservation.NewService(redisClient, db, cfg.ReservationTTLSeconds)
 	waitlistService := waitlist.NewService(redisClient)
+	go expiry.New(redisClient, db).Run(ctx, time.Duration(cfg.ExpirySweepIntervalSeconds)*time.Second)
+	go reconciler.Run(ctx, time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
+	simulator := payment.New(db, time.Duration(cfg.PaymentLatencyMilliseconds)*time.Millisecond, cfg.PaymentFailureRate, cfg.PaymentDuplicateRate, cfg.PaymentOutOfOrderRate)
+	relay := outbox.New(db, events.NewPublisher(redisClient.GetClient()), simulator)
+	go relay.Run(ctx, time.Duration(cfg.OutboxIntervalMilliseconds)*time.Millisecond)
 
 	hub := ws.NewHub()
 	go hub.Run(ctx)
