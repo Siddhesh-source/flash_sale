@@ -64,3 +64,7 @@ The sustained run used 80% reserve requests and 20% sale reads for ten minutes. 
 ![Overload admitted P99 chart](img/overload-admitted-p99.png)
 
 The overload comparison used the same sale shape and 4,000 arrivals/s in both runs. Shedding produced 5,439 fast `503` responses in the first run; the dedicated shed-response P99 was 138.75 ms. Both runs completed with zero unexpected server-error checks and zero oversold stock. The single-key reserve baseline measured 2,833 ops/s, while 16 independent sale keys measured 3,809 ops/s. Since the latter also removes Postgres row contention, this is not sufficient evidence that Redis itself needs sharding.
+
+## Fairness run
+
+The Phase 9 fairness workload is reproducible with `mode=fairness`, `runs=1`, and `vus=20` in the hosted Benchmarks workflow. It creates a future-start sale, queues an even human/bot fleet, solves the human proof, and exports `human_success` and `bot_success` trends. Runs `49895031984`, `49895167232`, and `49895504072` stopped before execution because Docker Hub returned HTTP `429` while pulling the service images; no fairness number is claimed from those attempts.

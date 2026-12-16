@@ -194,3 +194,8 @@ Why: the reserve path should fail fast under overload instead of consuming anoth
 Date: 2026-12-17 · Phase: 8 · Status: accepted
 Decision: do not split the Redis available counter yet. One production reserve key measured 2,833 ops/s; distributing work across 16 sale keys measured 3,809 ops/s, but that comparison also removes Postgres row contention.
 Why: the 1.35x result proves contention exists somewhere in the combined path, not that Redis is the bottleneck. A Redis-isolated test is required before adding counter shards and their reconciliation complexity.
+
+## D-033: Make queue admission explicit and cheap to verify
+Date: 2026-12-17 · Phase: 9 · Status: accepted
+Decision: keep the waiting room in Redis, admit users in FIFO batches of ten, sign five-minute sale/user tokens with the existing HMAC secret, and require a proof whose difficulty is derived from queue depth. Reservation requests also use separate account and IP token buckets.
+Why: signed admission avoids server-side session state, FIFO is directly testable, and the two velocity keys stop one account or address from consuming the global request budget. Tokens are consumed atomically after a successful reserve so retries cannot reuse them.
