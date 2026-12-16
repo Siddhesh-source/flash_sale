@@ -250,12 +250,38 @@ func TestPaymentWebhookChaosPreservesStockInvariant(t *testing.T) {
 	}
 	current, err := store.New(testDB).Reservation(context.Background(), reservation.ID)
 	require.NoError(t, err)
+	require.Contains(t, []string{store.StatusPaid, store.StatusFailed}, current.Status)
+	stock, err := store.New(testDB).SaleStock(context.Background(), saleID)
+	require.NoError(t, err)
+	require.Equal(t, 0, stock.Held)
+	require.LessOrEqual(t, stock.Sold, 1)
+	require.Equal(t, 1, stock.Total)
+}
+
+func TestPaymentTimeoutReturnsStockOnce(t *testing.T) {
+	saleID := testSale(t, 1)
+	reservation, err := testService.Reserve(context.Background(), "payment-timeout", saleID, "payment-timeout")
+	require.NoError(t, err)
+	_, err = testService.Confirm(context.Background(), reservation.ID)
+	require.NoError(t, err)
+	simulator := payment.New(testDB, 5*time.Millisecond, time.Millisecond, 0, 1, 0)
+	simulator.HandleConfirmed(saleID.String(), reservation.ID.String(), "payment-timeout")
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		current, lookupErr := store.New(testDB).Reservation(context.Background(), reservation.ID)
+		if lookupErr == nil && current.Status == store.StatusFailed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	current, err := store.New(testDB).Reservation(context.Background(), reservation.ID)
+	require.NoError(t, err)
 	require.Equal(t, store.StatusFailed, current.Status)
 	stock, err := store.New(testDB).SaleStock(context.Background(), saleID)
 	require.NoError(t, err)
 	require.Equal(t, 0, stock.Held)
 	require.Equal(t, 0, stock.Sold)
-	require.Equal(t, 1, stock.Total)
 }
 
 func TestC3_PostgresBackstopExpiresRedisMiss(t *testing.T) {
