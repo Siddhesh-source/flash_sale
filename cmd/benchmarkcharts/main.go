@@ -42,6 +42,7 @@ func main() {
 	}{
 		{"throughput", "benchmark-throughput.png", "Reserve throughput", "operations per second"},
 		{"latency", "benchmark-latency.png", "Stampede latency", "milliseconds"},
+		{"overload", "overload-admitted-p99.png", "Overload admitted P99", "milliseconds"},
 	}
 	for _, chart := range charts {
 		if err := writeChart(filepath.Join(*output, chart.name), chart.title, chart.unit, groups[chart.category]); err != nil {

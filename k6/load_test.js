@@ -12,6 +12,7 @@ const DURATION = __ENV.DURATION || '10s';
 const JWT_SECRET = __ENV.JWT_SECRET || 'change-me';
 const MODE = __ENV.MODE || 'stampede';
 const AdmittedReserveLatency = new Trend('admitted_reserve_latency');
+const ShedReserveLatency = new Trend('shed_reserve_latency');
 
 export const options = {
   scenarios: {
@@ -67,6 +68,9 @@ export default function (data) {
   });
   if (response.status === 201 || response.status === 409) {
     AdmittedReserveLatency.add(response.timings.duration);
+  }
+  if (response.status === 503) {
+    ShedReserveLatency.add(response.timings.duration);
   }
 }
 
