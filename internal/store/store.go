@@ -118,7 +118,7 @@ func (s *Store) ConfirmReservation(ctx context.Context, reservationID uuid.UUID)
 		WITH r AS (
 			UPDATE reservations SET status = 'confirmed', updated_at = now()
 			WHERE id = $1 AND status = 'reserved' AND expires_at > now()
-			RETURNING id, sale_id
+			RETURNING id, sale_id, user_id
 		), s AS (
 			UPDATE sales SET held = held - 1, sold = sold + 1
 			FROM r WHERE sales.id = r.sale_id
