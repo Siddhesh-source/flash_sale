@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   redis:
     image: redis:7-alpine
@@ -8,14 +6,6 @@ services:
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes --appendfsync everysec --save 60 1
-
-  redis-replica:
-    image: redis:7-alpine
-    command: redis-server --replicaof redis 6379
-    ports:
-      - "6380:6379"
-    depends_on:
-      - redis
 
   postgres:
     image: postgres:16-alpine

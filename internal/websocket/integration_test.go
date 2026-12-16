@@ -1,3 +1,5 @@
+//go:build integration
+
 package websocket_test
 
 import (
@@ -10,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flashsale/backend/internal/config"
-	"github.com/flashsale/backend/internal/events"
-	"github.com/flashsale/backend/internal/inventory"
-	redisclient "github.com/flashsale/backend/internal/redis"
-	"github.com/flashsale/backend/internal/reservation"
-	ws "github.com/flashsale/backend/internal/websocket"
-	gorillaws "github.com/gorilla/websocket"
+	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/events"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
+	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
 	"github.com/google/uuid"
+	gorillaws "github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,7 +60,7 @@ func setupIntegration(t *testing.T) (*ws.Hub, *inventory.Service, *reservation.S
 	resSvc := reservation.NewService(rc, db, cfg.ReservationTTLSeconds, publisher)
 
 	hub := ws.NewHub()
-	go hub.Run()
+	go hub.Run(t.Context())
 
 	// Redis → Hub fan-out goroutine
 	rdb := rc.GetClient()

@@ -3,11 +3,10 @@ package websocket
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
 
-	"github.com/flashsale/backend/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -58,7 +57,7 @@ func (h *Handler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	client := NewClient(h.hub, conn)
 	h.hub.Subscribe(saleID.String(), userID, client)
 
-	sale, stats, err := h.inventoryService.GetSale(context.Background(), saleID)
+	_, stats, err := h.inventoryService.GetSale(context.Background(), saleID)
 	if err == nil {
 		initialMsg := map[string]interface{}{
 			"event": "stock_update",

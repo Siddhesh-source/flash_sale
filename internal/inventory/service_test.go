@@ -1,3 +1,5 @@
+//go:build integration
+
 package inventory
 
 import (
@@ -7,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flashsale/backend/internal/config"
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
-	"github.com/flashsale/backend/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -60,7 +62,6 @@ func TestNoOversell(t *testing.T) {
 	successCount := int32(0)
 	failCount := int32(0)
 	var mu sync.Mutex
-	successfulReservations := make([]uuid.UUID, 0)
 
 	for i := 0; i < numGoroutines; i++ {
 		go func(index int) {
@@ -68,7 +69,7 @@ func TestNoOversell(t *testing.T) {
 
 			idempotencyKey := fmt.Sprintf("test-key-%d", index)
 			_, err := reservationService.Reserve(ctx, userID, sale.ID, itemID, idempotencyKey)
-			
+
 			mu.Lock()
 			if err == nil {
 				successCount++

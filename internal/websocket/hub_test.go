@@ -1,12 +1,13 @@
 package websocket_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	ws "github.com/flashsale/backend/internal/websocket"
+	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
 	gorillaws "github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +20,9 @@ import (
 func newTestServerAndHub(t *testing.T) (*ws.Hub, *httptest.Server) {
 	t.Helper()
 	hub := ws.NewHub()
-	go hub.Run()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel) // stops hub.Run before goleak checks
+	go hub.Run(ctx)
 
 	upgrader := gorillaws.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 
@@ -42,17 +45,22 @@ func newTestServerAndHub(t *testing.T) (*ws.Hub, *httptest.Server) {
 func dialWS(t *testing.T, srv *httptest.Server, saleID, userID string) *gorillaws.Conn {
 	t.Helper()
 	url := "ws" + srv.URL[4:] + "?sale=" + saleID + "&user=" + userID
-	conn, _, err := gorillaws.DefaultDialer.Dial(url, nil)
+	conn, resp, err := gorillaws.DefaultDialer.Dial(url, nil)
 	require.NoError(t, err)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	return conn
 }
 
 func TestBroadcastToRoom(t *testing.T) {
-	defer goleak.VerifyNone(t,
-		goleak.IgnoreAnyFunction("github.com/flashsale/backend/internal/websocket.(*Client).StartWritePump"),
-		goleak.IgnoreAnyFunction("github.com/flashsale/backend/internal/websocket.(*Client).StartReadPump"),
-		goleak.IgnoreTopFunction("(*Hub).Run"),
-	)
+	// Registered first so it runs last, after the hub has been stopped.
+	t.Cleanup(func() {
+		goleak.VerifyNone(t,
+			goleak.IgnoreAnyFunction("github.com/Siddhesh-source/flash-sale/internal/websocket.(*Client).StartWritePump"),
+			goleak.IgnoreAnyFunction("github.com/Siddhesh-source/flash-sale/internal/websocket.(*Client).StartReadPump"),
+		)
+	})
 
 	hub, srv := newTestServerAndHub(t)
 	defer srv.Close()
@@ -73,7 +81,9 @@ func TestBroadcastToRoom(t *testing.T) {
 	received := make(chan struct{}, numClients)
 	for i := 0; i < numClients; i++ {
 		go func(c *gorillaws.Conn) {
-			c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			if err := c.SetReadDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+				return
+			}
 			_, msg, err := c.ReadMessage()
 			if err == nil && len(msg) > 0 {
 				received <- struct{}{}
@@ -95,11 +105,13 @@ func TestBroadcastToRoom(t *testing.T) {
 }
 
 func TestUserTargetedEvent(t *testing.T) {
-	defer goleak.VerifyNone(t,
-		goleak.IgnoreAnyFunction("github.com/flashsale/backend/internal/websocket.(*Client).StartWritePump"),
-		goleak.IgnoreAnyFunction("github.com/flashsale/backend/internal/websocket.(*Client).StartReadPump"),
-		goleak.IgnoreTopFunction("(*Hub).Run"),
-	)
+	// Registered first so it runs last, after the hub has been stopped.
+	t.Cleanup(func() {
+		goleak.VerifyNone(t,
+			goleak.IgnoreAnyFunction("github.com/Siddhesh-source/flash-sale/internal/websocket.(*Client).StartWritePump"),
+			goleak.IgnoreAnyFunction("github.com/Siddhesh-source/flash-sale/internal/websocket.(*Client).StartReadPump"),
+		)
+	})
 
 	hub, srv := newTestServerAndHub(t)
 	defer srv.Close()
@@ -117,18 +129,18 @@ func TestUserTargetedEvent(t *testing.T) {
 	hub.PublishToUser("user-1", payload)
 
 	// user-1 must receive
-	user1.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	require.NoError(t, user1.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
 	_, msg, err := user1.ReadMessage()
 	require.NoError(t, err)
 	assert.Contains(t, string(msg), "waitlist_promoted")
 
 	// user-2 must NOT receive (read times out)
-	user2.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	require.NoError(t, user2.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
 	_, _, err = user2.ReadMessage()
 	assert.Error(t, err, "user-2 should not receive user-1 targeted event")
 
 	// user-3 (no userID) must NOT receive
-	user3.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	require.NoError(t, user3.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
 	_, _, err = user3.ReadMessage()
 	assert.Error(t, err, "anonymous client should not receive user-1 targeted event")
 }

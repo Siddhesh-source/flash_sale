@@ -3,7 +3,11 @@ CMD      := ./cmd/server
 GO       := go
 PKG      := ./...
 
-.PHONY: all build run test test-chaos lint fmt vet tidy infra-up infra-down load-test clean help
+# Load .env (if present) and export its variables to every command.
+-include .env
+export
+
+.PHONY: all build run test test-integration test-chaos test-cover lint fmt vet tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
 
 all: tidy build
 
@@ -12,21 +16,25 @@ build:
 	@mkdir -p bin
 	$(GO) build -o bin/$(BINARY) $(CMD)
 
-## run: run the server directly (requires infra to be up)
+## run: run the server from the repo root (requires infra to be up)
 run:
-	$(GO) run $(CMD)/main.go
+	$(GO) run $(CMD)
 
-## test: run all unit tests
+## test: run unit tests with the race detector
 test:
-	$(GO) test ./internal/... -v -race -count=1
+	$(GO) test -race -count=1 ./...
+
+## test-integration: run tests against live Redis and Postgres (make infra-up first)
+test-integration:
+	$(GO) test -tags integration -count=1 ./internal/...
 
 ## test-chaos: run chaos tests (requires Docker)
 test-chaos:
-	$(GO) test ./chaos/... -v -timeout 10m
+	$(GO) test -tags chaos -v -timeout 10m ./chaos/...
 
-## test-cover: run tests with coverage report
+## test-cover: run unit tests with a coverage report
 test-cover:
-	$(GO) test ./internal/... -race -coverprofile=coverage.txt -covermode=atomic
+	$(GO) test -race -coverprofile=coverage.txt -covermode=atomic ./...
 	$(GO) tool cover -html=coverage.txt -o coverage.html
 	@echo "Coverage report: coverage.html"
 
@@ -36,11 +44,12 @@ lint:
 
 ## fmt: format all Go source files
 fmt:
-	$(GO) fmt $(PKG)
+	golangci-lint fmt $(PKG)
 
-## vet: run go vet
+## vet: run go vet, including tagged test files
 vet:
 	$(GO) vet $(PKG)
+	$(GO) vet -tags integration,chaos $(PKG)
 
 ## tidy: tidy and verify go modules
 tidy:
@@ -49,30 +58,30 @@ tidy:
 
 ## infra-up: start all Docker services (Redis, Postgres, Jaeger, Prometheus, Grafana)
 infra-up:
-	docker-compose up -d
+	docker compose up -d
 	@echo "Waiting for services to be ready..."
 	@sleep 3
-	@docker-compose ps
+	@docker compose ps
 
 ## infra-down: stop and remove all Docker services
 infra-down:
-	docker-compose down -v
+	docker compose down -v
 
 ## infra-logs: tail logs from all services
 infra-logs:
-	docker-compose logs -f
+	docker compose logs -f
 
 ## load-test: run k6 load test (requires infra + server to be running)
 load-test:
-	docker-compose --profile load-test up k6
+	docker compose --profile load-test up k6
 
 ## redis-cli: open a Redis CLI shell on the primary
 redis-cli:
-	docker-compose exec redis redis-cli
+	docker compose exec redis redis-cli
 
 ## psql: open a psql shell
 psql:
-	docker-compose exec postgres psql -U user -d flashsale
+	docker compose exec postgres psql -U user -d flashsale
 
 ## clean: remove build artifacts
 clean:

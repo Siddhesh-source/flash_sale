@@ -3,15 +3,15 @@ package reservation
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
-	"github.com/flashsale/backend/internal/audit"
-	"github.com/flashsale/backend/internal/events"
-	"github.com/flashsale/backend/internal/metrics"
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/audit"
+	"github.com/Siddhesh-source/flash-sale/internal/events"
+	"github.com/Siddhesh-source/flash-sale/internal/metrics"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -21,18 +21,18 @@ import (
 var tracer = otel.Tracer("flash-sale/reservation")
 
 type Service struct {
-	redis         *redisclient.Client
-	db            *pgxpool.Pool
+	redis          *redisclient.Client
+	db             *pgxpool.Pool
 	reservationTTL int
-	publisher     *events.Publisher
+	publisher      *events.Publisher
 }
 
 func NewService(redis *redisclient.Client, db *pgxpool.Pool, reservationTTL int, publisher *events.Publisher) *Service {
 	return &Service{
-		redis:         redis,
-		db:            db,
+		redis:          redis,
+		db:             db,
 		reservationTTL: reservationTTL,
-		publisher:     publisher,
+		publisher:      publisher,
 	}
 }
 
@@ -94,7 +94,9 @@ func (s *Service) Reserve(ctx context.Context, userID, saleID, itemID uuid.UUID,
 	if err != nil {
 		pgSpan.RecordError(err)
 		pgSpan.SetStatus(codes.Error, err.Error())
-		s.redis.Release(ctx, saleID.String())
+		if err := s.redis.Release(ctx, saleID.String()); err != nil {
+			log.Printf("reservation: compensating release after insert failure: %v", err)
+		}
 		metrics.ReservationTotal.WithLabelValues(saleID.String(), "error").Inc()
 		return nil, fmt.Errorf("failed to create reservation: %w", err)
 	}
@@ -106,7 +108,9 @@ func (s *Service) Reserve(ctx context.Context, userID, saleID, itemID uuid.UUID,
 	}
 
 	if idempotencyKey != "" {
-		s.setIdempotency(ctx, saleID, idempotencyKey, reservation.ID)
+		if err := s.setIdempotency(ctx, saleID, idempotencyKey, reservation.ID); err != nil {
+			log.Printf("reservation: store idempotency key: %v", err)
+		}
 	}
 
 	availableKey := fmt.Sprintf("sale:%s:available", saleID)
@@ -116,13 +120,17 @@ func (s *Service) Reserve(ctx context.Context, userID, saleID, itemID uuid.UUID,
 	metrics.ReservationTotal.WithLabelValues(saleID.String(), "success").Inc()
 
 	if s.publisher != nil {
-		s.publisher.StockUpdate(ctx, saleID.String(), available)
+		if err := s.publisher.StockUpdate(ctx, saleID.String(), available); err != nil {
+			log.Printf("reservation: publish stock update: %v", err)
+		}
 		if available == 0 {
-			s.publisher.SaleEnded(ctx, saleID.String(), "sold_out")
+			if err := s.publisher.SaleEnded(ctx, saleID.String(), "sold_out"); err != nil {
+				log.Printf("reservation: publish sale ended: %v", err)
+			}
 		}
 	}
 
-	audit.Log(ctx, s.db, audit.AuditEntry{
+	if err := audit.Log(ctx, s.db, audit.AuditEntry{
 		EntityType: "reservation",
 		EntityID:   reservation.ID,
 		EventType:  "reserved",
@@ -131,7 +139,9 @@ func (s *Service) Reserve(ctx context.Context, userID, saleID, itemID uuid.UUID,
 			"sale_id": saleID.String(),
 			"item_id": itemID.String(),
 		},
-	})
+	}); err != nil {
+		log.Printf("reservation: audit reserved: %v", err)
+	}
 
 	return reservation, nil
 }
@@ -176,7 +186,8 @@ func (s *Service) Confirm(ctx context.Context, reservationID uuid.UUID, idempote
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	// Rollback after a successful Commit is a no-op that returns ErrTxClosed.
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now()
 
@@ -192,7 +203,9 @@ func (s *Service) Confirm(ctx context.Context, reservationID uuid.UUID, idempote
 	if err != nil {
 		txSpan.RecordError(err)
 		txSpan.SetStatus(codes.Error, err.Error())
-		s.redis.Release(ctx, reservation.SaleID.String())
+		if err := s.redis.Release(ctx, reservation.SaleID.String()); err != nil {
+			log.Printf("reservation: compensating release after update failure: %v", err)
+		}
 		return nil, fmt.Errorf("failed to update reservation: %w", err)
 	}
 
@@ -224,7 +237,9 @@ func (s *Service) Confirm(ctx context.Context, reservationID uuid.UUID, idempote
 	if err != nil {
 		ordSpan.RecordError(err)
 		ordSpan.SetStatus(codes.Error, err.Error())
-		s.redis.Release(ctx, reservation.SaleID.String())
+		if err := s.redis.Release(ctx, reservation.SaleID.String()); err != nil {
+			log.Printf("reservation: compensating release after order failure: %v", err)
+		}
 		return nil, fmt.Errorf("failed to create order: %w", err)
 	}
 
@@ -238,12 +253,16 @@ func (s *Service) Confirm(ctx context.Context, reservationID uuid.UUID, idempote
 		},
 	})
 	if err != nil {
-		s.redis.Release(ctx, reservation.SaleID.String())
+		if err := s.redis.Release(ctx, reservation.SaleID.String()); err != nil {
+			log.Printf("reservation: compensating release after confirm failure: %v", err)
+		}
 		return nil, fmt.Errorf("failed to write audit log: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		s.redis.Release(ctx, reservation.SaleID.String())
+		if err := s.redis.Release(ctx, reservation.SaleID.String()); err != nil {
+			log.Printf("reservation: compensating release after confirm failure: %v", err)
+		}
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
@@ -276,19 +295,23 @@ func (s *Service) Release(ctx context.Context, reservationID uuid.UUID) error {
 	rdb := s.redis.GetClient()
 	availableKey := fmt.Sprintf("sale:%s:available", reservation.SaleID)
 	available, _ := rdb.Get(ctx, availableKey).Int()
-	
+
 	if s.publisher != nil {
-		s.publisher.StockUpdate(ctx, reservation.SaleID.String(), available)
+		if err := s.publisher.StockUpdate(ctx, reservation.SaleID.String(), available); err != nil {
+			log.Printf("reservation: publish stock update: %v", err)
+		}
 	}
 
-	audit.Log(ctx, s.db, audit.AuditEntry{
+	if err := audit.Log(ctx, s.db, audit.AuditEntry{
 		EntityType: "reservation",
 		EntityID:   reservationID,
 		EventType:  "released",
 		Payload: map[string]interface{}{
 			"sale_id": reservation.SaleID.String(),
 		},
-	})
+	}); err != nil {
+		log.Printf("reservation: audit released: %v", err)
+	}
 
 	return nil
 }
@@ -308,7 +331,7 @@ func (s *Service) getOrderByIdempotencyKey(ctx context.Context, key string) (*mo
 func (s *Service) checkIdempotency(ctx context.Context, saleID uuid.UUID, key string) (*models.Reservation, error) {
 	rdb := s.redis.GetClient()
 	idempotencyKey := fmt.Sprintf("sale:%s:idempotency:%s", saleID, key)
-	
+
 	reservationID, err := rdb.Get(ctx, idempotencyKey).Result()
 	if err != nil {
 		return nil, err

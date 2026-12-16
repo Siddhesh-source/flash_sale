@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/flashsale/backend/internal/waitlist"
+	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -53,7 +53,7 @@ func (h *WaitlistHandler) Join(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response) // a write error means the client went away
 }
 
 func (h *WaitlistHandler) GetPosition(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +83,7 @@ func (h *WaitlistHandler) GetPosition(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response) // a write error means the client went away
 }
 
 func (h *WaitlistHandler) Leave(w http.ResponseWriter, r *http.Request) {

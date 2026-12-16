@@ -7,21 +7,23 @@ import (
 	"log"
 	"time"
 
-	"github.com/flashsale/backend/internal/audit"
-	"github.com/flashsale/backend/internal/metrics"
+	"github.com/google/uuid"
+
+	"github.com/Siddhesh-source/flash-sale/internal/audit"
+	"github.com/Siddhesh-source/flash-sale/internal/metrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
 type DriftDetails struct {
-	SaleID              string `json:"sale_id"`
-	RedisAvailable      int    `json:"redis_available"`
-	RedisReserved       int    `json:"redis_reserved"`
-	ExpectedAvailable   int    `json:"expected_available"`
-	ExpectedReserved    int    `json:"expected_reserved"`
-	PostgresReserved    int    `json:"postgres_reserved"`
-	PostgresConfirmed   int    `json:"postgres_confirmed"`
-	TotalStock          int    `json:"total_stock"`
+	SaleID            string `json:"sale_id"`
+	RedisAvailable    int    `json:"redis_available"`
+	RedisReserved     int    `json:"redis_reserved"`
+	ExpectedAvailable int    `json:"expected_available"`
+	ExpectedReserved  int    `json:"expected_reserved"`
+	PostgresReserved  int    `json:"postgres_reserved"`
+	PostgresConfirmed int    `json:"postgres_confirmed"`
+	TotalStock        int    `json:"total_stock"`
 }
 
 func StartReconciliationWorker(ctx context.Context, pg *pgxpool.Pool, rdb *redis.Client, interval time.Duration) {
@@ -134,7 +136,7 @@ func reconcileSingleSale(ctx context.Context, pg *pgxpool.Pool, rdb *redis.Clien
 		payload, _ := json.Marshal(drift)
 		if err := audit.Log(ctx, pg, audit.AuditEntry{
 			EntityType: "sale",
-			EntityID:   saleID,
+			EntityID:   uuid.MustParse(saleID), // sale IDs come from a UUID column
 			EventType:  "reconciliation_correction",
 			Payload:    payload,
 		}); err != nil {

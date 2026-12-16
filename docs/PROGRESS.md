@@ -1,11 +1,11 @@
 # Progress
 
-Current phase: **Phase 1: Honest and green** (not started). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 2: Data model and the Postgres invariant** (not started). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
 | 0 | Audit and plan | Done (2026-12-16) | Audit in `docs/OVERHAUL.md` §2; docs, prompts and blog plan written |
-| 1 | Honest and green | Not started | |
+| 1 | Honest and green | Done (2026-12-16) | Builds; vet and lint clean; unit tests pass; README claims removed; dead code deleted. CI result recorded in the log |
 | 2 | Data model and Postgres invariant | Not started | |
 | 3 | Redis gate and reserve/confirm/release | Not started | |
 | 4 | Expiry, reconciler, outbox, payment saga | Not started | |
@@ -30,8 +30,13 @@ Current phase: **Phase 1: Honest and green** (not started). Phases and prompts: 
 
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
-- *(empty)*
+- **Phase 3:** Lua scripts are read from `internal/redis/scripts` relative to the working directory, so the server only starts from the repo root. Embed them with `embed` when the scripts are rewritten.
+- **Phase 3:** integration tests (`-tags integration`) target the old flow and can't pass (FKs to `users`/`sale_items`). Replace them with the named regression tests, then delete the old ones.
+- **Phase 5:** errors still return `err.Error()` to clients in several handlers; replace with RFC 9457 problems.
+- **Phase 6:** chaos tests (`-tags chaos`) have lint findings (unchecked errors, an unused helper); rewrite them as part of the proof suite.
+- **Phase 6:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 
 ## Log
 
+- **2026-12-16, phase 1:** Fixed `go.mod` (impossible go-redis contrib version; `otelchi` moved to `github.com/riandyrn/otelchi`), committed `go.sum`, Go 1.27, module renamed to `github.com/Siddhesh-source/flash-sale`. Fixed the 5 compile errors. Deleted `internal/streams`, `internal/slo`, the Redis read replica, viper and an unused idempotency middleware. New typed env config with validation (+ tests). One root context now stops every background goroutine on shutdown; the WebSocket hub had no way to stop, and goleak caught it once tests could run. Recorded HTTP latency (the middleware started a timer it never used). Every previously ignored error is now handled or logged. Integration and chaos tests moved behind build tags. README rewritten with no unmeasured claims. CI: build, vet (all tags), `go test -race`, golangci-lint v2.
 - **2026-12-16:** Audited commit `4413eb8`: it doesn't build (B1–B5), seven overselling bugs (C1–C7), and it can't complete a purchase. Wrote `docs/OVERHAUL.md`, `prompt.md`, `CLAUDE.md`, `docs/BLOG.md`, `docs/CONTENT.md` and `docs/DECISIONS.md`.

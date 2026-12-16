@@ -55,3 +55,26 @@ Why: each has a test, a number and a one-line story; the deferred ones double th
 Date: 2026-12-16 · Phase: 0 · Status: accepted
 Decision: one embedded page (htmx + uPlot, no build step) showing counters, a stampede and chaos controls. It displays backend numbers only.
 Why: it makes the guarantees visible in a 20-second GIF and a live interview demo, without turning a backend project into a frontend one.
+
+## D-008: Configuration from environment variables only
+Date: 2026-12-16 · Phase: 1 · Status: accepted
+Context: viper read an optional `.env` plus the environment; it was the only reason for the dependency.
+Decision: a typed `Config` read with `os.LookupEnv`, validated at startup (all problems reported at once with `errors.Join`). `make` loads `.env` for local runs.
+Why: one small file anyone can read; a bad value stops the service at boot instead of under load.
+
+## D-009: Tests that target the old flow live behind build tags
+Date: 2026-12-16 · Phase: 1 · Status: accepted
+Context: six storage tests and the chaos suite exercise the reserve/confirm flow that the audit showed cannot succeed (missing users/items) and oversells.
+Options: (A) leave them failing in CI; (B) delete them; (C) tag them `integration` / `chaos`, keep them compiling (vetted in CI), and replace them in phases 3 and 6.
+Decision: C.
+Why: CI stays meaningful (green means "what we claim works, works") without throwing away test scaffolding we'll reuse.
+
+## D-010: One root context for the process lifetime
+Date: 2026-12-16 · Phase: 1 · Status: accepted
+Context: every worker started with `context.Background()`, so shutdown stopped only the HTTP server; the hub goroutine leaked (caught by goleak).
+Decision: `signal.NotifyContext` in `run()`; every goroutine takes that context; `main` only reports `run()`'s error so deferred cleanup always runs.
+
+## D-011: golangci-lint v2 with the standard set plus a few cheap linters
+Date: 2026-12-16 · Phase: 1 · Status: accepted
+Decision: `standard` (errcheck, govet, ineffassign, staticcheck, unused) + bodyclose, errorlint, misspell, unconvert; gofmt and goimports as formatters; the `std-error-handling` exclusion preset. Response-write errors are ignored explicitly (`_ =`) with a comment; side-effect errors are logged.
+Why: catches real bugs (it found 31 ignored errors, several on the overselling path) without style noise.

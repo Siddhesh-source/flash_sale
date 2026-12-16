@@ -1,10 +1,11 @@
 package websocket
 
 import (
+	"context"
 	"log"
 	"sync"
 
-	"github.com/flashsale/backend/internal/metrics"
+	"github.com/Siddhesh-source/flash-sale/internal/metrics"
 )
 
 type registration struct {
@@ -37,9 +38,13 @@ func NewHub() *Hub {
 	}
 }
 
-func (h *Hub) Run() {
+// Run processes registrations and broadcasts until ctx is cancelled.
+func (h *Hub) Run(ctx context.Context) {
 	for {
 		select {
+		case <-ctx.Done():
+			return
+
 		case reg := <-h.register:
 			h.mu.Lock()
 			if reg.saleID != "" {

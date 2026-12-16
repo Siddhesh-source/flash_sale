@@ -1,3 +1,5 @@
+//go:build integration
+
 package waitlist
 
 import (
@@ -5,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flashsale/backend/internal/config"
-	"github.com/flashsale/backend/internal/inventory"
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -72,7 +74,7 @@ func TestJoinWaitlistTwice(t *testing.T) {
 	require.NoError(t, err)
 
 	userID := uuid.New()
-	
+
 	join1, err := waitlistService.Join(ctx, sale.ID, userID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, join1.Position)

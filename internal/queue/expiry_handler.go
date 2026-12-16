@@ -7,27 +7,27 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flashsale/backend/internal/audit"
-	"github.com/flashsale/backend/internal/events"
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/audit"
+	"github.com/Siddhesh-source/flash-sale/internal/events"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ExpiryHandler struct {
-	redis         *redisclient.Client
-	db            *pgxpool.Pool
+	redis          *redisclient.Client
+	db             *pgxpool.Pool
 	reservationTTL int
-	publisher     *events.Publisher
+	publisher      *events.Publisher
 }
 
 func NewExpiryHandler(redis *redisclient.Client, db *pgxpool.Pool, reservationTTL int, publisher *events.Publisher) *ExpiryHandler {
 	return &ExpiryHandler{
-		redis:         redis,
-		db:            db,
+		redis:          redis,
+		db:             db,
 		reservationTTL: reservationTTL,
-		publisher:     publisher,
+		publisher:      publisher,
 	}
 }
 
@@ -164,19 +164,23 @@ func (h *ExpiryHandler) handleExpiredReservation(ctx context.Context, key string
 	rdb := h.redis.GetClient()
 	availableKey := fmt.Sprintf("sale:%s:available", reservation.SaleID)
 	available, _ := rdb.Get(ctx, availableKey).Int()
-	
+
 	if h.publisher != nil {
-		h.publisher.StockUpdate(ctx, reservation.SaleID.String(), available)
+		if err := h.publisher.StockUpdate(ctx, reservation.SaleID.String(), available); err != nil {
+			log.Printf("expiry: publish stock update: %v", err)
+		}
 	}
 
-	audit.Log(ctx, h.db, audit.AuditEntry{
+	if err := audit.Log(ctx, h.db, audit.AuditEntry{
 		EntityType: "reservation",
 		EntityID:   reservationID,
 		EventType:  "expired",
 		Payload: map[string]interface{}{
 			"sale_id": reservation.SaleID.String(),
 		},
-	})
+	}); err != nil {
+		log.Printf("expiry: audit expired: %v", err)
+	}
 
 	log.Printf("Reservation %s expired and released", reservationID)
 
@@ -219,7 +223,9 @@ func (h *ExpiryHandler) promoteNextUser(ctx context.Context, saleID uuid.UUID) {
 		newReservation.ItemID, newReservation.Status, newReservation.ReservedAt, newReservation.ExpiresAt)
 	if err != nil {
 		log.Printf("Failed to create promoted reservation: %v", err)
-		h.redis.Release(ctx, saleID.String())
+		if err := h.redis.Release(ctx, saleID.String()); err != nil {
+			log.Printf("expiry: compensating release after promotion failure: %v", err)
+		}
 		return
 	}
 
@@ -230,14 +236,18 @@ func (h *ExpiryHandler) promoteNextUser(ctx context.Context, saleID uuid.UUID) {
 	}
 
 	if h.publisher != nil {
-		h.publisher.WaitlistPromoted(ctx, userID.String(), newReservation.ID.String())
-		
+		if err := h.publisher.WaitlistPromoted(ctx, userID.String(), newReservation.ID.String()); err != nil {
+			log.Printf("expiry: notify promoted user: %v", err)
+		}
+
 		availableKey := fmt.Sprintf("sale:%s:available", saleID)
 		available, _ := rdb.Get(ctx, availableKey).Int()
-		h.publisher.StockUpdate(ctx, saleID.String(), available)
+		if err := h.publisher.StockUpdate(ctx, saleID.String(), available); err != nil {
+			log.Printf("expiry: publish stock update: %v", err)
+		}
 	}
 
-	audit.Log(ctx, h.db, audit.AuditEntry{
+	if err := audit.Log(ctx, h.db, audit.AuditEntry{
 		EntityType: "reservation",
 		EntityID:   newReservation.ID,
 		EventType:  "promoted",
@@ -245,7 +255,9 @@ func (h *ExpiryHandler) promoteNextUser(ctx context.Context, saleID uuid.UUID) {
 			"user_id": userID.String(),
 			"sale_id": saleID.String(),
 		},
-	})
+	}); err != nil {
+		log.Printf("expiry: audit promoted: %v", err)
+	}
 
 	log.Printf("NOTIFY user %s promoted to reservation %s", userID, newReservation.ID)
 }

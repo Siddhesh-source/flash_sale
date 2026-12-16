@@ -24,5 +24,7 @@ Read `docs/OVERHAUL.md` (what and why), `docs/PROGRESS.md` (where we are) and `d
 - Diagrams are Mermaid in Markdown, so GitHub renders them.
 
 ## Local setup (owner's machine)
-- Go: `D:\go-sdk\go\bin\go.exe` with `GOROOT=D:/go-sdk/go` (the `go` on PATH is broken).
-- Docker Desktop is required for infrastructure and testcontainers.
+- Go: the `go` on PATH is broken. In Git Bash run `export GOROOT=D:/go-sdk/go PATH="/d/go-sdk/go/bin:/d/go-sdk/tools:$PATH"` first; golangci-lint is installed in `D:\go-sdk\tools`.
+- The race detector does not work locally (the MinGW gcc is 32-bit); CI runs `go test -race`.
+- Docker Desktop is required for infrastructure, integration tests and testcontainers (not installed yet).
+- Integration and chaos tests are behind build tags: `-tags integration`, `-tags chaos`.

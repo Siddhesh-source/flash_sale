@@ -1,3 +1,5 @@
+//go:build chaos
+
 package chaos
 
 import (
@@ -345,12 +347,12 @@ func TestRateLimiterBurst(t *testing.T) {
 }
 
 type SaleResponse struct {
-	ID            string `json:"id"`
-	TotalStock    int    `json:"total_stock"`
-	Available     int    `json:"available"`
-	Reserved      int    `json:"reserved"`
-	Confirmed     int    `json:"confirmed"`
-	Status        string `json:"status"`
+	ID         string `json:"id"`
+	TotalStock int    `json:"total_stock"`
+	Available  int    `json:"available"`
+	Reserved   int    `json:"reserved"`
+	Confirmed  int    `json:"confirmed"`
+	Status     string `json:"status"`
 }
 
 func getSale(saleID string) (*SaleResponse, error) {

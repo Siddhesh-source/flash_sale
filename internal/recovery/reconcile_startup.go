@@ -7,21 +7,23 @@ import (
 	"log"
 	"time"
 
-	"github.com/flashsale/backend/internal/audit"
-	"github.com/flashsale/backend/internal/metrics"
+	"github.com/google/uuid"
+
+	"github.com/Siddhesh-source/flash-sale/internal/audit"
+	"github.com/Siddhesh-source/flash-sale/internal/metrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
 type ReconciliationResult struct {
-	SaleID              string
-	TotalStock          int
-	ReservedCount       int
-	ConfirmedCount      int
-	ExpectedAvailable   int
+	SaleID               string
+	TotalStock           int
+	ReservedCount        int
+	ConfirmedCount       int
+	ExpectedAvailable    int
 	RedisAvailableBefore int
 	RedisReservedBefore  int
-	Corrected           bool
+	Corrected            bool
 }
 
 func ReconcileOnStartup(ctx context.Context, pg *pgxpool.Pool, rdb *redis.Client) error {
@@ -64,7 +66,7 @@ func ReconcileOnStartup(ctx context.Context, pg *pgxpool.Pool, rdb *redis.Client
 			payload, _ := json.Marshal(result)
 			if err := audit.Log(ctx, pg, audit.AuditEntry{
 				EntityType: "sale",
-				EntityID:   saleID,
+				EntityID:   uuid.MustParse(saleID), // sale IDs come from a UUID column
 				EventType:  "startup_reconciliation",
 				Payload:    payload,
 			}); err != nil {

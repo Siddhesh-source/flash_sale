@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/flashsale/backend/internal/inventory"
-	"github.com/flashsale/backend/internal/models"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -58,7 +58,7 @@ func (h *SalesHandler) CreateSale(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(SaleResponse{Sale: sale})
+	_ = json.NewEncoder(w).Encode(SaleResponse{Sale: sale}) // a write error means the client went away
 }
 
 func (h *SalesHandler) GetSale(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +76,7 @@ func (h *SalesHandler) GetSale(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(SaleResponse{Sale: sale, Stats: stats})
+	_ = json.NewEncoder(w).Encode(SaleResponse{Sale: sale, Stats: stats}) // a write error means the client went away
 }
 
 func (h *SalesHandler) UpdateSaleStatus(w http.ResponseWriter, r *http.Request) {

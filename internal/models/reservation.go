@@ -2,6 +2,7 @@ package models
 
 import (
 	"time"
+
 	"github.com/google/uuid"
 )
 
@@ -26,12 +27,12 @@ type Reservation struct {
 }
 
 type Order struct {
-	ID              uuid.UUID  `json:"id"`
-	ReservationID   uuid.UUID  `json:"reservation_id"`
-	UserID          uuid.UUID  `json:"user_id"`
-	SaleID          uuid.UUID  `json:"sale_id"`
-	Amount          float64    `json:"amount"`
-	Status          string     `json:"status"`
-	IdempotencyKey  string     `json:"idempotency_key"`
-	CreatedAt       time.Time  `json:"created_at"`
+	ID             uuid.UUID `json:"id"`
+	ReservationID  uuid.UUID `json:"reservation_id"`
+	UserID         uuid.UUID `json:"user_id"`
+	SaleID         uuid.UUID `json:"sale_id"`
+	Amount         float64   `json:"amount"`
+	Status         string    `json:"status"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	CreatedAt      time.Time `json:"created_at"`
 }

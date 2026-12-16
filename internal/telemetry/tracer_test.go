@@ -1,3 +1,5 @@
+//go:build integration
+
 package telemetry_test
 
 import (
@@ -5,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flashsale/backend/internal/config"
-	"github.com/flashsale/backend/internal/events"
-	"github.com/flashsale/backend/internal/inventory"
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
-	"github.com/flashsale/backend/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/events"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"

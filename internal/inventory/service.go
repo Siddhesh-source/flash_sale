@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -61,7 +61,7 @@ func (s *Service) CreateSale(ctx context.Context, sale *models.Sale) error {
 
 func (s *Service) GetSale(ctx context.Context, saleID uuid.UUID) (*models.Sale, *models.SaleStats, error) {
 	query := `SELECT id, name, total_stock, start_time, end_time, status, created_at FROM sales WHERE id = $1`
-	
+
 	var sale models.Sale
 	err := s.db.QueryRow(ctx, query, saleID).Scan(
 		&sale.ID, &sale.Name, &sale.TotalStock, &sale.StartTime, &sale.EndTime, &sale.Status, &sale.CreatedAt,

@@ -2,174 +2,157 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/flashsale/backend/internal/api"
-	"github.com/flashsale/backend/internal/config"
-	"github.com/flashsale/backend/internal/events"
-	"github.com/flashsale/backend/internal/inventory"
-	"github.com/flashsale/backend/internal/queue"
-	"github.com/flashsale/backend/internal/ratelimit"
-	"github.com/flashsale/backend/internal/recovery"
-	redisclient "github.com/flashsale/backend/internal/redis"
-	"github.com/flashsale/backend/internal/reservation"
-	"github.com/flashsale/backend/internal/telemetry"
-	"github.com/flashsale/backend/internal/waitlist"
-	"github.com/flashsale/backend/internal/worker"
-	ws "github.com/flashsale/backend/internal/websocket"
+	"github.com/Siddhesh-source/flash-sale/internal/api"
+	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/events"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/queue"
+	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
+	"github.com/Siddhesh-source/flash-sale/internal/recovery"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/telemetry"
+	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
+	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
+	"github.com/Siddhesh-source/flash-sale/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run wires the service together. Every background goroutine receives ctx,
+// which is cancelled on SIGINT/SIGTERM, so shutdown stops all of them.
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("Failed to load config: %v", err)
+		return err
 	}
 
-	// Initialize OpenTelemetry tracing
-	otlpEndpoint := getEnvOrDefault("OTLP_ENDPOINT", "localhost:4317")
-	tp, err := telemetry.InitTracer("flash-sale", otlpEndpoint, "1.0.0", getEnvOrDefault("APP_ENV", "development"))
+	tp, err := telemetry.InitTracer("flash-sale", cfg.OTLPEndpoint, "1.0.0", cfg.AppEnv)
 	if err != nil {
-		log.Printf("Warning: failed to initialize tracer: %v — continuing without tracing", err)
+		log.Printf("tracing disabled: %v", err)
 	} else {
 		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			tp.Shutdown(ctx)
+			if err := tp.Shutdown(shutdownCtx); err != nil {
+				log.Printf("tracer shutdown: %v", err)
+			}
 		}()
 	}
 
-	redisClient, err := redisclient.NewClient(cfg.RedisURL, cfg.RedisReplicaURL)
+	redisClient, err := redisclient.NewClient(cfg.RedisURL)
 	if err != nil {
-		log.Fatalf("Failed to connect to Redis: %v", err)
+		return fmt.Errorf("connect redis: %w", err)
 	}
 	defer redisClient.Close()
 
-	db, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+		return fmt.Errorf("connect postgres: %w", err)
 	}
 	defer db.Close()
 
-	log.Println("Running startup reconciliation...")
-	if err := recovery.ReconcileOnStartup(context.Background(), db, redisClient.GetClient()); err != nil {
-		log.Fatalf("Startup reconciliation failed: %v", err)
+	log.Println("running startup reconciliation")
+	if err := recovery.ReconcileOnStartup(ctx, db, redisClient.GetClient()); err != nil {
+		return fmt.Errorf("startup reconciliation: %w", err)
 	}
 	api.SetReconciliationComplete()
 
 	rateLimiter, err := ratelimit.NewLimiter(redisClient.GetClient(), cfg.RateLimitCapacity, cfg.RateLimitRatePerSec)
 	if err != nil {
-		log.Fatalf("Failed to create rate limiter: %v", err)
+		return fmt.Errorf("rate limiter: %w", err)
 	}
 
-	go worker.StartReconciliationWorker(context.Background(), db, redisClient.GetClient(), time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
+	go worker.StartReconciliationWorker(ctx, db, redisClient.GetClient(), time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
 
 	publisher := events.NewPublisher(redisClient.GetClient())
-
 	inventoryService := inventory.NewService(redisClient, db)
 	reservationService := reservation.NewService(redisClient, db, cfg.ReservationTTLSeconds, publisher)
 	waitlistService := waitlist.NewService(redisClient)
 
 	hub := ws.NewHub()
-	go hub.Run()
+	go hub.Run(ctx)
 
 	expiryHandler := queue.NewExpiryHandler(redisClient, db, cfg.ReservationTTLSeconds, publisher)
-	if err := expiryHandler.Start(context.Background()); err != nil {
-		log.Fatalf("Failed to start expiry handler: %v", err)
+	if err := expiryHandler.Start(ctx); err != nil {
+		return fmt.Errorf("expiry handler: %w", err)
 	}
 
-	// Redis Pub/Sub subscriber: fan out sale events to WebSocket clients
-	go func() {
-		rdb := redisClient.GetClient()
-		salePatternPubsub := rdb.PSubscribe(context.Background(), "sale:*:pubsub")
-		defer salePatternPubsub.Close()
-		ch := salePatternPubsub.Channel()
-		for msg := range ch {
-			// channel format: sale:{id}:pubsub — extract sale ID
-			parts := splitChannel(msg.Channel)
-			if len(parts) == 3 {
-				hub.Publish(parts[1], []byte(msg.Payload))
-			}
-		}
-	}()
-
-	// Redis Pub/Sub subscriber: fan out user-targeted events
-	go func() {
-		rdb := redisClient.GetClient()
-		userPatternPubsub := rdb.PSubscribe(context.Background(), "user:*:events")
-		defer userPatternPubsub.Close()
-		ch := userPatternPubsub.Channel()
-		for msg := range ch {
-			// channel format: user:{id}:events — extract user ID
-			parts := splitChannel(msg.Channel)
-			if len(parts) == 3 {
-				hub.PublishToUser(parts[1], []byte(msg.Payload))
-			}
-		}
-	}()
+	// Fan out Redis pub/sub events to WebSocket clients. Channels look like
+	// "sale:<id>:pubsub" (everyone watching a sale) and "user:<id>:events" (one user).
+	go fanOut(ctx, redisClient, "sale:*:pubsub", hub.Publish)
+	go fanOut(ctx, redisClient, "user:*:events", hub.PublishToUser)
 
 	wsHandler := ws.NewHandler(hub, inventoryService)
 	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, db, rateLimiter)
 
 	server := &http.Server{
-		Addr:         fmt.Sprintf(":%s", cfg.ServerPort),
+		Addr:         ":" + cfg.ServerPort,
 		Handler:      router,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
+	serveErr := make(chan error, 1)
 	go func() {
-		log.Printf("Server starting on port %s", cfg.ServerPort)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed: %v", err)
+		log.Printf("listening on :%s", cfg.ServerPort)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
 		}
+		close(serveErr)
 	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	select {
+	case err := <-serveErr:
+		return fmt.Errorf("http server: %w", err)
+	case <-ctx.Done():
+	}
 
-	log.Println("Shutting down server...")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	log.Println("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	if err := server.Shutdown(ctx); err != nil {
-		log.Fatalf("Server forced to shutdown: %v", err)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("http shutdown: %w", err)
 	}
-
-	log.Println("Server exited")
+	log.Println("stopped")
+	return nil
 }
 
-func getEnvOrDefault(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
-// splitChannel splits a Redis channel name like "sale:abc:pubsub" into ["sale","abc","pubsub"].
-func splitChannel(channel string) []string {
-	result := make([]string, 0, 3)
-	start := 0
-	for i := 0; i < len(channel); i++ {
-		if channel[i] == ':' {
-			result = append(result, channel[start:i])
-			start = i + 1
-			if len(result) == 2 {
-				// remaining is the suffix (could contain colons in uuid, but our
-				// keys are sale:{uuid}:pubsub so this is safe to take the rest)
-				result = append(result, channel[start:])
-				return result
+// fanOut forwards messages from a Redis channel pattern to publish, keyed by
+// the middle segment of the channel name, until ctx is cancelled.
+func fanOut(ctx context.Context, rc *redisclient.Client, pattern string, publish func(key string, payload []byte)) {
+	sub := rc.GetClient().PSubscribe(ctx, pattern)
+	defer sub.Close()
+	ch := sub.Channel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-ch:
+			if !ok {
+				return
+			}
+			if parts := strings.SplitN(msg.Channel, ":", 3); len(parts) == 3 {
+				publish(parts[1], []byte(msg.Payload))
 			}
 		}
 	}
-	result = append(result, channel[start:])
-	return result
 }

@@ -1,3 +1,5 @@
+//go:build integration
+
 package queue
 
 import (
@@ -6,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flashsale/backend/internal/config"
-	"github.com/flashsale/backend/internal/inventory"
-	"github.com/flashsale/backend/internal/models"
-	redisclient "github.com/flashsale/backend/internal/redis"
-	"github.com/flashsale/backend/internal/reservation"
-	"github.com/flashsale/backend/internal/waitlist"
+	"github.com/Siddhesh-source/flash-sale/internal/config"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/models"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/flashsale/backend/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -52,7 +52,7 @@ func (h *ReservationsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(reservation)
+	_ = json.NewEncoder(w).Encode(reservation) // a write error means the client went away
 }
 
 func (h *ReservationsHandler) Confirm(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +73,7 @@ func (h *ReservationsHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(order)
+	_ = json.NewEncoder(w).Encode(order) // a write error means the client went away
 }
 
 func (h *ReservationsHandler) Release(w http.ResponseWriter, r *http.Request) {

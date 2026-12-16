@@ -1,50 +1,89 @@
+// Package config reads the service configuration from environment variables.
 package config
 
 import (
+	"errors"
 	"fmt"
-	"github.com/spf13/viper"
+	"os"
+	"strconv"
 )
 
+// Config holds every setting the service needs. Values come from the
+// environment; unset variables fall back to defaults suited to local development.
 type Config struct {
 	RedisURL                      string
-	RedisReplicaURL               string
 	DatabaseURL                   string
 	ServerPort                    string
 	ReservationTTLSeconds         int
 	RateLimitCapacity             float64
 	RateLimitRatePerSec           float64
 	ReconciliationIntervalSeconds int
+	OTLPEndpoint                  string // OpenTelemetry collector (gRPC)
+	AppEnv                        string // e.g. development, production
 }
 
+// Load reads the configuration and validates it, so a bad setting stops the
+// service at startup instead of failing later under load.
 func Load() (*Config, error) {
-	viper.SetConfigFile(".env")
-	viper.AutomaticEnv()
-
-	if err := viper.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			return nil, fmt.Errorf("failed to read config: %w", err)
-		}
-	}
-
-	viper.SetDefault("REDIS_URL", "redis://localhost:6379")
-	viper.SetDefault("REDIS_REPLICA_URL", "")
-	viper.SetDefault("DATABASE_URL", "postgres://user:pass@localhost:5432/flashsale")
-	viper.SetDefault("SERVER_PORT", "8080")
-	viper.SetDefault("RESERVATION_TTL_SECONDS", 600)
-	viper.SetDefault("RATE_LIMIT_CAPACITY", 10)
-	viper.SetDefault("RATE_LIMIT_RATE_PER_SEC", 2)
-	viper.SetDefault("RECONCILIATION_INTERVAL_SECONDS", 60)
+	var errs []error
 
 	cfg := &Config{
-		RedisURL:                      viper.GetString("REDIS_URL"),
-		RedisReplicaURL:               viper.GetString("REDIS_REPLICA_URL"),
-		DatabaseURL:                   viper.GetString("DATABASE_URL"),
-		ServerPort:                    viper.GetString("SERVER_PORT"),
-		ReservationTTLSeconds:         viper.GetInt("RESERVATION_TTL_SECONDS"),
-		RateLimitCapacity:             viper.GetFloat64("RATE_LIMIT_CAPACITY"),
-		RateLimitRatePerSec:           viper.GetFloat64("RATE_LIMIT_RATE_PER_SEC"),
-		ReconciliationIntervalSeconds: viper.GetInt("RECONCILIATION_INTERVAL_SECONDS"),
+		RedisURL:                      str("REDIS_URL", "redis://localhost:6379"),
+		DatabaseURL:                   str("DATABASE_URL", "postgres://user:pass@localhost:5432/flashsale?sslmode=disable"),
+		ServerPort:                    str("SERVER_PORT", "8080"),
+		ReservationTTLSeconds:         integer("RESERVATION_TTL_SECONDS", 600, &errs),
+		RateLimitCapacity:             float("RATE_LIMIT_CAPACITY", 10, &errs),
+		RateLimitRatePerSec:           float("RATE_LIMIT_RATE_PER_SEC", 2, &errs),
+		ReconciliationIntervalSeconds: integer("RECONCILIATION_INTERVAL_SECONDS", 60, &errs),
+		OTLPEndpoint:                  str("OTLP_ENDPOINT", "localhost:4317"),
+		AppEnv:                        str("APP_ENV", "development"),
 	}
 
+	if cfg.ReservationTTLSeconds <= 0 {
+		errs = append(errs, errors.New("RESERVATION_TTL_SECONDS must be positive"))
+	}
+	if cfg.RateLimitCapacity <= 0 || cfg.RateLimitRatePerSec <= 0 {
+		errs = append(errs, errors.New("RATE_LIMIT_CAPACITY and RATE_LIMIT_RATE_PER_SEC must be positive"))
+	}
+	if cfg.ReconciliationIntervalSeconds <= 0 {
+		errs = append(errs, errors.New("RECONCILIATION_INTERVAL_SECONDS must be positive"))
+	}
+
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	return cfg, nil
+}
+
+func str(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func integer(key string, def int, errs *[]error) int {
+	v, ok := os.LookupEnv(key)
+	if !ok || v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("%s: %q is not an integer", key, v))
+		return def
+	}
+	return n
+}
+
+func float(key string, def float64, errs *[]error) float64 {
+	v, ok := os.LookupEnv(key)
+	if !ok || v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("%s: %q is not a number", key, v))
+		return def
+	}
+	return f
 }

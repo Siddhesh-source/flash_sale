@@ -167,6 +167,7 @@ sequenceDiagram
 ### Field notes
 
 - *2026-12-16, audit:* found while cloning to plan the overhaul. The repo didn't even compile: `go.mod` asked for a module version that can't exist, and CI had failed on every run. The README still listed chaos-test "results". Lesson for the intro of Post 4: a claim is only as good as the test that could have refuted it.
+- *2026-12-16, phase 1:* Getting it to compile took two dependency fixes and five type errors. Then the first test that had ever run failed: not on behaviour, but on **goleak**: the WebSocket hub's goroutine could never stop, because nothing in the service had a shutdown path. The linter found 31 ignored errors, and several were the compensation calls on the C1 path: when "undo" failed, nobody would ever have known. Paragraph idea for Post 1: *silent failure is how overselling hides*: the bug and the missing log line are the same bug. Diagram idea: before/after of `main` with one root context fanning out to every worker.
 
 ---
 

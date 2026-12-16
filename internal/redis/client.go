@@ -16,7 +16,6 @@ var tracer = otel.Tracer("flash-sale/redis")
 
 type Client struct {
 	rdb                *redis.Client
-	replica            *redis.Client // read-only replica; falls back to rdb if nil
 	reserveSHA         string
 	releaseSHA         string
 	confirmSHA         string
@@ -24,7 +23,7 @@ type Client struct {
 	waitlistPromoteSHA string
 }
 
-func NewClient(redisURL string, replicaURL ...string) (*Client, error) {
+func NewClient(redisURL string) (*Client, error) {
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse redis URL: %w", err)
@@ -39,30 +38,11 @@ func NewClient(redisURL string, replicaURL ...string) (*Client, error) {
 
 	client := &Client{rdb: rdb}
 
-	if len(replicaURL) > 0 && replicaURL[0] != "" {
-		ropts, err := redis.ParseURL(replicaURL[0])
-		if err == nil {
-			replica := redis.NewClient(ropts)
-			if replica.Ping(ctx).Err() == nil {
-				client.replica = replica
-			}
-		}
-	}
-
 	if err := client.loadScripts(ctx); err != nil {
 		return nil, fmt.Errorf("failed to load lua scripts: %w", err)
 	}
 
 	return client, nil
-}
-
-// ReadClient returns the replica client if available, otherwise the primary.
-// Use for non-critical reads such as waitlist position queries.
-func (c *Client) ReadClient() *redis.Client {
-	if c.replica != nil {
-		return c.replica
-	}
-	return c.rdb
 }
 
 func (c *Client) loadScripts(ctx context.Context) error {
@@ -233,8 +213,5 @@ func (c *Client) GetClient() *redis.Client {
 }
 
 func (c *Client) Close() error {
-	if c.replica != nil {
-		c.replica.Close()
-	}
 	return c.rdb.Close()
 }

@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/flashsale/backend/internal/metrics"
-	"github.com/flashsale/backend/internal/ratelimit"
+	"github.com/Siddhesh-source/flash-sale/internal/metrics"
+	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
 )
 
 type contextKey string

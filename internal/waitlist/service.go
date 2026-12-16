@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	redisclient "github.com/flashsale/backend/internal/redis"
+	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/google/uuid"
 )
 
@@ -31,7 +31,7 @@ type PositionResponse struct {
 
 func (s *Service) Join(ctx context.Context, saleID, userID uuid.UUID) (*JoinResponse, error) {
 	timestamp := time.Now().Unix()
-	
+
 	rank, err := s.redis.WaitlistJoin(ctx, saleID.String(), userID.String(), timestamp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to join waitlist: %w", err)

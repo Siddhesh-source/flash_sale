@@ -1,17 +1,17 @@
 package api
 
 import (
-	"github.com/flashsale/backend/internal/api/handlers"
-	"github.com/flashsale/backend/internal/inventory"
-	"github.com/flashsale/backend/internal/ratelimit"
-	"github.com/flashsale/backend/internal/reservation"
-	"github.com/flashsale/backend/internal/waitlist"
-	ws "github.com/flashsale/backend/internal/websocket"
+	"github.com/Siddhesh-source/flash-sale/internal/api/handlers"
+	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
+	"github.com/Siddhesh-source/flash-sale/internal/reservation"
+	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
+	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"go.opentelemetry.io/contrib/instrumentation/github.com/go-chi/chi/v5/otelchi"
+	"github.com/riandyrn/otelchi"
 )
 
 func NewRouter(
@@ -44,10 +44,10 @@ func NewRouter(
 		r.Post("/sales", salesHandler.CreateSale)
 		r.Get("/sales/{id}", salesHandler.GetSale)
 		r.Patch("/sales/{id}/status", salesHandler.UpdateSaleStatus)
-		
+
 		r.With(RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/reserve", reservationsHandler.Reserve)
 		r.With(RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/waitlist", waitlistHandler.Join)
-		
+
 		r.Get("/sales/{id}/waitlist/position", waitlistHandler.GetPosition)
 		r.Delete("/sales/{id}/waitlist", waitlistHandler.Leave)
 
