@@ -4,6 +4,7 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/api/handlers"
 	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/loadshedding"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
@@ -21,6 +22,7 @@ func NewRouter(
 	wsHandler *ws.Handler,
 	rateLimiter *ratelimit.Limiter,
 	authenticator *auth.Authenticator,
+	reserveLimiter *loadshedding.Limiter,
 ) *chi.Mux {
 	r := chi.NewRouter()
 
@@ -46,7 +48,7 @@ func NewRouter(
 		r.With(RateLimitMiddleware(rateLimiter)).Get("/sales/{id}", salesHandler.GetSale)
 		r.With(authenticator.RequireAdmin, RateLimitMiddleware(rateLimiter)).Patch("/sales/{id}/status", salesHandler.UpdateSaleStatus)
 
-		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter), reserveLimiter.Handler).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/waitlist", waitlistHandler.Join)
 
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Get("/sales/{id}/waitlist/position", waitlistHandler.GetPosition)

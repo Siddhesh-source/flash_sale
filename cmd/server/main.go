@@ -17,6 +17,7 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/events"
 	"github.com/Siddhesh-source/flash-sale/internal/expiry"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/loadshedding"
 	"github.com/Siddhesh-source/flash-sale/internal/outbox"
 	"github.com/Siddhesh-source/flash-sale/internal/payment"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
@@ -90,6 +91,7 @@ func run() error {
 
 	inventoryService := inventory.NewService(redisClient, db)
 	reservationService := reservation.NewService(redisClient, db, cfg.ReservationTTLSeconds)
+	reserveLimiter := loadshedding.New(cfg.ReserveConcurrencyLimit, time.Duration(cfg.ReserveLatencyTargetMilliseconds)*time.Millisecond)
 	waitlistService := waitlist.NewService(redisClient)
 	go expiry.New(redisClient, db).Run(ctx, time.Duration(cfg.ExpirySweepIntervalSeconds)*time.Second)
 	go reconciler.Run(ctx, time.Duration(cfg.ReconciliationIntervalSeconds)*time.Second)
@@ -107,7 +109,7 @@ func run() error {
 
 	authenticator := auth.New(cfg.JWTSecret)
 	wsHandler := ws.NewHandler(hub, inventoryService, authenticator)
-	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, rateLimiter, authenticator)
+	router := api.NewRouter(inventoryService, reservationService, waitlistService, wsHandler, rateLimiter, authenticator, reserveLimiter)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.ServerPort,

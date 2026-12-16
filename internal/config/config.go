@@ -11,23 +11,25 @@ import (
 // Config holds every setting the service needs. Values come from the
 // environment; unset variables fall back to defaults suited to local development.
 type Config struct {
-	RedisURL                      string
-	DatabaseURL                   string
-	JWTSecret                     string
-	ServerPort                    string
-	ReservationTTLSeconds         int
-	RateLimitCapacity             float64
-	RateLimitRatePerSec           float64
-	ReconciliationIntervalSeconds int
-	ExpirySweepIntervalSeconds    int
-	OutboxIntervalMilliseconds    int
-	PaymentLatencyMilliseconds    int
-	PaymentTimeoutMilliseconds    int
-	PaymentFailureRate            float64
-	PaymentDuplicateRate          float64
-	PaymentOutOfOrderRate         float64
-	OTLPEndpoint                  string // OpenTelemetry collector (gRPC)
-	AppEnv                        string // e.g. development, production
+	RedisURL                         string
+	DatabaseURL                      string
+	JWTSecret                        string
+	ServerPort                       string
+	ReservationTTLSeconds            int
+	RateLimitCapacity                float64
+	RateLimitRatePerSec              float64
+	ReserveConcurrencyLimit          int
+	ReserveLatencyTargetMilliseconds int
+	ReconciliationIntervalSeconds    int
+	ExpirySweepIntervalSeconds       int
+	OutboxIntervalMilliseconds       int
+	PaymentLatencyMilliseconds       int
+	PaymentTimeoutMilliseconds       int
+	PaymentFailureRate               float64
+	PaymentDuplicateRate             float64
+	PaymentOutOfOrderRate            float64
+	OTLPEndpoint                     string // OpenTelemetry collector (gRPC)
+	AppEnv                           string // e.g. development, production
 }
 
 // Load reads the configuration and validates it, so a bad setting stops the
@@ -36,23 +38,25 @@ func Load() (*Config, error) {
 	var errs []error
 
 	cfg := &Config{
-		RedisURL:                      str("REDIS_URL", "redis://localhost:6379"),
-		DatabaseURL:                   str("DATABASE_URL", "postgres://user:pass@localhost:5432/flashsale?sslmode=disable"),
-		JWTSecret:                     str("JWT_SECRET", ""),
-		ServerPort:                    str("SERVER_PORT", "8080"),
-		ReservationTTLSeconds:         integer("RESERVATION_TTL_SECONDS", 600, &errs),
-		RateLimitCapacity:             float("RATE_LIMIT_CAPACITY", 10, &errs),
-		RateLimitRatePerSec:           float("RATE_LIMIT_RATE_PER_SEC", 2, &errs),
-		ReconciliationIntervalSeconds: integer("RECONCILIATION_INTERVAL_SECONDS", 60, &errs),
-		ExpirySweepIntervalSeconds:    integer("EXPIRY_SWEEP_INTERVAL_SECONDS", 1, &errs),
-		OutboxIntervalMilliseconds:    integer("OUTBOX_INTERVAL_MILLISECONDS", 100, &errs),
-		PaymentLatencyMilliseconds:    integer("PAYMENT_LATENCY_MILLISECONDS", 100, &errs),
-		PaymentTimeoutMilliseconds:    integer("PAYMENT_TIMEOUT_MILLISECONDS", 5000, &errs),
-		PaymentFailureRate:            float("PAYMENT_FAILURE_RATE", 0, &errs),
-		PaymentDuplicateRate:          float("PAYMENT_DUPLICATE_RATE", 0, &errs),
-		PaymentOutOfOrderRate:         float("PAYMENT_OUT_OF_ORDER_RATE", 0, &errs),
-		OTLPEndpoint:                  str("OTLP_ENDPOINT", "localhost:4317"),
-		AppEnv:                        str("APP_ENV", "development"),
+		RedisURL:                         str("REDIS_URL", "redis://localhost:6379"),
+		DatabaseURL:                      str("DATABASE_URL", "postgres://user:pass@localhost:5432/flashsale?sslmode=disable"),
+		JWTSecret:                        str("JWT_SECRET", ""),
+		ServerPort:                       str("SERVER_PORT", "8080"),
+		ReservationTTLSeconds:            integer("RESERVATION_TTL_SECONDS", 600, &errs),
+		RateLimitCapacity:                float("RATE_LIMIT_CAPACITY", 10, &errs),
+		RateLimitRatePerSec:              float("RATE_LIMIT_RATE_PER_SEC", 2, &errs),
+		ReserveConcurrencyLimit:          integer("RESERVE_CONCURRENCY_LIMIT", 100, &errs),
+		ReserveLatencyTargetMilliseconds: integer("RESERVE_LATENCY_TARGET_MILLISECONDS", 100, &errs),
+		ReconciliationIntervalSeconds:    integer("RECONCILIATION_INTERVAL_SECONDS", 60, &errs),
+		ExpirySweepIntervalSeconds:       integer("EXPIRY_SWEEP_INTERVAL_SECONDS", 1, &errs),
+		OutboxIntervalMilliseconds:       integer("OUTBOX_INTERVAL_MILLISECONDS", 100, &errs),
+		PaymentLatencyMilliseconds:       integer("PAYMENT_LATENCY_MILLISECONDS", 100, &errs),
+		PaymentTimeoutMilliseconds:       integer("PAYMENT_TIMEOUT_MILLISECONDS", 5000, &errs),
+		PaymentFailureRate:               float("PAYMENT_FAILURE_RATE", 0, &errs),
+		PaymentDuplicateRate:             float("PAYMENT_DUPLICATE_RATE", 0, &errs),
+		PaymentOutOfOrderRate:            float("PAYMENT_OUT_OF_ORDER_RATE", 0, &errs),
+		OTLPEndpoint:                     str("OTLP_ENDPOINT", "localhost:4317"),
+		AppEnv:                           str("APP_ENV", "development"),
 	}
 
 	if cfg.ReservationTTLSeconds <= 0 {
@@ -63,6 +67,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.RateLimitCapacity <= 0 || cfg.RateLimitRatePerSec <= 0 {
 		errs = append(errs, errors.New("RATE_LIMIT_CAPACITY and RATE_LIMIT_RATE_PER_SEC must be positive"))
+	}
+	if cfg.ReserveConcurrencyLimit <= 0 || cfg.ReserveLatencyTargetMilliseconds <= 0 {
+		errs = append(errs, errors.New("reserve concurrency limit and latency target must be positive"))
 	}
 	if cfg.ReconciliationIntervalSeconds <= 0 {
 		errs = append(errs, errors.New("RECONCILIATION_INTERVAL_SECONDS must be positive"))

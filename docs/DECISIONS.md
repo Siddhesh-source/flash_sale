@@ -184,3 +184,8 @@ Why: the benchmark is evidence about this machine and workload, not a universal 
 Date: 2026-12-17 · Phase: 7 · Status: accepted
 Decision: run one ten-minute mixed workload at 2,000 offered iterations/s, sample goroutines and resident memory every 30 seconds, and retain the raw artifact with the k6 summary.
 Why: a short stampede shows capacity but not whether resource usage keeps growing. The hosted run showed stable post-startup goroutines and resident memory alongside a passing final invariant check.
+
+## D-031: Shed reserve work before it waits
+Date: 2026-12-17 · Phase: 8 · Status: accepted
+Decision: put an adaptive AIMD concurrency limiter immediately before the reserve handler. Fast requests add one slot; requests over the latency target halve the limit; excess callers receive `503` and `Retry-After: 1` without entering the service.
+Why: the reserve path should fail fast under overload instead of consuming another database or Redis connection. The initial limit and latency target remain environment settings so the first overload benchmark can tune them without code changes.

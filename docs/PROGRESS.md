@@ -12,7 +12,7 @@ Current phase: **Phase 7: Benchmarks** (done). Phases and prompts: `docs/OVERHAU
 | 5 | Identity and API contract | Done (2026-12-16) | HS256 identity, ownership checks, rate limits, RFC 9457 errors and OpenAPI route contract |
 | 6 | Proof suite | Done (2026-12-16) | Tagged real-service proof suite; `make verify` runs invariant, failure-matrix, linearizability, mutation and fuzz checks |
 | 7 | Benchmarks | Done (2026-12-17) | Hosted three-run baselines and stampede plus a ten-minute mixed-traffic run; process telemetry and PNG charts are recorded in `docs/BENCHMARKS.md` |
-| 8 | Reliability add-ons | Not started | |
+| 8 | Reliability add-ons | In progress | Adaptive AIMD reserve shedding is implemented with fast 503 responses and metrics; overload benchmark and hot-key measurement remain |
 | 9 | Fairness and abuse add-ons | Not started | |
 | 10 | Control room, deploy and polish | Not started | |
 
@@ -38,8 +38,11 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
 - **Later:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 - **Later:** a fully process-killing harness and a production Toxiproxy topology; the proof suite keeps restart and timeout windows deterministic and isolated.
+- **Later:** hot-key sharding remains deferred until a dedicated single-key benchmark proves the Redis counter is the bottleneck.
 
 ## Log
+
+- **2026-12-17, phase 8:** Added an adaptive AIMD concurrency limiter in front of reserve. Requests past the current limit receive an immediate `503` with `Retry-After: 1`; Prometheus exposes the limit, in-flight count and shed total. The overload benchmark and hot-key measurement are next.
 
 - **2026-12-17, phase 7:** Ran the hosted benchmark workflow three times for each reserve path and the 1,000-unit stampede. The median baseline rates were 2,186.32 ops/s for row locking, 5,710.73 ops/s for conditional Postgres, and 2,270.38 ops/s for Redis plus Postgres. The 50k-arrival stampede completed 5,889.50 iterations/s with 140.45 ms P50, 347.40 ms P95, 470.59 ms P99 and zero oversold checks.
 

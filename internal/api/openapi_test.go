@@ -5,8 +5,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/auth"
+	"github.com/Siddhesh-source/flash-sale/internal/loadshedding"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -36,7 +38,7 @@ func TestOpenAPIContractContainsEveryRoute(t *testing.T) {
 		}
 	}
 
-	router := NewRouter(nil, nil, nil, nil, nil, auth.New("test-secret"))
+	router := NewRouter(nil, nil, nil, nil, nil, auth.New("test-secret"), loadshedding.New(100, time.Second))
 	actual := map[string]bool{}
 	if err := chi.Walk(router, func(_ string, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		actual[route] = true

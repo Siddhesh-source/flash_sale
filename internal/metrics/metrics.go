@@ -84,4 +84,17 @@ var (
 		},
 		[]string{"route", "method"},
 	)
+
+	ReserveConcurrencyLimit = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "reserve_concurrency_limit",
+		Help: "Current adaptive reserve concurrency limit",
+	})
+	ReserveInFlight = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "reserve_in_flight",
+		Help: "Current reserve requests in flight",
+	})
+	ReserveShedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "reserve_shed_total",
+		Help: "Reserve requests rejected by adaptive concurrency shedding",
+	})
 )

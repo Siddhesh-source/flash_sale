@@ -12,6 +12,7 @@ import (
 
 	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
+	"github.com/Siddhesh-source/flash-sale/internal/loadshedding"
 	"github.com/Siddhesh-source/flash-sale/internal/models"
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
 	redisclient "github.com/Siddhesh-source/flash-sale/internal/redis"
@@ -63,7 +64,7 @@ func apiRouter(t *testing.T, capacity, rate float64) (*chiRouter, *auth.Authenti
 	reservationService := reservation.NewService(apiTestRedis, apiTestDB, 600)
 	waitlistService := waitlist.NewService(apiTestRedis)
 	wsHandler := ws.NewHandler(ws.NewHub(), inventoryService, authenticator)
-	return &chiRouter{handler: NewRouter(inventoryService, reservationService, waitlistService, wsHandler, limiter, authenticator)}, authenticator
+	return &chiRouter{handler: NewRouter(inventoryService, reservationService, waitlistService, wsHandler, limiter, authenticator, loadshedding.New(100, time.Second))}, authenticator
 }
 
 type chiRouter struct{ handler http.Handler }
