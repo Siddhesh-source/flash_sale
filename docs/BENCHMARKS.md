@@ -50,6 +50,9 @@ Run each implementation three times with the same machine and database settings.
 | Redis gate + Postgres | 3 | 2,270.38 ops/s | — | — | — | — | AMD EPYC 9V45, 96 cores |
 | Ten-minute sustained mixed traffic | 1 | 1,200,001 iterations; 1,983.44/s | 0.40 ms | 0.84 ms | 2.65 ms | 0 | Ubuntu hosted runner; 2,000/s offered |
 
+| 2x overload, shedding on | 1 | 119,316 requests; 3,406/s | — | — | 116.71 ms admitted | 0 | Ubuntu hosted runner; 4,000/s offered |
+| 2x overload, shedding off | 1 | 120,326 requests; 3,428/s | — | — | 82.57 ms admitted | 0 | Ubuntu hosted runner; 4,000/s offered |
+
 The stampede target was 50,000 arrivals/s. The hosted runner completed a median 5,889.50 iterations/s and dropped 441,537 iterations because the API saturated; this is a capacity observation, not a claim of 50,000 served requests/s. All three runs reported zero failed checks and zero oversold stock. The raw JSON and baseline text are retained in artifact `benchmark-results-49873978801`.
 
 The sustained run used 80% reserve requests and 20% sale reads for ten minutes. It completed 1,200,001 iterations at 1,983.44 iterations/s. The final stock check passed with zero oversold stock, and all 959,977 reserve-path checks reported no server errors. Process telemetry sampled every 30 seconds: goroutines rose from 27 during startup to a stable 1,027–1,030 under load; resident memory rose from 29.3 MiB during startup and then remained between 79.9 and 88.9 MiB. The raw results and telemetry are retained in artifact `benchmark-results-49883955028`.
@@ -57,3 +60,7 @@ The sustained run used 80% reserve requests and 20% sale reads for ten minutes. 
 ![Reserve throughput chart](img/benchmark-throughput.png)
 
 ![Stampede latency chart](img/benchmark-latency.png)
+
+![Overload admitted P99 chart](img/overload-admitted-p99.png)
+
+The overload comparison used the same sale shape and 4,000 arrivals/s in both runs. Shedding produced 5,439 fast `503` responses in the first run; the dedicated shed-response P99 was 138.75 ms. Both runs completed with zero unexpected server-error checks and zero oversold stock. The single-key reserve baseline measured 2,833 ops/s, while 16 independent sale keys measured 3,809 ops/s. Since the latter also removes Postgres row contention, this is not sufficient evidence that Redis itself needs sharding.

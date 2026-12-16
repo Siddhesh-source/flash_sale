@@ -189,3 +189,8 @@ Why: a short stampede shows capacity but not whether resource usage keeps growin
 Date: 2026-12-17 · Phase: 8 · Status: accepted
 Decision: put an adaptive AIMD concurrency limiter immediately before the reserve handler. Fast requests add one slot; requests over the latency target halve the limit; excess callers receive `503` and `Retry-After: 1` without entering the service.
 Why: the reserve path should fail fast under overload instead of consuming another database or Redis connection. The initial limit and latency target remain environment settings so the first overload benchmark can tune them without code changes.
+
+## D-032: Defer hot-key sharding without Redis-isolated evidence
+Date: 2026-12-17 · Phase: 8 · Status: accepted
+Decision: do not split the Redis available counter yet. One production reserve key measured 2,833 ops/s; distributing work across 16 sale keys measured 3,809 ops/s, but that comparison also removes Postgres row contention.
+Why: the 1.35x result proves contention exists somewhere in the combined path, not that Redis is the bottleneck. A Redis-isolated test is required before adding counter shards and their reconciliation complexity.

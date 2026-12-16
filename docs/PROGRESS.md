@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 7: Benchmarks** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 8: Reliability add-ons** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Current phase: **Phase 7: Benchmarks** (done). Phases and prompts: `docs/OVERHAU
 | 5 | Identity and API contract | Done (2026-12-16) | HS256 identity, ownership checks, rate limits, RFC 9457 errors and OpenAPI route contract |
 | 6 | Proof suite | Done (2026-12-16) | Tagged real-service proof suite; `make verify` runs invariant, failure-matrix, linearizability, mutation and fuzz checks |
 | 7 | Benchmarks | Done (2026-12-17) | Hosted three-run baselines and stampede plus a ten-minute mixed-traffic run; process telemetry and PNG charts are recorded in `docs/BENCHMARKS.md` |
-| 8 | Reliability add-ons | In progress | Adaptive AIMD reserve shedding is implemented with fast 503 responses and metrics; overload benchmark and hot-key measurement remain |
+| 8 | Reliability add-ons | Done (2026-12-17) | Adaptive AIMD reserve shedding, hosted 2x overload comparison, and a measured no-sharding hot-key decision |
 | 9 | Fairness and abuse add-ons | Not started | |
 | 10 | Control room, deploy and polish | Not started | |
 
@@ -42,7 +42,9 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 ## Log
 
-- **2026-12-17, phase 8:** Added an adaptive AIMD concurrency limiter in front of reserve. Requests past the current limit receive an immediate `503` with `Retry-After: 1`; Prometheus exposes the limit, in-flight count and shed total. The overload benchmark and hot-key measurement are next.
+- **2026-12-17, phase 8:** Ran hosted 2x overload at 4,000 arrivals/s with shedding on and off. Shedding admitted-request P99 was 116.71 ms versus 82.57 ms without shedding; shed responses had 138.75 ms P99, no unexpected server errors, and the final invariant reported zero oversold stock. The single-key Redis/Postgres path measured 2,833 ops/s versus 3,809 ops/s across 16 independent sale keys. Because the multi-key comparison changes Postgres row contention too, it does not isolate Redis as the bottleneck; hot-key sharding is deferred.
+
+- **2026-12-17, phase 8:** Added an adaptive AIMD concurrency limiter in front of reserve. Requests past the current limit receive an immediate `503` with `Retry-After: 1`; Prometheus exposes the limit, in-flight count and shed total. Hosted overload and hot-key measurements are recorded above.
 
 - **2026-12-17, phase 7:** Ran the hosted benchmark workflow three times for each reserve path and the 1,000-unit stampede. The median baseline rates were 2,186.32 ops/s for row locking, 5,710.73 ops/s for conditional Postgres, and 2,270.38 ops/s for Redis plus Postgres. The 50k-arrival stampede completed 5,889.50 iterations/s with 140.45 ms P50, 347.40 ms P95, 470.59 ms P99 and zero oversold checks.
 
