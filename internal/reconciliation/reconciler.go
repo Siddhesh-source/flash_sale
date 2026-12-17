@@ -53,13 +53,13 @@ func (r *Reconciler) RunOnce(ctx context.Context) error {
 }
 
 func (r *Reconciler) reconcileSale(ctx context.Context, saleID uuid.UUID) error {
-	stock, err := r.store.SaleStock(ctx, saleID)
-	if err != nil {
-		return err
-	}
-	expectedAvailable := stock.Total - stock.Held - stock.Sold
-	expectedReserved := stock.Held
 	for attempt := 0; attempt < 3; attempt++ {
+		stock, err := r.store.SaleStock(ctx, saleID)
+		if err != nil {
+			return err
+		}
+		expectedAvailable := stock.Total - stock.Held - stock.Sold
+		expectedReserved := stock.Held
 		available, err := redisInt(ctx, r.redis, saleID.String(), "available")
 		if err != nil {
 			return err
@@ -79,7 +79,13 @@ func (r *Reconciler) reconcileSale(ctx context.Context, saleID uuid.UUID) error 
 			if available != expectedAvailable || reserved != expectedReserved {
 				metrics.ReconciliationCorrections.Inc()
 			}
-			return nil
+			latest, err := r.store.SaleStock(ctx, saleID)
+			if err != nil {
+				return err
+			}
+			if latest.Total-latest.Held-latest.Sold == expectedAvailable && latest.Held == expectedReserved {
+				return nil
+			}
 		}
 	}
 	return nil
