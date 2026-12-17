@@ -236,6 +236,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: represent supporting events as a numbered programme list and make the flagship art a typographic stage mark. Do not use gradient tiles, initials or stock-like decorative illustrations for the storefront.
 Why: those patterns made the page resemble a generated event template. Editorial sequencing, specific copy and a single strong mark create more personality with less visual noise and keep the live sale as the only obvious action.
 
+## D-043: Keep discovery lightweight and separate from the sale engine
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: add a city-first discovery surface with category filters, search, local editorial images and a frontend-only merch bag, while keeping `/event/{id}` as the live reservation boundary. Continue using embedded HTML, CSS and JavaScript instead of introducing Next.js, shadcn or a client build pipeline.
+Why: District-style discovery benefits from a location, categories and a few strong event stories, but the flash-sale core needs a stable, low-dependency route. A framework would add build and deployment weight without improving this static discovery slice; the backend sale and payment states remain authoritative.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.

@@ -438,6 +438,8 @@ The storefront only started to feel alive when the event had a reason to exist. 
 
 The anti-slop pass removed the easiest visual shortcuts: gradient blocks, event initials and a made-up doorway illustration. In their place is a stage mark built from the artist's initials and a programme list that reads like a real venue handout. The lesson is simple: specificity should come from sequence and language, not from adding more decorative components. Diagram idea: compare a tiled event grid with one vertical programme sheet and mark where the eye knows what to do next.
 
+The next pass borrowed the useful parts of a going-out platform without copying its surface: city first, a short category rail, search by intent and a clear path from discovery to one event page. Merchandise is deliberately a small bag preview, not a second commerce system. The local concert, cinema and product images make the page feel like a real programme while the event route still hands inventory to the flash-sale engine. Diagram idea: Mumbai → category → event story → reservation, with merch as a separate side path.
+
 The waiting room turned the state machine into a customer journey. The important
 detail is not the queue number itself; it is the sentence beside it: what is
 happening, what the user can do now, and whether stock is held. Reservation

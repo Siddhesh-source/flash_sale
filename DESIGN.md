@@ -6,9 +6,13 @@ The product is a calm events storefront for high-demand releases. Its memorable
 promise is **calm control under pressure**: the customer always sees the current
 state, the next action and the reason they can trust the queue.
 
-This document is the visual source of truth for the first UI implementation. It
-describes the customer surface first. The operator control room is a separate
-product surface and must not share customer navigation.
+This document is the visual source of truth for the public storefront. It
+describes discovery and the customer surface first. The operator control room is
+a separate product surface and must not share customer navigation.
+
+The storefront has two modes: a compact Mumbai discovery view at `/`, and a live
+sale detail view at `/event/{id}`. Discovery is editorial and image-led; the
+detail route remains state-led and owns the reservation journey.
 
 ## Product shape
 
@@ -37,7 +41,8 @@ is needed for the flagship journey.
 ## Visual principles
 
 - **Editorial, not dashboard-like.** Use composition and type hierarchy instead of
-  card grids, metric tiles or badge clusters.
+  metric tiles or badge clusters. Discovery may use a small event grid because
+  the event itself is the interaction; merch stays secondary.
 - **Quiet urgency.** Countdown and availability are legible, never flashing or
   shouting. State changes earn motion; the whole page does not animate.
 - **Visible fairness.** Explain the queue in one short sentence near the position,
@@ -45,7 +50,8 @@ is needed for the flagship journey.
 - **One next action.** Each state has one primary action and at most one secondary
   text link.
 - **Evidence over decoration.** A live timestamp, reservation state and last-updated
-  label build more trust than ornamental shadows or gradients.
+  label build more trust than ornamental shadows or gradients. Images are local,
+  compressed and used to identify the event, not to carry text.
 
 Forbidden: gradients, glassmorphism, decorative blobs, oversized rounded cards,
 dense pills, fake live counters, emoji as state icons, stock-photo mosaics, nested
@@ -72,16 +78,17 @@ real use case exists.
 | `--success-050` | `#EAF4EE` | confirmed state background |
 | `--focus-600` | `#2457A6` | keyboard focus only |
 
-The accent is terracotta, used sparingly for action and urgency. Success is
+The accent is electric lime, used sparingly for action and urgency. Success is
 paired with text and an icon; color is never the sole state signal. Focus uses a
 visible two-pixel outline with sufficient contrast.
 
 ### Typography
 
-Use **IBM Plex Sans** as the primary family. It has a calm editorial voice,
-readable lowercase forms and strong numerals for dates and counts. Use **IBM Plex
-Mono** only for queue positions, reservation references and tabular inventory
-values where alignment matters.
+Use **DM Sans** as the primary family and **Space Grotesk** for display. They give
+the discovery view a contemporary event-poster voice while keeping operational
+numbers in IBM Plex Mono. Use **IBM Plex Mono** only for queue positions,
+reservation references, prices and tabular inventory values where alignment
+matters.
 
 ```css
 --font-sans: "IBM Plex Sans", "Segoe UI", sans-serif;

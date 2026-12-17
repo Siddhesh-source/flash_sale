@@ -3,12 +3,15 @@ const saleId = window.location.pathname.match(/\/event\/([^/]+)/)?.[1] || query.
 const apiOrigin = (query.get("api") || window.location.origin).replace(/\/$/, "");
 const stateKey = saleId ? `flash-sale:${saleId}` : "flash-sale:preview";
 const state = JSON.parse(localStorage.getItem(stateKey) || "null") || {};
+const bagKey = "night-signals:bag";
+const bag = JSON.parse(localStorage.getItem(bagKey) || "[]");
 let positionTimer;
 let paymentTimer;
 let expiryTimer;
 let socket;
 
 const elements = {
+  discovery: document.querySelector("#discovery-view"), eventView: document.querySelector("#event-view"),
   status: document.querySelector("#sale-status"), message: document.querySelector("#sale-message"), price: document.querySelector("#event-price"),
   stock: document.querySelector("#event-stock"), window: document.querySelector("#event-window"), countdownLabel: document.querySelector("#countdown-label"),
   countdown: document.querySelector("#event-countdown"), action: document.querySelector("#sale-action"), error: document.querySelector("#error-state"),
@@ -20,7 +23,8 @@ const elements = {
   reserve: document.querySelector("#reserve-button"), leaveQueue: document.querySelector("#leave-queue"), reservation: document.querySelector("#reservation-state"),
   reservationLabel: document.querySelector("#reservation-label"), reservationTitle: document.querySelector("#reservation-title"), reservationMessage: document.querySelector("#reservation-message"),
   reservationID: document.querySelector("#reservation-id"), reservationExpiry: document.querySelector("#reservation-expiry"), confirm: document.querySelector("#confirm-button"),
-  release: document.querySelector("#release-button")
+  release: document.querySelector("#release-button"), bagButton: document.querySelector("#bag-button"), bagDrawer: document.querySelector("#bag-drawer"),
+  bagClose: document.querySelector("#bag-close"), bagItems: document.querySelector("#bag-items"), bagEmpty: document.querySelector("#bag-empty"), cartCount: document.querySelector("#cart-count"), toast: document.querySelector("#toast")
 };
 
 const saveState = () => localStorage.setItem(stateKey, JSON.stringify(state));
@@ -35,6 +39,74 @@ const formatRemaining = (target) => {
 function request(path, options = {}) {
   const headers = { Accept: "application/json", ...authHeaders(), ...(options.headers || {}) };
   return fetch(`${apiOrigin}${path}`, { ...options, headers });
+}
+
+function configureView() {
+  elements.discovery.classList.toggle("is-hidden", Boolean(saleId));
+  elements.eventView.classList.toggle("is-hidden", !saleId);
+}
+
+function showToast(message) {
+  elements.toast.textContent = message;
+  elements.toast.classList.add("is-visible");
+  window.clearTimeout(showToast.timer);
+  showToast.timer = window.setTimeout(() => elements.toast.classList.remove("is-visible"), 2600);
+}
+
+function renderBag() {
+  elements.cartCount.textContent = bag.length;
+  elements.bagItems.innerHTML = bag.map((item) => `<li>${item}</li>`).join("");
+  elements.bagEmpty.classList.toggle("is-hidden", bag.length > 0);
+}
+
+function setupBag() {
+  renderBag();
+  elements.bagButton.addEventListener("click", () => {
+    const open = elements.bagDrawer.classList.toggle("is-open");
+    elements.bagDrawer.setAttribute("aria-hidden", String(!open));
+    elements.bagButton.setAttribute("aria-expanded", String(open));
+  });
+  elements.bagClose.addEventListener("click", () => {
+    elements.bagDrawer.classList.remove("is-open");
+    elements.bagDrawer.setAttribute("aria-hidden", "true");
+    elements.bagButton.setAttribute("aria-expanded", "false");
+  });
+  document.querySelectorAll(".add-to-bag").forEach((button) => button.addEventListener("click", () => {
+    bag.push(button.dataset.product);
+    localStorage.setItem(bagKey, JSON.stringify(bag));
+    renderBag();
+    showToast("Added to your bag");
+  }));
+}
+
+function setupDiscovery() {
+  if (saleId) return;
+  const cards = [...document.querySelectorAll(".event-tile")];
+  const search = document.querySelector("#event-search");
+  const count = document.querySelector("#result-count");
+  const empty = document.querySelector("#empty-events");
+  const filter = (category = "all") => {
+    const queryText = search.value.trim().toLowerCase();
+    let visible = 0;
+    cards.forEach((card) => {
+      const matches = (category === "all" || card.dataset.category === category) && (!queryText || card.dataset.search.includes(queryText));
+      card.classList.toggle("is-hidden", !matches);
+      if (matches) visible += 1;
+    });
+    count.textContent = `${visible} event${visible === 1 ? "" : "s"}`;
+    empty.classList.toggle("is-hidden", visible > 0);
+  };
+  document.querySelectorAll(".category-button").forEach((button) => button.addEventListener("click", () => {
+    document.querySelectorAll(".category-button").forEach((item) => item.classList.remove("is-active"));
+    button.classList.add("is-active");
+    if (button.dataset.category === "merch") document.querySelector("#merch").scrollIntoView({ behavior: "smooth" });
+    filter(button.dataset.category === "merch" ? "none" : button.dataset.category);
+  }));
+  search.addEventListener("input", () => filter(document.querySelector(".category-button.is-active").dataset.category));
+  document.querySelectorAll("[data-event-link]").forEach((link) => link.addEventListener("click", (event) => {
+    event.preventDefault();
+    showToast("Open an event link with a sale ID to start the live queue");
+  }));
 }
 
 function setSaleState(label, message, actionLabel, disabled = false) {
@@ -329,4 +401,7 @@ elements.release.addEventListener("click", releaseReservation);
 elements.leaveQueue.addEventListener("click", leaveQueue);
 elements.action.addEventListener("click", startJourney);
 elements.retry.addEventListener("click", () => { elements.error.classList.add("is-hidden"); loadSale(); });
-loadSale();
+configureView();
+setupBag();
+setupDiscovery();
+if (saleId) loadSale();
