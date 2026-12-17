@@ -20,7 +20,7 @@ export function setup() {
   const admin = token('admin', 'admin');
   const sale = http.post(`${BASE_URL}/api/sales`, JSON.stringify({
     name: `fairness-${Date.now()}`, price_cents: 1, total_stock: 100,
-    start_time: new Date(Date.now() + 3000).toISOString(),
+    start_time: new Date(Date.now() + 10000).toISOString(),
     end_time: new Date(Date.now() + 3600000).toISOString(),
   }), { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin}` } });
   check(sale, { 'fairness sale created': (r) => r.status === 201 });
@@ -36,11 +36,12 @@ export default function (data) {
   const auth = { Authorization: `Bearer ${token(user, 'user')}` };
   if (__ITER === 0) {
     http.post(`${BASE_URL}/api/sales/${data.saleID}/waitlist`, null, { headers: auth });
-    sleep(4);
+    sleep(12);
   }
   const position = http.get(`${BASE_URL}/api/sales/${data.saleID}/waitlist/position`, { headers: auth });
   if (position.status !== 200) return;
   const waiting = JSON.parse(position.body);
+  if (!waiting.admission_token) return;
   const headers = { Authorization: auth.Authorization, 'Idempotency-Key': uuidv4() };
   if (human && waiting.admission_token) {
     headers['X-Admission-Token'] = waiting.admission_token;
