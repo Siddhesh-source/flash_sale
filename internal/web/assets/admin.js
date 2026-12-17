@@ -22,7 +22,13 @@ function renderSale(result) {
   $("metric-sold").textContent = stats.total != null && stats.available != null && stats.reserved != null ? stats.total - stats.available - stats.reserved : "—";
   $("metric-held").textContent = stats.reserved ?? "—";
   $("metric-available").textContent = stats.available ?? "—";
-  $("admin-message").textContent = "Inventory values are from the sale snapshot. Queue, drift, payment and health signals require /admin/stream.";
+  $("admin-message").textContent = "Inventory values are from the sale snapshot. Operational signals show only values supplied by the server.";
+  renderSignals(result.signals || {});
+}
+function renderSignals(signals) {
+  const values = [["signal-queue", signals.queue_depth], ["signal-admitted", signals.admitted_users], ["signal-bots", signals.blocked_bots], ["signal-drift", signals.reconciliation_drift], ["signal-payments", signals.payment_failures]];
+  values.forEach(([id, value]) => { $(id).textContent = value ?? "—"; });
+  $("signal-health").textContent = signals.service_health || "Unknown";
 }
 async function loadSale() {
   const id = $("sale-id").value.trim();
@@ -31,11 +37,15 @@ async function loadSale() {
   const response = await fetch(`${apiOrigin}/api/sales/${encodeURIComponent(id)}`, { headers: headers() });
   if (!response.ok) { $("admin-message").textContent = "That sale could not be loaded. Check the ID and try again."; return; }
   renderSale(await response.json());
+  connectFeed();
 }
 async function connectFeed() {
   try {
-    const response = await fetch(`${apiOrigin}/admin/stream`, { headers: headers() });
+    if (!state.saleId) { setFeed("Select a sale for live signals"); return; }
+    const response = await fetch(`${apiOrigin}/admin/stream?sale_id=${encodeURIComponent(state.saleId)}`, { headers: headers() });
     if (!response.ok) throw new Error("unavailable");
+    const result = await response.json();
+    renderSignals(result.signals || {});
     setFeed("Live snapshot connected", true);
   } catch (_) {
     setFeed("Snapshot feed not connected");

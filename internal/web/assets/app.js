@@ -35,6 +35,7 @@ const formatRemaining = (target) => {
   const seconds = Math.max(0, Math.floor((new Date(target).getTime() - Date.now()) / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")} : ${String(seconds % 60).padStart(2, "0")}`;
 };
+const scrollTo = (element, block = "start") => element?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block });
 
 function request(path, options = {}) {
   const headers = { Accept: "application/json", ...authHeaders(), ...(options.headers || {}) };
@@ -99,7 +100,7 @@ function setupDiscovery() {
   document.querySelectorAll(".category-button").forEach((button) => button.addEventListener("click", () => {
     document.querySelectorAll(".category-button").forEach((item) => item.classList.remove("is-active"));
     button.classList.add("is-active");
-    if (button.dataset.category === "merch") document.querySelector("#merch").scrollIntoView({ behavior: "smooth" });
+    if (button.dataset.category === "merch") scrollTo(document.querySelector("#merch"));
     filter(button.dataset.category === "merch" ? "none" : button.dataset.category);
   }));
   search.addEventListener("input", () => filter(document.querySelector(".category-button.is-active").dataset.category));
@@ -124,7 +125,7 @@ function showJourney(step) {
   elements.queue.classList.toggle("is-hidden", step !== "queue");
   elements.reservation.classList.toggle("is-hidden", step !== "reservation");
   if (step === "identity") elements.identityName.focus();
-  elements.journey.scrollIntoView({ behavior: "smooth", block: "start" });
+  scrollTo(elements.journey);
 }
 
 function setError(message) {

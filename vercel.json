@@ -1,0 +1,8 @@
+{
+  "outputDirectory": "internal/web/assets",
+  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/admin", "destination": "/admin.html" },
+    { "source": "/event/:id", "destination": "/index.html" }
+  ]
+}

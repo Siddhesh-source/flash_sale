@@ -106,6 +106,12 @@ The complete route contract is in [`api/openapi.yaml`](api/openapi.yaml). Protec
 | `GET /ws/sales/{id}` | Bearer JWT or `access_token` query parameter | WebSocket events |
 | `GET /healthz`, `GET /metrics` | | health; Prometheus metrics |
 
+### Operator control room
+
+The Go server serves `/admin`; operators sign in with the `admin` demo identity and can load a sale snapshot. `GET /admin/stream?sale_id=<SALE_ID>` is admin-only and returns the current sale, inventory stats and service health. Queue, bot, reconciliation and payment signals stay explicitly unavailable until their backend producers are connected.
+
+The static UI can also be deployed to Vercel with the checked-in `vercel.json`. It is a frontend preview only; the Go API remains the source for live sale data.
+
 ## Configuration
 
 Phase 4 reliability is now implemented: replicas poll an atomic Redis expiry claim, Postgres backstops missed expiries, reconciliation uses compare-and-set, and the transactional outbox relays events at least once. The payment simulator accepts `PAYMENT_LATENCY_MILLISECONDS`, `PAYMENT_TIMEOUT_MILLISECONDS`, `PAYMENT_FAILURE_RATE`, `PAYMENT_DUPLICATE_RATE`, and `PAYMENT_OUT_OF_ORDER_RATE`.

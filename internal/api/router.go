@@ -40,6 +40,7 @@ func NewRouter(
 	reservationsHandler := handlers.NewReservationsHandler(reservationService, waitlistService)
 	waitlistHandler := handlers.NewWaitlistHandler(waitlistService)
 	authHandler := handlers.NewAuthHandler(authenticator)
+	adminHandler := handlers.NewAdminHandler(inventoryService)
 
 	// Prometheus scrape endpoint
 	r.Handle("/metrics", promhttp.Handler())
@@ -49,6 +50,7 @@ func NewRouter(
 	r.Get("/admin", web.AdminPage)
 	r.Handle("/assets/*", http.StripPrefix("/assets/", web.AssetsHandler()))
 	r.With(RateLimitMiddleware(rateLimiter)).Post("/auth/demo-token", authHandler.DemoToken)
+	r.With(authenticator.RequireAdmin, RateLimitMiddleware(rateLimiter)).Get("/admin/stream", adminHandler.Snapshot)
 
 	r.Route("/api", func(r chi.Router) {
 		r.With(authenticator.RequireAdmin, RateLimitMiddleware(rateLimiter)).Post("/sales", salesHandler.CreateSale)

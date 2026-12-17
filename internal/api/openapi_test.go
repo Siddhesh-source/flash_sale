@@ -22,6 +22,7 @@ func TestOpenAPIContractContainsEveryRoute(t *testing.T) {
 		"/auth/demo-token",
 		"/healthz",
 		"/metrics",
+		"/admin/stream",
 		"/api/sales",
 		"/api/sales/{id}",
 		"/api/sales/{id}/status",

@@ -271,6 +271,11 @@ Date: 2026-12-17 · Area: control room · Status: accepted
 Decision: add a separate `/admin` page with a small admin-token gate, sale snapshot loading, and a progressive signal table. Consume `/admin/stream` when it exists, but show an explicit disconnected state until that backend stream is available.
 Why: operators need a focused surface without customer copy or decorative metric cards. The UI must not manufacture queue, drift, payment, bot, or health values when the backend does not provide them yet.
 
+## D-050: Make the release pass prove absence as well as presence
+Date: 2026-12-17 · Area: UI release · Status: accepted
+Decision: add the smallest backend snapshot endpoint needed by the operator UI, keep unsupported signals null, and deploy the static surface through explicit Pages and Vercel routes. Treat keyboard focus, reduced motion and narrow-width screenshots as release checks.
+Why: a premium surface is not finished when it looks right in one browser window. The release must show where data comes from, avoid false operational confidence, and keep the customer and operator routes deployable without a frontend build system.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
