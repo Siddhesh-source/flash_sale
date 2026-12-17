@@ -79,6 +79,13 @@ func (s *Service) GetPosition(ctx context.Context, saleID uuid.UUID, userID stri
 			return &PositionResponse{AdmissionToken: token, AdmissionChallenge: claims.Challenge, ProofDifficulty: claims.Difficulty}, nil
 		}
 	}
+	s.admit(ctx)
+	if token, err := s.redis.LoadAdmission(ctx, saleID.String(), userID); err == nil {
+		claims, err := admission.Parse(s.secret, token)
+		if err == nil {
+			return &PositionResponse{AdmissionToken: token, AdmissionChallenge: claims.Challenge, ProofDifficulty: claims.Difficulty}, nil
+		}
+	}
 	rank, total, err := s.redis.WaitlistRank(ctx, saleID.String(), userID)
 	if err != nil {
 		return nil, ErrNotFound
