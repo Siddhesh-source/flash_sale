@@ -5,6 +5,8 @@ const elements = {
   price: document.querySelector("#event-price"),
   stock: document.querySelector("#event-stock"),
   window: document.querySelector("#event-window"),
+  countdownLabel: document.querySelector("#countdown-label"),
+  countdown: document.querySelector("#event-countdown"),
   date: document.querySelector("#event-date"),
   action: document.querySelector("#sale-action"),
   heroAction: document.querySelector("#hero-action"),
@@ -12,6 +14,8 @@ const elements = {
   errorMessage: document.querySelector("#error-message"),
   retry: document.querySelector("#retry-button"),
 };
+
+let countdownTimer;
 
 const formatDate = (value) => new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" }).format(new Date(value));
 const formatMoney = (cents) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(cents / 100);
@@ -56,14 +60,35 @@ async function loadSale() {
     elements.window.textContent = formatWindow(sale.start_time, sale.end_time);
     elements.date.textContent = formatDate(sale.start_time);
     document.title = `${sale.name} — Flash Sale`;
-    if (sale.status === "pending") setState("Opening soon", "The waiting room will open before the sale. You can see the time and availability now.", "Join the waiting room");
+    const now = Date.now();
+    const startsAt = new Date(sale.start_time).getTime();
+    const endsAt = new Date(sale.end_time).getTime();
+    const isBeforeStart = now < startsAt;
+    const isAfterEnd = now >= endsAt;
+    updateCountdown(isBeforeStart ? startsAt : endsAt, isBeforeStart ? "Opens in" : "Closes in");
+    if (sale.status === "pending" || isBeforeStart) setState("Opening soon", "The waiting room will open before the sale. You can see the time and availability now.", "Join the waiting room");
     else if (sale.status === "paused") setState("Paused", "Admission is paused while we check the room. Your place is not being sold around you.", "Check again");
-    else if (sale.status === "ended") setState("Ended", "This sale has ended. We will keep the event details here for reference.", "Sale ended", true);
+    else if (sale.status === "ended" || isAfterEnd) setState("Ended", "This sale has ended. We will keep the event details here for reference.", "Sale ended", true);
     else if (stats.available === 0) setState("Sold out", "All places are currently spoken for. No more reservations can be created.", "Sold out", true);
     else setState("Open", "Places are available. Join the fair queue before you reserve.", "Join the waiting room");
   } catch (error) {
     showError(error.message);
   }
+}
+
+function updateCountdown(target, label) {
+  window.clearInterval(countdownTimer);
+  elements.countdownLabel.textContent = label;
+  const render = () => {
+    const remaining = Math.max(0, target - Date.now());
+    const seconds = Math.floor(remaining / 1000);
+    const hours = String(Math.floor(seconds / 3600)).padStart(2, "0");
+    const minutes = String(Math.floor((seconds % 3600) / 60)).padStart(2, "0");
+    const remainder = String(seconds % 60).padStart(2, "0");
+    elements.countdown.textContent = `${hours}:${minutes}:${remainder}`;
+  };
+  render();
+  countdownTimer = window.setInterval(render, 1000);
 }
 
 elements.retry.addEventListener("click", () => {
