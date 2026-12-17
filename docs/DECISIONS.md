@@ -221,6 +221,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: deploy the storefront assets to GitHub Pages with an optional `api` query parameter for a separately hosted backend; never emulate sale data inside the static preview.
 Why: Pages is a reliable public visual review surface, while backend truth must remain in the Go service. An honest unavailable state is safer than a polished but misleading inventory demo.
 
+## D-040: Treat payment confirmation as a backend state
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: after the confirm request, the UI stays in payment pending and polls the owner-checked reservation endpoint until the state is paid, failed or expired; the browser never renders confirmation from the initial response.
+Why: the payment simulator and eventual webhook path are asynchronous. Keeping the reservation identity in local storage makes refresh and duplicate clicks recoverable without making a false promise to the customer.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.

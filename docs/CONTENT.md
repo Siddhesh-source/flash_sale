@@ -434,6 +434,14 @@ Fairness is a queueing property, not a promise hidden in a handler. Users join a
 
 ## UI productization field note
 
+The waiting room turned the state machine into a customer journey. The important
+detail is not the queue number itself; it is the sentence beside it: what is
+happening, what the user can do now, and whether stock is held. Reservation
+identity and idempotency survive refresh in the browser, but payment still stays
+pending until the owner-checked backend status becomes paid. Diagram idea: a
+single state rail—waiting, admitted, held, pending, paid, failed or expired—with
+only one action attached to each node.
+
 The first foundation decision was to resist the usual event-site catalogue. One
 flagship event gives the interface something real to say: a date, a place, a
 price, a remaining-stock sentence and one next action. IBM Plex Sans handles the

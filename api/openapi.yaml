@@ -102,6 +102,13 @@ paths:
         '410': {description: Reservation expired}
   /api/reservations/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Reservation state}
+        '401': {description: Unauthorized}
+        '403': {description: Reservation belongs to another user}
+        '404': {description: Reservation not found}
     delete:
       security: [{bearerAuth: []}]
       responses:

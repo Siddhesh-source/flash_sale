@@ -19,6 +19,26 @@ type ReservationsHandler struct {
 	waitlistService    *waitlist.Service
 }
 
+func (h *ReservationsHandler) Get(w http.ResponseWriter, r *http.Request) {
+	reservationID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		problem.Write(w, http.StatusBadRequest, "Bad Request", "The reservation ID is invalid.")
+		return
+	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	current, err := h.reservationService.Get(r.Context(), reservationID)
+	if err != nil {
+		problem.WriteError(w, err)
+		return
+	}
+	if current.UserID != claims.Subject {
+		problem.Write(w, http.StatusForbidden, "Forbidden", "The reservation belongs to another user.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(current)
+}
+
 func NewReservationsHandler(reservationService *reservation.Service, waitlistService ...*waitlist.Service) *ReservationsHandler {
 	var queue *waitlist.Service
 	if len(waitlistService) > 0 {

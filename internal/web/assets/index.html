@@ -64,10 +64,48 @@
         </div>
       </section>
 
-      <section id="status" class="status-section is-hidden" aria-labelledby="status-title">
-        <p class="eyebrow">Your place</p>
-        <h2 id="status-title">We will keep the next step clear.</h2>
-        <p id="status-message">Reservation status will appear here once you join.</p>
+      <section id="status" class="journey-section is-hidden" aria-labelledby="status-title">
+        <div class="journey-shell">
+          <div class="journey-heading">
+            <p class="eyebrow">Your place</p>
+            <h2 id="status-title">We will keep the next step clear.</h2>
+            <p id="status-message">Reservation status will appear here once you join.</p>
+          </div>
+
+          <div id="identity-step" class="journey-state">
+            <p class="state-label">Start here</p>
+            <h3>What should we call you?</h3>
+            <p class="state-copy">We use this demo identity to keep your place and reservation together. No account is created.</p>
+            <form id="identity-form" class="identity-form">
+              <label for="user-name">Your name</label>
+              <div class="form-row"><input id="user-name" name="name" autocomplete="name" required maxlength="80" placeholder="e.g. Aanya" /><button class="button" type="submit">Continue</button></div>
+              <p id="identity-error" class="form-error" role="alert"></p>
+            </form>
+          </div>
+
+          <div id="queue-state" class="journey-state is-hidden" aria-live="polite">
+            <p class="state-label" id="queue-label">Waiting room</p>
+            <h3 id="queue-title">You are in line.</h3>
+            <p id="queue-message" class="state-copy">The room opens fairly for everyone. Keep this page open; we will tell you when it is your turn.</p>
+            <div class="queue-readout"><span>Position</span><strong id="queue-position">—</strong><span id="queue-total">Waiting for an update</span></div>
+            <div id="admission-check" class="admission-check is-hidden">
+              <p class="state-label">Your turn</p>
+              <h4>Admission is ready.</h4>
+              <p id="admission-message">We are checking your place now.</p>
+              <button id="reserve-button" class="button button-wide" type="button">Reserve my place</button>
+            </div>
+            <button id="leave-queue" class="text-button" type="button">Leave the waiting room</button>
+          </div>
+
+          <div id="reservation-state" class="journey-state is-hidden" aria-live="polite">
+            <p class="state-label" id="reservation-label">Reservation</p>
+            <h3 id="reservation-title">Your place is held.</h3>
+            <p id="reservation-message" class="state-copy">Payment will be verified separately. This screen never guesses.</p>
+            <div class="reservation-readout"><span>Reservation</span><strong id="reservation-id">—</strong><span id="reservation-expiry">—</span></div>
+            <button id="confirm-button" class="button button-wide" type="button">Continue to payment</button>
+            <button id="release-button" class="text-button" type="button">Release my place</button>
+          </div>
+        </div>
       </section>
 
       <section id="error-state" class="error-section is-hidden" role="alert" aria-labelledby="error-title">

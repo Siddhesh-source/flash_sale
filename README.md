@@ -98,6 +98,7 @@ The complete route contract is in [`api/openapi.yaml`](api/openapi.yaml). Protec
 | `PATCH /api/sales/{id}/status` | `{"status"}` | `204` |
 | `POST /api/sales/{id}/reservations` | Bearer JWT and optional `Idempotency-Key` | `201`; `401`, `409`, `429` on failure |
 | `POST /api/reservations/{id}/confirm` | Bearer JWT; owner only | `200`; `401`, `403`, `409`, `410` on failure |
+| `GET /api/reservations/{id}` | Bearer JWT; owner only | `200`; `401`, `403`, `404` on failure |
 | `DELETE /api/reservations/{id}` | Bearer JWT; owner only | `204`; `401`, `403`, `409`, `410` on failure |
 | `POST /api/sales/{id}/waitlist` | Bearer JWT | `201`; `409` if stock is available or already queued |
 | `GET /api/sales/{id}/waitlist/position` | Bearer JWT | `200` `{"position"}` |

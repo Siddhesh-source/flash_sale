@@ -62,6 +62,7 @@ func NewRouter(
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Delete("/sales/{id}/waitlist", waitlistHandler.Leave)
 
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/reservations/{id}/confirm", reservationsHandler.Confirm)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Get("/reservations/{id}", reservationsHandler.Get)
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Delete("/reservations/{id}", reservationsHandler.Release)
 
 	})
