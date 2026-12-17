@@ -226,6 +226,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: after the confirm request, the UI stays in payment pending and polls the owner-checked reservation endpoint until the state is paid, failed or expired; the browser never renders confirmation from the initial response.
 Why: the payment simulator and eventual webhook path are asynchronous. Keeping the reservation identity in local storage makes refresh and duplicate clicks recoverable without making a false promise to the customer.
 
+## D-041: Give the storefront an authored event world
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: anchor the public storefront on Asha Rao's fictional Mumbai homecoming, then add two restrained editorial cards for a film premiere and an intimate live recording. Keep the discovery layer separate from the single live sale.
+Why: generic event filler makes a high-demand sale feel interchangeable. A small, clearly authored world gives the interface a place, a reason to care and a believable sense of demand without inventing a catalogue or coupling the UI to extra backend entities.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.

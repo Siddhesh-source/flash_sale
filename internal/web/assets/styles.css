@@ -64,6 +64,7 @@ h3 { margin-bottom: .75rem; font-size: 1.5rem; line-height: 1.2; }
 .section-heading { margin-bottom: var(--space-7); }
 .detail-grid { display: grid; gap: var(--space-7); }
 .event-copy { max-width: 32rem; }
+.story-note { margin-top: var(--space-5); padding-left: var(--space-4); border-left: 2px solid var(--signal-600); color: var(--ink-950); font-size: 1.0625rem; }
 .facts { margin: var(--space-7) 0 0; border-top: 1px solid var(--line-200); }
 .facts div { display: flex; justify-content: space-between; gap: 1rem; padding-block: .875rem; border-bottom: 1px solid var(--line-200); }
 .facts dt { color: var(--ink-500); font-family: var(--font-mono); font-size: .75rem; }
@@ -77,6 +78,21 @@ h3 { margin-bottom: .75rem; font-size: 1.5rem; line-height: 1.2; }
 .sale-data span { color: var(--ink-500); font-size: .875rem; }
 .sale-data strong { font-family: var(--font-mono); font-size: .875rem; font-weight: 500; text-align: right; }
 .fine-print { margin: 1rem 0 0; color: var(--ink-500); font-size: .8125rem; }
+.editorial-section { padding-block: var(--space-8); border-top: 1px solid var(--line-200); }
+.editorial-heading { max-width: 38rem; }
+.editorial-heading > p:last-child { max-width: 30rem; color: var(--ink-700); font-size: 1.125rem; }
+.event-cards { display: grid; gap: var(--space-4); }
+.event-card { display: grid; gap: 0; background: var(--paper-000); }
+.card-art { display: flex; min-height: 13rem; align-items: flex-end; justify-content: space-between; padding: var(--space-4); color: var(--paper-000); }
+.card-art span { font-family: var(--font-mono); font-size: clamp(3.5rem, 10vw, 6rem); letter-spacing: -.08em; line-height: .8; }
+.card-art small { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .04em; text-transform: uppercase; }
+.event-card-film .card-art { background: linear-gradient(145deg, #17252b, #46616a 55%, #d09674); }
+.event-card-music .card-art { background: linear-gradient(145deg, #352019, #9d4937 52%, #e3b47d); }
+.card-copy { padding: var(--space-4); }
+.card-copy .eyebrow { margin-bottom: .75rem; }
+.card-copy h3 { margin-bottom: .5rem; font-size: 1.75rem; letter-spacing: -.035em; }
+.card-copy p:not(.eyebrow) { max-width: 32rem; margin-bottom: var(--space-4); color: var(--ink-700); }
+.card-meta { color: var(--ink-500); font-family: var(--font-mono); font-size: .75rem; }
 .journey-section, .error-section { padding-block: var(--space-8); border-top: 1px solid var(--line-200); }
 .journey-shell { display: grid; gap: var(--space-6); }
 .journey-heading { max-width: 36rem; }
@@ -105,6 +121,8 @@ h3 { margin-bottom: .75rem; font-size: 1.5rem; line-height: 1.2; }
   .hero { grid-template-columns: minmax(0, 1fr) minmax(22rem, .8fr); }
   .detail-grid { grid-template-columns: minmax(0, 1fr) minmax(20rem, .8fr); align-items: start; }
   .sale-panel { margin-top: -1rem; }
+  .event-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  .event-card { grid-template-rows: 1fr auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

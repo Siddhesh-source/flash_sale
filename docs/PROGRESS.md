@@ -14,7 +14,7 @@ Current phase: **Phase 8: Reliability add-ons** (done). Phases and prompts: `doc
 | 7 | Benchmarks | Done (2026-12-17) | Hosted three-run baselines and stampede plus a ten-minute mixed-traffic run; process telemetry and PNG charts are recorded in `docs/BENCHMARKS.md` |
 | 8 | Reliability add-ons | Done (2026-12-17) | Adaptive AIMD reserve shedding, hosted 2x overload comparison, and a measured no-sharding hot-key decision |
 | 9 | Fairness and abuse add-ons | Done (2026-12-17) | Signed waiting-room admission, PoW challenges, account/IP velocity limits, k6 fairness scenario, and hosted human/bot measurement |
-| 10 | Control room, deploy and polish | In progress | UI updates 1–3 are implemented; GitHub Pages staging is configured; operator surface remains |
+| 10 | Control room, deploy and polish | In progress | UI updates 1–3 are implemented; the storefront now has an authored event world; GitHub Pages staging is configured; operator surface remains |
 
 ## Blog status
 
@@ -47,6 +47,7 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **2026-12-17:** Implemented the public Night Signals storefront and `/event/{id}` detail route with embedded assets, live sale hydration, before-start/open/paused/sold-out/ended/error states, mobile-first layout, and reduced-motion support. The waiting-room action remains a handoff for the next UI update.
 - **2026-12-17:** Added a GitHub Pages workflow that publishes the same frontend as a static staging preview. The page accepts an explicit API origin for live integration and otherwise shows the truthful unavailable state because Pages cannot run the Go API.
 - **2026-12-17:** Implemented the waiting room, persisted demo identity, queue polling/WebSocket updates, admission proof, idempotent reservation, release recovery, owner-checked reservation status, and asynchronous payment pending/paid/failed/expired compositions. Payment confirmation waits for backend state and never treats the browser response as proof of payment.
+- **2026-12-17:** Replaced generic storefront copy with an authored event world: Asha Rao's Mumbai homecoming as the flagship, plus The Last Monsoon premiere and Midnight Radio as editorial discovery cards. The copy now gives the sale a reason to matter without pretending the preview is a live catalogue.
 
 - **2026-12-17:** Added five execution-ready UI productization prompts for the premium events experience. The prompts make typography, spacing, hierarchy, accessibility, performance and `/design-review` gates explicit while keeping customer and operator surfaces separate.
 - **2026-12-17:** Added four sequenced product implementation prompts for the flagship storefront, premium purchase experience, sandbox payment settlement, and operator control room.
