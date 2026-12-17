@@ -39,8 +39,11 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 - **Later:** a fully process-killing harness and a production Toxiproxy topology; the proof suite keeps restart and timeout windows deterministic and isolated.
 - **Later:** hot-key sharding remains deferred until a dedicated single-key benchmark proves the Redis counter is the bottleneck.
+- **Later:** UI productization is planned as five gated updates: visual foundation, storefront, purchase flow, control room and final polish. No UI implementation is included until the foundation is approved.
 
 ## Log
+
+- **2026-12-17:** Added five execution-ready UI productization prompts for the premium events experience. The prompts make typography, spacing, hierarchy, accessibility, performance and `/design-review` gates explicit while keeping customer and operator surfaces separate.
 
 - **2026-12-17, phase 9:** Added FIFO Redis waiting-room admission with fixed ten-user batches, HMAC-signed five-minute tokens, queue-position WebSocket events, difficulty-scaled Hashcash proofs, and separate account/IP reservation velocity buckets. Added `k6/fairness.js`; hosted run `50008533371` measured 50% human success versus 0% bot success with all bounded-response checks passing. The admission payload now always includes zero proof difficulty, and position polling refreshes due admissions safely.
 

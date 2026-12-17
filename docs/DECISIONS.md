@@ -204,3 +204,8 @@ Why: signed admission avoids server-side session state, FIFO is directly testabl
 Date: 2026-12-17 Â· Phase: 9 Â· Status: accepted
 Decision: include `proof_difficulty: 0` in admission position responses instead of omitting the field, and refresh due admissions when a client polls its position.
 Why: zero is a valid low-load proof requirement, not a missing value. Explicit serialization keeps clients from treating the challenge as incomplete, while the polling refresh makes admission visible even when a background tick is delayed.
+
+## D-035: Gate product UI polish through five small reviews
+Date: 2026-12-17 Â· Phase: 10 planning Â· Status: accepted
+Decision: sequence the UI work as visual foundation, storefront, purchase flow, operator control room, and final polish. Use `/design-consultation`, `/design-html`, `/plan-design-review`, and `/design-review` at the named gates.
+Why: a premium interface is a product decision, not a coat of CSS. Small sequential reviews prevent customer and operator surfaces from becoming one dense dashboard, while explicit typography, spacing, accessibility and anti-slop criteria keep the implementation calm and coherent.

@@ -301,3 +301,164 @@ Done when
 - The live URL works for a stranger with no instructions.
 - Every claim in README.md links to a test or to docs/BENCHMARKS.md.
 ```
+
+---
+
+## Phase 10 UI productization track: five workflow updates
+
+Use these five updates sequentially after the backend contract is stable. They are
+the product-quality UI workflow for Phase 10, not a new backend phase. Before the
+first update, read `CLAUDE.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md`, and this
+section. Use the gstack skills as named: `/design-consultation` for the product
+brief and visual direction, `/design-html` for the implementation handoff,
+`/design-review` for visual QA, and `/plan-design-review` when reviewing the plan
+before implementation. Do not invent a second design process.
+
+### UI update 1: Product brief and visual foundation
+
+```text
+Goal: define one calm, premium visual system before writing UI code.
+
+Do
+1. Run /design-consultation in planning mode. Treat this as a public events
+   storefront with a high-trust flash-sale waiting room, not an admin dashboard.
+   The memorable impression should be: calm control under pressure.
+2. Define the smallest surface map: event discovery, event detail, waiting room,
+   reservation/payment status, confirmation, and a separate operator control room.
+   Do not combine customer and operator navigation.
+3. Choose one primary type family with excellent numerals, tabular figures and
+   mobile readability. Add a display face only if it earns a clear role. Record
+   the font names, weights, sizes, line heights and fallback stack; never choose
+   fonts by trend alone.
+4. Define a restrained palette, elevation model, radius scale, 8px spacing grid,
+   content widths and responsive breakpoints. Prefer whitespace and hierarchy
+   over cards, gradients, glass, badges or decorative chrome.
+5. Produce a short DESIGN.md or equivalent handoff containing tokens, type scale,
+   component principles, forbidden patterns and three realistic screen previews.
+
+Acceptance criteria
+- A stranger can name the product, primary action and trust signal in five seconds.
+- Every token has a reason; no more than one primary type family and one accent face.
+- The visual system works in light mode, dark mode is not added unless required.
+- No UI uses gradients, glassmorphism, excessive rounded cards, decorative blobs,
+  dense pill clusters or copy that sounds generated.
+- The proposal passes /plan-design-review before implementation begins.
+```
+
+### UI update 2: Storefront and event detail
+
+```text
+Goal: make discovering and choosing an event feel premium, immediate and quiet.
+
+Do
+1. Use /design-html to implement the storefront and event detail screens from the
+   approved foundation. Keep the page structure shallow: one header, one content
+   column or intentional two-column split, one primary action.
+2. Show only useful event information: image or editorial mark, title, date,
+   location, price, availability state and the next action. Remove dashboard-like
+   metrics from the customer surface.
+3. Design loading, empty, sold-out, before-start and error states as first-class
+   compositions. Use real copy and realistic event data, not lorem ipsum.
+4. Make the countdown legible and accessible. It must not be the only way to know
+   whether the sale is open.
+5. Verify mobile first, then tablet and desktop. Preserve natural reading width;
+   do not stretch content to fill the viewport.
+
+Acceptance criteria
+- The main action is visually obvious without being oversized or shouty.
+- Typography, spacing and alignment remain consistent across all states.
+- No screen needs nested tabs, accordions or more than one level of navigation.
+- Keyboard focus, reduced motion, contrast and touch targets are correct.
+- /design-review finds no AI-slop patterns, awkward spacing, fake hierarchy or
+  unexplained ornament before the work proceeds.
+```
+
+### UI update 3: Waiting room, reservation and payment flow
+
+```text
+Goal: turn queue pressure into a composed, trustworthy purchase experience.
+
+Do
+1. Design the waiting room as one focused state: position, estimated progress or
+   admission state, sale start, what the user can do now, and one calm explanation
+   of fairness. Never expose Redis, Lua, replicas or internal terminology.
+2. Make admission, proof-of-work, reservation, payment pending, payment failure,
+   expiry and confirmation visually distinct but structurally consistent.
+3. Keep payment in a bounded checkout step. The UI must say when payment is being
+   verified and must not imply success before the webhook-backed state is final.
+4. Provide recovery actions for refresh, duplicate submission, expired hold and
+   failed payment. Preserve the reservation identity where the backend permits it.
+5. Use restrained motion only for state change, progress and feedback. Respect
+   `prefers-reduced-motion` and never animate the whole page during a sale.
+
+Acceptance criteria
+- A user always knows: current state, next action, time sensitivity and whether
+  their stock is held.
+- Double-clicks, refreshes and back navigation do not create visual ambiguity.
+- Payment pending and payment failed cannot look like confirmation.
+- The flow is understandable with screenshots alone and works at 320px width.
+- A visual review passes for hierarchy, calmness, error clarity and motion restraint.
+```
+
+### UI update 4: Operator control room
+
+```text
+Goal: provide operational confidence without contaminating the customer product.
+
+Do
+1. Build a separate admin route with a compact shell and a clear live-sale view.
+   Use the existing backend snapshot stream; the UI displays numbers and does not
+   compute inventory truth.
+2. Prioritize the few decisions an operator must make: sale state, held/sold/
+   available, queue depth, admitted users, blocked bots, drift, payment failures,
+   and service health.
+3. Use one primary overview and progressive detail. Prefer a well-labeled table
+   or small chart over a wall of cards. Keep chaos controls isolated, explicit and
+   confirmation-protected.
+4. Show freshness timestamps, stale-data treatment and connection loss. Never use
+   green alone to signal safety or payment success.
+5. Keep admin density purposeful: tighter than the storefront, but still aligned,
+   readable and calm. No nested dashboard within dashboard.
+
+Acceptance criteria
+- An operator can answer “are we safe?”, “what is blocked?” and “what needs action?”
+  in ten seconds.
+- Oversold, drift and payment-failure states remain visually prominent without
+  alarmist decoration.
+- The control room is inaccessible to ordinary users and has no customer-only copy.
+- Data labels, units, timestamps and stale states are unambiguous.
+- /design-review passes the desktop and narrow-width layouts without adding panels.
+```
+
+### UI update 5: Polish, accessibility, performance and release review
+
+```text
+Goal: remove the last signs of a prototype and ship a coherent product surface.
+
+Do
+1. Run /design-review on every primary route and state at 320px, 768px and
+   desktop widths. Compare screenshots side by side; fix issues rather than
+   documenting them as accepted polish debt.
+2. Audit typography: font loading, fallback behavior, weight usage, line length,
+   numeral alignment, clipping and layout shift. Remove any font that does not
+   improve the product.
+3. Audit interaction quality: keyboard-only flow, visible focus, screen-reader
+   names, contrast, reduced motion, touch targets, disabled states and error
+   recovery. Test slow network and refresh during every critical state.
+4. Audit performance: no unnecessary animation loop, no oversized assets, no
+   layout thrashing, no client-side polling when the existing stream is enough,
+   and no new dependency unless it removes more complexity than it adds.
+5. Run a final product critique using /design-review, then update README screenshots,
+   the UI handoff, and the release checklist. Record rejected embellishments under
+   Later instead of adding them under deadline pressure.
+
+Acceptance criteria
+- The UI feels calm, deliberate and premium before any feature explanation.
+- No inconsistent font, spacing, radius, color, icon or button treatment remains.
+- No route contains unexplained panels, decorative metrics or nested navigation.
+- Lighthouse-style checks, keyboard navigation and reduced-motion behavior pass.
+- A reviewer unfamiliar with the code can complete browse → queue → reserve →
+  payment → confirmation without guidance.
+- The final screenshots look like one product made by one team, not assembled
+  feature by feature.
+```
