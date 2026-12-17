@@ -462,3 +462,118 @@ Acceptance criteria
 - The final screenshots look like one product made by one team, not assembled
   feature by feature.
 ```
+
+## Product implementation phases
+
+Run these four product phases in order. Each phase must use the UI productization
+track above; do not build the next product surface before the previous one passes
+its visual and behavioral acceptance criteria.
+
+### Product phase 1: Flagship events storefront
+
+```text
+Goal: make one real event feel discoverable, desirable and trustworthy.
+
+Do
+1. Choose one flagship event with a clear name, image direction, date, location,
+   price and inventory story. Do not create a grid of filler events.
+2. Build event discovery and one event detail route. The detail view includes the
+   sale status, countdown, stock state, price, event facts and one primary action.
+3. Connect the existing sale API for live status. Show before-start, queued, open,
+   sold-out, ended and error states with real copy.
+4. Add reservation status to the customer journey so a user can see whether the
+   item is held, confirmed, expired or awaiting payment.
+5. Add queue position to the event experience without exposing implementation
+   details. Keep customer navigation shallow and mobile-first.
+
+Done when
+- A stranger can discover the flagship event and understand the next action.
+- Countdown and stock state are accurate, readable and not color-only signals.
+- The route works at 320px, keyboard-only and on a slow connection.
+- No filler pages, nested tabs, card wall or dashboard metrics appear in the
+  customer storefront.
+- UI update 1 and UI update 2 have passed their review gates.
+```
+
+### Product phase 2: Premium purchase experience
+
+```text
+Goal: make the waiting room and purchase journey the product's differentiator.
+
+Do
+1. Build the waiting-room screen around queue position, admission state, sale
+   start, progress and a short explanation of fair access.
+2. Animate only meaningful state transitions: joining, waiting, admitted,
+   reserving and confirmed. Use reduced-motion alternatives for every animation.
+3. Show admission and proof-of-work as a calm, understandable step. Never expose
+   Redis, Lua, replicas, token internals or bot-detection jargon.
+4. Add reservation status screens for held, confirmed, expired, failed and retrying
+   states. Preserve the reservation identity across refreshes where supported.
+5. Keep the flow to one clear action per state: join, solve, reserve, continue,
+   retry or return to the event.
+
+Done when
+- Users always know their current state, next action, time sensitivity and stock
+  ownership status.
+- The queue feels calm rather than gamified or stressful.
+- Refresh, duplicate clicks, back navigation and expired holds have clear outcomes.
+- The primary flow is understandable from screenshots without a walkthrough.
+- UI update 3 has passed `/design-review` at mobile and desktop widths.
+```
+
+### Product phase 3: Sandbox payment settlement
+
+```text
+Goal: prove checkout and asynchronous payment settlement without coupling payment
+latency to inventory reservation.
+
+Do
+1. Add one payment-provider boundary with a sandbox implementation. Select Razorpay
+   Test Mode or Stripe Test Mode after comparing webhook ergonomics, local setup,
+   fees and documentation. Do not hard-code provider calls into reservation logic.
+2. Keep the flow ordered: reserve stock, create a payment intent/order, show
+   checkout, receive the webhook, then settle the payment saga.
+3. Verify webhook signatures, persist provider event IDs, and make duplicate and
+   out-of-order delivery safe. The browser response is never payment truth.
+4. Design payment pending, succeeded, failed, expired and retry states. Never show
+   confirmation before the backend receives and accepts the webhook.
+5. Add sandbox configuration, seeded test credentials documentation and a local
+   webhook forwarding path without committing secrets.
+
+Done when
+- Payment provider latency never holds the reservation request open.
+- Duplicate webhooks settle exactly once and out-of-order events cannot regress a
+  paid reservation.
+- Payment failure and timeout release stock exactly once through the existing saga.
+- No secret, provider error or raw webhook payload leaks to the customer.
+- UI update 3 and the payment failure/retry states pass review.
+```
+
+### Product phase 4: Operator control room
+
+```text
+Goal: give operators a compact, high-trust surface for running one live event.
+
+Do
+1. Create an admin-only control room for creating and editing events, setting
+   inventory, price, start/end times and sale status. Keep the editing flow simple.
+2. Show live queue depth, admitted users, reservations by state, held/sold/
+   available stock, payment status, failures, expiry activity and reconciliation
+   drift from backend snapshots.
+3. Add safe controls for pause, resume, close and reset only where the backend
+   supports them. Require explicit confirmation for destructive or irreversible
+   actions and show the resulting state.
+4. Make stale data, disconnected streams, partial metrics and last-updated time
+   visible. The UI displays backend truth; it never derives inventory counts.
+5. Keep the operator surface separate from the storefront. Use a compact table or
+   small chart where it answers a decision better than a group of cards.
+
+Done when
+- An operator can create an event and understand its live safety state in ten
+  seconds.
+- Queue, inventory, payment and reconciliation failures are actionable and never
+  hidden behind nested panels.
+- Ordinary users cannot access operator data or controls.
+- Every mutation has clear success, failure, permission and stale-state handling.
+- UI update 4 and UI update 5 pass the final design and accessibility review.
+```

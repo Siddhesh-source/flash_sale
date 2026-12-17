@@ -209,3 +209,9 @@ Why: zero is a valid low-load proof requirement, not a missing value. Explicit s
 Date: 2026-12-17 Â· Phase: 10 planning Â· Status: accepted
 Decision: sequence the UI work as visual foundation, storefront, purchase flow, operator control room, and final polish. Use `/design-consultation`, `/design-html`, `/plan-design-review`, and `/design-review` at the named gates.
 Why: a premium interface is a product decision, not a coat of CSS. Small sequential reviews prevent customer and operator surfaces from becoming one dense dashboard, while explicit typography, spacing, accessibility and anti-slop criteria keep the implementation calm and coherent.
+## D-036: Sequence product delivery by user journey
+Date: 2026-12-17 · Phase: 10 planning · Status: accepted
+
+Decision: implement the product as four ordered surfaces—flagship storefront, premium purchase experience, sandbox payment settlement, and operator control room—while keeping the five design-quality reviews as gates.
+
+Why: the public demo needs a coherent customer journey before operational tooling; sequencing prevents payment and admin complexity from leaking into the storefront.
