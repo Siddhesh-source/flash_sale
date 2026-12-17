@@ -13,7 +13,7 @@ Current phase: **Phase 8: Reliability add-ons** (done). Phases and prompts: `doc
 | 6 | Proof suite | Done (2026-12-16) | Tagged real-service proof suite; `make verify` runs invariant, failure-matrix, linearizability, mutation and fuzz checks |
 | 7 | Benchmarks | Done (2026-12-17) | Hosted three-run baselines and stampede plus a ten-minute mixed-traffic run; process telemetry and PNG charts are recorded in `docs/BENCHMARKS.md` |
 | 8 | Reliability add-ons | Done (2026-12-17) | Adaptive AIMD reserve shedding, hosted 2x overload comparison, and a measured no-sharding hot-key decision |
-| 9 | Fairness and abuse add-ons | In progress | Signed waiting-room admission, PoW challenges, account/IP velocity limits, and k6 fairness scenario implemented; hosted measurement is blocked by Docker Hub `429` during service startup |
+| 9 | Fairness and abuse add-ons | Done (2026-12-17) | Signed waiting-room admission, PoW challenges, account/IP velocity limits, k6 fairness scenario, and hosted human/bot measurement |
 | 10 | Control room, deploy and polish | Not started | |
 
 ## Blog status
@@ -39,11 +39,10 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
 - **Later:** a fully process-killing harness and a production Toxiproxy topology; the proof suite keeps restart and timeout windows deterministic and isolated.
 - **Later:** hot-key sharding remains deferred until a dedicated single-key benchmark proves the Redis counter is the bottleneck.
-- **Later:** hosted fairness numbers will be added when the benchmark runner can pull its Postgres, Redis and k6 images; three attempts stopped at Docker Hub authorization `429` before the job ran.
 
 ## Log
 
-- **2026-12-17, phase 9:** Added FIFO Redis waiting-room admission with fixed ten-user batches, HMAC-signed five-minute tokens, queue-position WebSocket events, difficulty-scaled Hashcash proofs, and separate account/IP reservation velocity buckets. Added `k6/fairness.js`; hosted execution is pending Docker Hub availability.
+- **2026-12-17, phase 9:** Added FIFO Redis waiting-room admission with fixed ten-user batches, HMAC-signed five-minute tokens, queue-position WebSocket events, difficulty-scaled Hashcash proofs, and separate account/IP reservation velocity buckets. Added `k6/fairness.js`; hosted run `50008533371` measured 50% human success versus 0% bot success with all bounded-response checks passing. The admission payload now always includes zero proof difficulty, and position polling refreshes due admissions safely.
 
 - **2026-12-17, phase 8:** Ran hosted 2x overload at 4,000 arrivals/s with shedding on and off. Shedding admitted-request P99 was 116.71 ms versus 82.57 ms without shedding; shed responses had 138.75 ms P99, no unexpected server errors, and the final invariant reported zero oversold stock. The single-key Redis/Postgres path measured 2,833 ops/s versus 3,809 ops/s across 16 independent sale keys. Because the multi-key comparison changes Postgres row contention too, it does not isolate Redis as the bottleneck; hot-key sharding is deferred.
 

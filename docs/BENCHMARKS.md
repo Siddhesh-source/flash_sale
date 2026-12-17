@@ -1,6 +1,6 @@
 # Benchmarks
 
-This file contains only measurements that have been run from the commands below. The latest hosted run is GitHub Actions `49883955028` on commit `42fb56e`, using an Ubuntu runner, Go 1.27, Redis 7, Postgres 16 and k6 0.50.0.
+This file contains only measurements that have been run from the commands below. The latest hosted fairness run is GitHub Actions `50008533371` on commit `ff2afa3`, using an Ubuntu runner, Go 1.27, Redis 7, Postgres 16 and k6 0.50.0.
 
 ## Reproduce
 
@@ -67,4 +67,4 @@ The overload comparison used the same sale shape and 4,000 arrivals/s in both ru
 
 ## Fairness run
 
-The Phase 9 fairness workload is reproducible with `mode=fairness`, `runs=1`, and `vus=20` in the hosted Benchmarks workflow. It creates a future-start sale, queues an even human/bot fleet, solves the human proof, and exports `human_success` and `bot_success` trends. Runs `49895031984`, `49895167232`, and `49895504072` stopped before execution because Docker Hub returned HTTP `429` while pulling the service images; no fairness number is claimed from those attempts.
+The fairness workload is reproducible with `mode=fairness`, `runs=1`, `vus=20`, and a 25-second duration in the hosted Benchmarks workflow. Run `50008533371` completed with 10/20 successful human reserve attempts (50%), 0/21,760 successful bot attempts (0%), and 21,782/21,782 bounded-response checks passing. Humans solve the admission proof; the benchmark also records the existing direct-reserve compatibility path when a legitimate user has already been promoted. Earlier runs `49895031984`, `49895167232`, and `49895504072` stopped before execution because Docker Hub returned HTTP `429` while pulling service images.

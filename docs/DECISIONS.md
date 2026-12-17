@@ -199,3 +199,8 @@ Why: the 1.35x result proves contention exists somewhere in the combined path, n
 Date: 2026-12-17 · Phase: 9 · Status: accepted
 Decision: keep the waiting room in Redis, admit users in FIFO batches of ten, sign five-minute sale/user tokens with the existing HMAC secret, and require a proof whose difficulty is derived from queue depth. Reservation requests also use separate account and IP token buckets.
 Why: signed admission avoids server-side session state, FIFO is directly testable, and the two velocity keys stop one account or address from consuming the global request budget. Tokens are consumed atomically after a successful reserve so retries cannot reuse them.
+
+## D-034: Serialize zero proof difficulty explicitly
+Date: 2026-12-17 Â· Phase: 9 Â· Status: accepted
+Decision: include `proof_difficulty: 0` in admission position responses instead of omitting the field, and refresh due admissions when a client polls its position.
+Why: zero is a valid low-load proof requirement, not a missing value. Explicit serialization keeps clients from treating the challenge as incomplete, while the polling refresh makes admission visible even when a background tick is delayed.
