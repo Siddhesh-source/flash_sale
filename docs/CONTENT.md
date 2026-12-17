@@ -436,6 +436,8 @@ Fairness is a queueing property, not a promise hidden in a handler. Users join a
 
 The storefront only started to feel alive when the event had a reason to exist. Asha Rao's homecoming gives the queue a human question—will I be in the room when the first note lands? The film premiere and the tiny recording night are supporting stories, not a grid of interchangeable cards. That distinction keeps the page editorial and calm: one event to enter, two events to imagine. Diagram idea: a single hero story branching into two small horizon cards, with the live reservation path kept on its own rail.
 
+The anti-slop pass removed the easiest visual shortcuts: gradient blocks, event initials and a made-up doorway illustration. In their place is a stage mark built from the artist's initials and a programme list that reads like a real venue handout. The lesson is simple: specificity should come from sequence and language, not from adding more decorative components. Diagram idea: compare a tiled event grid with one vertical programme sheet and mark where the eye knows what to do next.
+
 The waiting room turned the state machine into a customer journey. The important
 detail is not the queue number itself; it is the sentence beside it: what is
 happening, what the user can do now, and whether stock is held. Reservation

@@ -231,6 +231,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: anchor the public storefront on Asha Rao's fictional Mumbai homecoming, then add two restrained editorial cards for a film premiere and an intimate live recording. Keep the discovery layer separate from the single live sale.
 Why: generic event filler makes a high-demand sale feel interchangeable. A small, clearly authored world gives the interface a place, a reason to care and a believable sense of demand without inventing a catalogue or coupling the UI to extra backend entities.
 
+## D-042: Prefer programme typography over decorative event cards
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: represent supporting events as a numbered programme list and make the flagship art a typographic stage mark. Do not use gradient tiles, initials or stock-like decorative illustrations for the storefront.
+Why: those patterns made the page resemble a generated event template. Editorial sequencing, specific copy and a single strong mark create more personality with less visual noise and keep the live sale as the only obvious action.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
