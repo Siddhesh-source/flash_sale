@@ -35,6 +35,7 @@ export default function (data) {
   const user = `${human ? 'human' : 'bot'}-${__VU}`;
   const auth = { Authorization: `Bearer ${token(user, 'user')}` };
   if (__ITER === 0) {
+    if (!human) sleep(2);
     http.post(`${BASE_URL}/api/sales/${data.saleID}/waitlist`, null, { headers: auth });
     sleep(12);
   }
