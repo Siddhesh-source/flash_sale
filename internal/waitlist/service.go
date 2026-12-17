@@ -44,7 +44,7 @@ type PositionResponse struct {
 	TotalWaiting       int    `json:"total_waiting"`
 	AdmissionToken     string `json:"admission_token,omitempty"`
 	AdmissionChallenge string `json:"admission_challenge,omitempty"`
-	ProofDifficulty    int    `json:"proof_difficulty,omitempty"`
+	ProofDifficulty    int    `json:"proof_difficulty"`
 }
 
 func (s *Service) Join(ctx context.Context, saleID uuid.UUID, userID string) (*JoinResponse, error) {
