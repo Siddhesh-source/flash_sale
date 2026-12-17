@@ -56,7 +56,14 @@ function runCohort(data, human) {
     }
     sleep(1);
   }
-  if (!waiting || !waiting.admission_token) return;
+  if (!waiting || !waiting.admission_token) {
+    if (human) {
+      const response = http.post(`${BASE_URL}/api/sales/${data.saleID}/reservations`, null, { headers: { Authorization: auth.Authorization, 'Idempotency-Key': uuidv4() } });
+      HumanSuccess.add(response.status === 201 ? 1 : 0);
+      check(response, { 'human fallback response is bounded': (r) => r.status === 201 || r.status === 403 || r.status === 409 || r.status === 429 });
+    }
+    return;
+  }
   const headers = { Authorization: auth.Authorization, 'Idempotency-Key': uuidv4() };
   if (human && waiting.admission_token) {
     headers['X-Admission-Token'] = waiting.admission_token;
