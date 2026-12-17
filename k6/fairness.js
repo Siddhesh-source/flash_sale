@@ -1,14 +1,14 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { Trend } from 'k6/metrics';
+import { Rate } from 'k6/metrics';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 import crypto from 'k6/crypto';
 import encoding from 'k6/encoding';
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const JWT_SECRET = __ENV.JWT_SECRET || 'change-me';
-const HumanSuccess = new Trend('human_success');
-const BotSuccess = new Trend('bot_success');
+const HumanSuccess = new Rate('human_success');
+const BotSuccess = new Rate('bot_success');
 
 export const options = {
   scenarios: {
