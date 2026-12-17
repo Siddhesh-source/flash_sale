@@ -41,7 +41,7 @@ export default function (data) {
   const position = http.get(`${BASE_URL}/api/sales/${data.saleID}/waitlist/position`, { headers: auth });
   if (position.status !== 200) return;
   const waiting = JSON.parse(position.body);
-  const headers = { ...auth, 'Idempotency-Key': uuidv4() };
+  const headers = { Authorization: auth.Authorization, 'Idempotency-Key': uuidv4() };
   if (human && waiting.admission_token) {
     headers['X-Admission-Token'] = waiting.admission_token;
     headers['X-Admission-Proof'] = solve(waiting.admission_challenge, waiting.proof_difficulty);
