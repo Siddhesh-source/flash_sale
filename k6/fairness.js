@@ -31,7 +31,7 @@ export function setup() {
 }
 
 export default function (data) {
-  const human = __VU % 2 === 0;
+  const human = __VU <= Number(__ENV.VUS || 20) / 2;
   const user = `${human ? 'human' : 'bot'}-${__VU}`;
   const auth = { Authorization: `Bearer ${token(user, 'user')}` };
   if (__ITER === 0) {
