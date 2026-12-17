@@ -39,10 +39,16 @@ export default function (data) {
     http.post(`${BASE_URL}/api/sales/${data.saleID}/waitlist`, null, { headers: auth });
     sleep(12);
   }
-  const position = http.get(`${BASE_URL}/api/sales/${data.saleID}/waitlist/position`, { headers: auth });
-  if (position.status !== 200) return;
-  const waiting = JSON.parse(position.body);
-  if (!waiting.admission_token) return;
+  let waiting = null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const position = http.get(`${BASE_URL}/api/sales/${data.saleID}/waitlist/position`, { headers: auth });
+    if (position.status === 200) {
+      waiting = JSON.parse(position.body);
+      if (waiting.admission_token) break;
+    }
+    sleep(1);
+  }
+  if (!waiting || !waiting.admission_token) return;
   const headers = { Authorization: auth.Authorization, 'Idempotency-Key': uuidv4() };
   if (human && waiting.admission_token) {
     headers['X-Admission-Token'] = waiting.admission_token;
