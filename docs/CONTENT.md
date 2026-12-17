@@ -442,6 +442,8 @@ The next pass borrowed the useful parts of a going-out platform without copying 
 
 Demand needs a sentence, not a red badge. “The room is moving” connects the sold-through signal to Asha Rao's return, while “filling now” avoids pretending the static discovery page knows an exact inventory percentage. Once the component reads from the sale endpoint, the label can become live evidence without changing its shape. Diagram idea: event story → demand context → queue, with the evidence boundary marked between editorial copy and backend stock.
 
+The primary story is now a football night because the social promise is instantly legible: the match is better when the whole room reacts together. The complimentary fan kit gives that story a physical aftertaste without turning the page into a store. Asha Rao moves to the secondary slot, and the title is split into artist and tour name so the hierarchy survives narrow screens.
+
 The waiting room turned the state machine into a customer journey. The important
 detail is not the queue number itself; it is the sentence beside it: what is
 happening, what the user can do now, and whether stock is held. Reservation

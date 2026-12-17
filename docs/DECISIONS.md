@@ -246,6 +246,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: place a high-demand callout inside the flagship event tile with the lines “The room is moving” and “Sold-through signal: Filling now”. Explain the limited first release in prose, but do not show a made-up percentage, countdown or live counter in the static discovery view.
 Why: urgency should make the story clearer, not manufacture evidence. The live event route already owns truthful availability; the discovery surface can communicate demand as editorial context until it is wired to the sale endpoint.
 
+## D-045: Make the sporting event the discovery lead
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: lead the storefront with a fictional FIFA Fan Fest matchday screening and place Asha Rao's homecoming in the secondary event slot. Pair the sporting story with a complimentary scarf and sticker-sheet fan kit in the merch preview, clearly labelled as frontend-only.
+Why: a major sporting night gives the high-demand story an immediate shared reason to gather, while the music event remains part of the programme rather than carrying every piece of urgency. The merch pairing makes the primary story feel complete without adding a commerce dependency or implying official FIFA affiliation.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
