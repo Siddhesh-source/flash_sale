@@ -251,6 +251,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: lead the storefront with a fictional FIFA Fan Fest matchday screening and place Asha Rao's homecoming in the secondary event slot. Pair the sporting story with a complimentary scarf and sticker-sheet fan kit in the merch preview, clearly labelled as frontend-only.
 Why: a major sporting night gives the high-demand story an immediate shared reason to gather, while the music event remains part of the programme rather than carrying every piece of urgency. The merch pairing makes the primary story feel complete without adding a commerce dependency or implying official FIFA affiliation.
 
+## D-046: Use a football-specific crop and bounded feature geometry
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: use a football-specific local image for the FIFA story and lay out the desktop feature as a fixed image column beside bounded event copy and demand context. On mobile, return to a single image-first stack with a controlled aspect ratio.
+Why: the previous asset read as basketball and the stacked demand copy made the feature look vertically stretched. The new geometry keeps the image, title and sold-through signal readable at a glance without adding decorative framing.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.

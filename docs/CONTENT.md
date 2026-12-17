@@ -444,6 +444,8 @@ Demand needs a sentence, not a red badge. “The room is moving” connects the 
 
 The primary story is now a football night because the social promise is instantly legible: the match is better when the whole room reacts together. The complimentary fan kit gives that story a physical aftertaste without turning the page into a store. Asha Rao moves to the secondary slot, and the title is split into artist and tour name so the hierarchy survives narrow screens.
 
+The first football visual was wrong: it showed a basketball on a court. That kind of mismatch breaks trust faster than a spacing bug. Replacing it was only half the fix; the feature also needed a bounded two-column composition so demand copy did not turn the event into a tall promotional stack. Diagram idea: image anchor on the left, event facts and demand signal on the right, one controlled collapse at mobile.
+
 The waiting room turned the state machine into a customer journey. The important
 detail is not the queue number itself; it is the sentence beside it: what is
 happening, what the user can do now, and whether stock is held. Reservation
