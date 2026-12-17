@@ -24,3 +24,7 @@ func AssetsHandler() http.Handler {
 func Page(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, assets, "assets/index.html")
 }
+
+func AdminPage(w http.ResponseWriter, r *http.Request) {
+	http.ServeFileFS(w, r, assets, "assets/admin.html")
+}

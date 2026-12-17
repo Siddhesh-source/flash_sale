@@ -46,6 +46,7 @@ func NewRouter(
 	r.Get("/healthz", HealthzHandler)
 	r.Get("/", web.Page)
 	r.Get("/event/{id}", web.Page)
+	r.Get("/admin", web.AdminPage)
 	r.Handle("/assets/*", http.StripPrefix("/assets/", web.AssetsHandler()))
 	r.With(RateLimitMiddleware(rateLimiter)).Post("/auth/demo-token", authHandler.DemoToken)
 

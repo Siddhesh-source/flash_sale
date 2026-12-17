@@ -56,6 +56,7 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 - **2026-12-17:** Added five execution-ready UI productization prompts for the premium events experience. The prompts make typography, spacing, hierarchy, accessibility, performance and `/design-review` gates explicit while keeping customer and operator surfaces separate.
 - **2026-12-17:** Added four sequenced product implementation prompts for the flagship storefront, premium purchase experience, sandbox payment settlement, and operator control room.
+- **2026-12-17:** Added the separate `/admin` control-room surface with admin-token gating, sale snapshot loading, a progressive operational signal table, and an explicit disconnected state for the not-yet-available `/admin/stream` feed. The storefront remains unchanged.
 
 - **2026-12-17, phase 9:** Added FIFO Redis waiting-room admission with fixed ten-user batches, HMAC-signed five-minute tokens, queue-position WebSocket events, difficulty-scaled Hashcash proofs, and separate account/IP reservation velocity buckets. Added `k6/fairness.js`; hosted run `50008533371` measured 50% human success versus 0% bot success with all bounded-response checks passing. The admission payload now always includes zero proof difficulty, and position polling refreshes due admissions safely.
 

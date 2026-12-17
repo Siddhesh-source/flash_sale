@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#100f16" />
+    <title>Night Signals · Control room</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body class="admin-body">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header admin-header">
+      <a class="wordmark" href="/" aria-label="Night Signals home">NIGHT SIGNALS<span>.</span></a>
+      <p class="admin-kicker">Control room</p>
+      <a class="quiet-link" href="/">Back to storefront</a>
+    </header>
+    <main id="main" class="admin-main">
+      <section id="admin-login" class="admin-login" aria-labelledby="login-title">
+        <p class="eyebrow">Operator access</p>
+        <h1 id="login-title">Keep the room<br /><em>in view.</em></h1>
+        <p>Use the demo administrator identity to open the live-sale surface. Customer identities cannot enter this room.</p>
+        <form id="admin-login-form" class="admin-login-form">
+          <label for="admin-name">Operator name</label>
+          <div class="form-row"><input id="admin-name" value="admin" autocomplete="username" required /><button class="button" type="submit">Open control room</button></div>
+          <p id="admin-login-error" class="form-error" role="alert"></p>
+        </form>
+      </section>
+
+      <section id="admin-dashboard" class="is-hidden" aria-labelledby="dashboard-title">
+        <div class="admin-heading"><div><p class="eyebrow">Live sale · operator view</p><h1 id="dashboard-title">The room, at a glance.</h1></div><div class="admin-status"><span id="feed-dot" class="status-dot"></span><span id="feed-status">Connecting to snapshot feed</span><time id="feed-time"></time></div></div>
+        <div class="admin-toolbar"><label for="sale-id">Sale ID</label><input id="sale-id" placeholder="Paste a sale UUID" /><button id="load-sale" class="button" type="button">Load sale</button><button id="admin-sign-out" class="text-button" type="button">Sign out</button></div>
+        <p id="admin-message" class="admin-message" role="status">The control room displays backend truth. It does not calculate inventory in the browser.</p>
+        <section class="admin-overview" aria-label="Sale overview">
+          <div class="admin-sale-summary"><p class="eyebrow">Current sale</p><h2 id="sale-name">No sale selected</h2><p id="sale-window">—</p><span id="sale-state" class="admin-state">Waiting for sale</span></div>
+          <div class="admin-metric"><span>Sold</span><strong id="metric-sold">—</strong><small>backend snapshot</small></div>
+          <div class="admin-metric"><span>Held</span><strong id="metric-held">—</strong><small>backend snapshot</small></div>
+          <div class="admin-metric"><span>Available</span><strong id="metric-available">—</strong><small>backend snapshot</small></div>
+        </section>
+        <section class="admin-detail" aria-labelledby="signals-title"><div class="section-heading"><div><p class="eyebrow">Operational signals</p><h2 id="signals-title">What needs attention.</h2></div><p>Only the server can supply these values.</p></div><div class="signal-table" role="table"><div class="signal-row signal-head" role="row"><span>Signal</span><span>Value</span><span>Last update</span></div><div class="signal-row" role="row"><span>Queue depth</span><strong id="signal-queue">—</strong><small id="signal-queue-time">Not connected</small></div><div class="signal-row" role="row"><span>Admitted users</span><strong id="signal-admitted">—</strong><small>Not connected</small></div><div class="signal-row" role="row"><span>Blocked bots</span><strong id="signal-bots">—</strong><small>Not connected</small></div><div class="signal-row" role="row"><span>Reconciliation drift</span><strong id="signal-drift">—</strong><small>Not connected</small></div><div class="signal-row" role="row"><span>Payment failures</span><strong id="signal-payments">—</strong><small>Not connected</small></div><div class="signal-row" role="row"><span>Service health</span><strong id="signal-health">Unknown</strong><small>Awaiting snapshot</small></div></div></section>
+      </section>
+    </main>
+    <footer class="site-footer"><span>NIGHT SIGNALS<span>.</span></span><span>Good nights, fairly held.</span></footer>
+    <script src="/assets/admin.js" defer></script>
+  </body>
+</html>

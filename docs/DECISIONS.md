@@ -266,6 +266,11 @@ Date: 2026-12-17 · Area: storefront · Status: accepted
 Decision: remove the duplicate image from the discovery hero and keep the restored football photograph in the featured event card. The hero is now a full-width text-led banner with one clear action.
 Why: Playwright review at 1440px showed the split hero stretching to the copy height while the image stayed as a shallow strip. Removing that competing frame fixes the geometry at both desktop and mobile widths without losing the image from the story.
 
+## D-049: Keep the operator surface separate and honest
+Date: 2026-12-17 · Area: control room · Status: accepted
+Decision: add a separate `/admin` page with a small admin-token gate, sale snapshot loading, and a progressive signal table. Consume `/admin/stream` when it exists, but show an explicit disconnected state until that backend stream is available.
+Why: operators need a focused surface without customer copy or decorative metric cards. The UI must not manufacture queue, drift, payment, bot, or health values when the backend does not provide them yet.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
