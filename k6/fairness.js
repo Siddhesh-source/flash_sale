@@ -12,7 +12,8 @@ const BotSuccess = new Rate('bot_success');
 
 export const options = {
   scenarios: {
-    fleet: { executor: 'constant-vus', vus: Number(__ENV.VUS || 20), duration: __ENV.DURATION || '15s' },
+    humans: { executor: 'constant-vus', exec: 'human', vus: Math.max(1, Math.floor(Number(__ENV.VUS || 20) / 2)), duration: __ENV.DURATION || '15s' },
+    bots: { executor: 'constant-vus', exec: 'bot', vus: Math.max(1, Math.floor(Number(__ENV.VUS || 20) / 2)), duration: __ENV.DURATION || '15s' },
   },
 };
 
@@ -30,8 +31,15 @@ export function setup() {
   return { saleID };
 }
 
-export default function (data) {
-  const human = __VU <= Number(__ENV.VUS || 20) / 2;
+export function human(data) {
+  runCohort(data, true);
+}
+
+export function bot(data) {
+  runCohort(data, false);
+}
+
+function runCohort(data, human) {
   const user = `${human ? 'human' : 'bot'}-${__VU}`;
   const auth = { Authorization: `Bearer ${token(user, 'user')}` };
   if (__ITER === 0) {
