@@ -57,3 +57,4 @@ appendonly.aof
 # Air (live reload)
 .air.toml
 tmp/
+.vercel
