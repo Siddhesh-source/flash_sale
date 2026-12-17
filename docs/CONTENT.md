@@ -440,6 +440,8 @@ The anti-slop pass removed the easiest visual shortcuts: gradient blocks, event 
 
 The next pass borrowed the useful parts of a going-out platform without copying its surface: city first, a short category rail, search by intent and a clear path from discovery to one event page. Merchandise is deliberately a small bag preview, not a second commerce system. The local concert, cinema and product images make the page feel like a real programme while the event route still hands inventory to the flash-sale engine. Diagram idea: Mumbai → category → event story → reservation, with merch as a separate side path.
 
+Demand needs a sentence, not a red badge. “The room is moving” connects the sold-through signal to Asha Rao's return, while “filling now” avoids pretending the static discovery page knows an exact inventory percentage. Once the component reads from the sale endpoint, the label can become live evidence without changing its shape. Diagram idea: event story → demand context → queue, with the evidence boundary marked between editorial copy and backend stock.
+
 The waiting room turned the state machine into a customer journey. The important
 detail is not the queue number itself; it is the sentence beside it: what is
 happening, what the user can do now, and whether stock is held. Reservation

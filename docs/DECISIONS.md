@@ -241,6 +241,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: add a city-first discovery surface with category filters, search, local editorial images and a frontend-only merch bag, while keeping `/event/{id}` as the live reservation boundary. Continue using embedded HTML, CSS and JavaScript instead of introducing Next.js, shadcn or a client build pipeline.
 Why: District-style discovery benefits from a location, categories and a few strong event stories, but the flash-sale core needs a stable, low-dependency route. A framework would add build and deployment weight without improving this static discovery slice; the backend sale and payment states remain authoritative.
 
+## D-044: Tell the demand story without fake inventory numbers
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: place a high-demand callout inside the flagship event tile with the lines “The room is moving” and “Sold-through signal: Filling now”. Explain the limited first release in prose, but do not show a made-up percentage, countdown or live counter in the static discovery view.
+Why: urgency should make the story clearer, not manufacture evidence. The live event route already owns truthful availability; the discovery surface can communicate demand as editorial context until it is wired to the sale endpoint.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
