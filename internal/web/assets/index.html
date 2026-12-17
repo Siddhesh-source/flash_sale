@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f7f4" />
+    <meta name="description" content="Night Signals — a calm, fair way into a high-demand event." />
+    <title>Night Signals — Flash Sale</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="wordmark" href="/" aria-label="Night Signals home">NIGHT SIGNALS</a>
+      <nav aria-label="Primary navigation">
+        <a href="#details">The event</a>
+        <a id="reservation-link" class="quiet-link is-hidden" href="#status">My reservation</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">The Foundry · Mumbai · 14 September 2027</p>
+          <h1 id="hero-title">An evening built for the <em>in-between</em> hours.</h1>
+          <p class="hero-intro">Electronic music, considered light, and a room that stays with you.</p>
+          <a id="hero-action" class="button" href="#details">Explore the event <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="hero-art" role="img" aria-label="A quiet charcoal drawing of venue doors at night">
+          <span class="door door-left"></span>
+          <span class="door door-right"></span>
+          <span class="door-light"></span>
+          <span class="art-caption">Doors open at 19:30</span>
+        </div>
+      </section>
+
+      <section id="details" class="detail-section" aria-labelledby="details-title">
+        <div class="section-heading">
+          <p class="eyebrow">One room · one night</p>
+          <h2 id="details-title">Come as you are.</h2>
+        </div>
+        <div class="detail-grid">
+          <div class="event-copy">
+            <p>Night Signals is a live electronic set for people who like their nights a little less expected. The final line-up arrives soon.</p>
+            <dl class="facts">
+              <div><dt>Date</dt><dd id="event-date">14 September 2027</dd></div>
+              <div><dt>Venue</dt><dd id="event-venue">The Foundry, Mumbai</dd></div>
+              <div><dt>Age</dt><dd>18+</dd></div>
+            </dl>
+          </div>
+          <aside class="sale-panel" aria-labelledby="sale-panel-title">
+            <div class="panel-topline"><span>Admission</span><span id="sale-status">Loading</span></div>
+            <h3 id="sale-panel-title">Your night starts here.</h3>
+            <p id="sale-message" class="panel-message">Checking the latest availability.</p>
+            <div class="sale-data">
+              <div><span>Price</span><strong id="event-price">₹1,499</strong></div>
+              <div><span>Availability</span><strong id="event-stock">—</strong></div>
+              <div><span>Sale window</span><strong id="event-window">—</strong></div>
+            </div>
+            <a id="sale-action" class="button button-wide" href="#status">Join the waiting room</a>
+            <p class="fine-print">A fair queue opens before the sale. We never promise more places than exist.</p>
+          </aside>
+        </div>
+      </section>
+
+      <section id="status" class="status-section is-hidden" aria-labelledby="status-title">
+        <p class="eyebrow">Your place</p>
+        <h2 id="status-title">We will keep the next step clear.</h2>
+        <p id="status-message">Reservation status will appear here once you join.</p>
+      </section>
+
+      <section id="error-state" class="error-section is-hidden" role="alert" aria-labelledby="error-title">
+        <p class="eyebrow">Something changed</p>
+        <h2 id="error-title">We could not load this event.</h2>
+        <p id="error-message">Try again in a moment.</p>
+        <button class="text-button" id="retry-button" type="button">Try again</button>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>NIGHT SIGNALS</span>
+      <span>Calm access to high-demand nights.</span>
+    </footer>
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

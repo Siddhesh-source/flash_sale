@@ -1,6 +1,8 @@
 package api
 
 import (
+	"net/http"
+
 	"github.com/Siddhesh-source/flash-sale/internal/api/handlers"
 	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/inventory"
@@ -8,6 +10,7 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/ratelimit"
 	"github.com/Siddhesh-source/flash-sale/internal/reservation"
 	"github.com/Siddhesh-source/flash-sale/internal/waitlist"
+	"github.com/Siddhesh-source/flash-sale/internal/web"
 	ws "github.com/Siddhesh-source/flash-sale/internal/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -41,6 +44,9 @@ func NewRouter(
 	// Prometheus scrape endpoint
 	r.Handle("/metrics", promhttp.Handler())
 	r.Get("/healthz", HealthzHandler)
+	r.Get("/", web.Page)
+	r.Get("/event/{id}", web.Page)
+	r.Handle("/assets/*", http.StripPrefix("/assets/", web.AssetsHandler()))
 	r.With(RateLimitMiddleware(rateLimiter)).Post("/auth/demo-token", authHandler.DemoToken)
 
 	r.Route("/api", func(r chi.Router) {

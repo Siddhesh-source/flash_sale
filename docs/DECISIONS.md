@@ -220,3 +220,8 @@ Why: the public demo needs a coherent customer journey before operational toolin
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
 Why: one authored event gives the public demo a memorable hierarchy without a filler catalogue, while the restrained tokens make queue and reservation states trustworthy under pressure.
+
+## D-038: Serve the storefront from the Go binary
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: embed the first customer UI in the Go server and hydrate `/event/{id}` from the existing public sale endpoint instead of adding a frontend build system or a second service.
+Why: the first storefront needs one deployable artifact, keeps live stock tied to backend truth, and avoids introducing a toolchain before the visual foundation has earned a larger application surface.
