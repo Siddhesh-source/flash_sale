@@ -256,6 +256,11 @@ Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use a football-specific local image for the FIFA story and lay out the desktop feature as a fixed image column beside bounded event copy and demand context. On mobile, return to a single image-first stack with a controlled aspect ratio.
 Why: the previous asset read as basketball and the stacked demand copy made the feature look vertically stretched. The new geometry keeps the image, title and sold-through signal readable at a glance without adding decorative framing.
 
+## D-047: Keep the football story short and vertically composed
+Date: 2026-12-17 · Area: storefront · Status: accepted
+Decision: use a short, full-width football image followed by the event copy and demand callout. Bound the image with explicit aspect ratios and a maximum height at each responsive size.
+Why: the feature should read as one calm story on a discovery page, not as a tall editorial panel. A bounded landscape source avoids overflow while preserving enough of the matchday image to identify the event.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
