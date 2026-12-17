@@ -261,6 +261,11 @@ Date: 2026-12-17 · Area: storefront · Status: accepted
 Decision: use a short, full-width football image followed by the event copy and demand callout. Bound the image with explicit aspect ratios and a maximum height at each responsive size.
 Why: the feature should read as one calm story on a discovery page, not as a tall editorial panel. A bounded landscape source avoids overflow while preserving enough of the matchday image to identify the event.
 
+## D-048: Keep photography in the event story, not the hero copy banner
+Date: 2026-12-17 · Area: storefront · Status: accepted
+Decision: remove the duplicate image from the discovery hero and keep the restored football photograph in the featured event card. The hero is now a full-width text-led banner with one clear action.
+Why: Playwright review at 1440px showed the split hero stretching to the copy height while the image stayed as a shallow strip. Removing that competing frame fixes the geometry at both desktop and mobile widths without losing the image from the story.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
