@@ -434,6 +434,16 @@ Fairness is a queueing property, not a promise hidden in a handler. Users join a
 
 ## UI productization field note
 
+The first foundation decision was to resist the usual event-site catalogue. One
+flagship event gives the interface something real to say: a date, a place, a
+price, a remaining-stock sentence and one next action. IBM Plex Sans handles the
+editorial copy and IBM Plex Mono is reserved for queue and reservation numbers,
+so operational data reads as evidence instead of decoration. The useful design
+constraint is that every customer state has one action; the queue explains its
+fairness beside the position instead of hiding it in help copy. Diagram idea: a
+single vertical state rail from discovery to waiting room to reservation to
+confirmation, with the operator surface drawn as a separate lane.
+
 The implementation order is deliberately product-shaped: first one flagship event, then the queue and purchase journey, then asynchronous sandbox settlement, then operator controls. This avoids the common failure mode of building a dashboard before there is a compelling customer experience. The payment boundary is a seam, not a screen hierarchy; customers only see pending, succeeded and failed states.
 
 The next product decision is not “add more components”; it is to make the flash-sale engine feel like one calm events product. The workflow is split into five gates: visual foundation, storefront, waiting-room and payment flow, operator control room, then final polish. The useful constraint is separation: customers need confidence and one next action, while operators need evidence and controls. Typography, spacing, state design, keyboard flow and reduced motion are acceptance criteria rather than post-launch cleanup. The design-review gate explicitly rejects decorative gradients, glass panels, dense pill clusters, unexplained metrics and nested dashboards because they add noise without improving trust. Diagram idea: two parallel lanes—customer journey and operator journey—meeting only at the shared state machine.

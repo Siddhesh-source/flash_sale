@@ -215,3 +215,8 @@ Date: 2026-12-17 · Phase: 10 planning · Status: accepted
 Decision: implement the product as four ordered surfaces—flagship storefront, premium purchase experience, sandbox payment settlement, and operator control room—while keeping the five design-quality reviews as gates.
 
 Why: the public demo needs a coherent customer journey before operational tooling; sequencing prevents payment and admin complexity from leaking into the storefront.
+
+## D-037: Anchor the storefront on one calm flagship event
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.
+Why: one authored event gives the public demo a memorable hierarchy without a filler catalogue, while the restrained tokens make queue and reservation states trustworthy under pressure.
