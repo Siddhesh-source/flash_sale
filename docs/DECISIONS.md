@@ -285,3 +285,7 @@ Why: one authored event gives the public demo a memorable hierarchy without a fi
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: embed the first customer UI in the Go server and hydrate `/event/{id}` from the existing public sale endpoint instead of adding a frontend build system or a second service.
 Why: the first storefront needs one deployable artifact, keeps live stock tied to backend truth, and avoids introducing a toolchain before the visual foundation has earned a larger application surface.
+## D-051: Explain missing API wiring at the point of failure
+Date: 2026-12-17 · Area: operator staging · Status: accepted
+Decision: distinguish an unavailable API or static-preview 404 from invalid operator credentials in the admin login screen, and include the supported `?api=<API_ORIGIN>` recovery path.
+Why: GitHub Pages serves the UI only. A generic identity error makes a deployment problem look like an authorization problem and sends the operator in the wrong direction.

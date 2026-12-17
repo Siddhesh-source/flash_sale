@@ -54,8 +54,18 @@ async function connectFeed() {
 async function login(event) {
   event.preventDefault();
   const name = $("admin-name").value.trim();
-  const response = await fetch(`${apiOrigin}/auth/demo-token`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ name }) });
-  if (!response.ok) { showLogin("We could not verify that operator identity."); return; }
+  let response;
+  try {
+    response = await fetch(`${apiOrigin}/auth/demo-token`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ name }) });
+  } catch (_) {
+    showLogin("The API could not be reached. Open this page with ?api=https://your-api.example.com.");
+    return;
+  }
+  if (response.status === 404) {
+    showLogin("This static preview has no API attached. Open it with ?api=https://your-api.example.com.");
+    return;
+  }
+  if (!response.ok) { showLogin(response.status === 401 || response.status === 403 ? "This operator identity is not allowed." : "We could not verify that operator identity."); return; }
   const result = await response.json();
   if (result.role !== "admin") { showLogin("This room is for administrators only."); return; }
   state.token = result.token; save(); showDashboard(); if (state.saleId) { $("sale-id").value = state.saleId; await loadSale(); } connectFeed();
