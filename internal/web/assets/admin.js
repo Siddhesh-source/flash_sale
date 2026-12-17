@@ -61,7 +61,7 @@ async function login(event) {
     showLogin("The API could not be reached. Open this page with ?api=https://your-api.example.com.");
     return;
   }
-  if (response.status === 404) {
+  if (response.status === 404 || response.status === 405) {
     showLogin("This static preview has no API attached. Open it with ?api=https://your-api.example.com.");
     return;
   }

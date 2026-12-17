@@ -289,3 +289,7 @@ Why: the first storefront needs one deployable artifact, keeps live stock tied t
 Date: 2026-12-17 · Area: operator staging · Status: accepted
 Decision: distinguish an unavailable API or static-preview 404 from invalid operator credentials in the admin login screen, and include the supported `?api=<API_ORIGIN>` recovery path.
 Why: GitHub Pages serves the UI only. A generic identity error makes a deployment problem look like an authorization problem and sends the operator in the wrong direction.
+## D-052: Treat static method failures as missing API wiring
+Date: 2026-12-17 · Area: operator staging · Status: accepted
+Decision: classify both 404 and 405 responses from the admin token endpoint as an unattached API on static deployments.
+Why: Vercel's catch-all static route returns 405 for a POST that has no backend handler. The operator should see the topology problem, not a false credential failure.
