@@ -216,6 +216,11 @@ Decision: implement the product as four ordered surfaces—flagship storefront, 
 
 Why: the public demo needs a coherent customer journey before operational tooling; sequencing prevents payment and admin complexity from leaking into the storefront.
 
+## D-039: Keep Pages staging static and explicit
+Date: 2026-12-17 · Phase: 10 · Status: accepted
+Decision: deploy the storefront assets to GitHub Pages with an optional `api` query parameter for a separately hosted backend; never emulate sale data inside the static preview.
+Why: Pages is a reliable public visual review surface, while backend truth must remain in the Go service. An honest unavailable state is safer than a polished but misleading inventory demo.
+
 ## D-037: Anchor the storefront on one calm flagship event
 Date: 2026-12-17 · Phase: 10 · Status: accepted
 Decision: use one editorial flagship event, Night Signals, with IBM Plex Sans as the primary type family, IBM Plex Mono for aligned operational numbers, a light paper palette and terracotta action accent.

@@ -75,6 +75,10 @@ curl -i -X POST "http://localhost:8080/api/reservations/$RESERVATION_ID/confirm"
 
 The demo-token endpoint is intentionally simple; production deployments should replace it with a real identity provider.
 
+### Frontend staging on GitHub Pages
+
+Every push to `main` publishes the current storefront to [`https://siddhesh-source.github.io/flash_sale/`](https://siddhesh-source.github.io/flash_sale/). Pages is a static preview: it renders the storefront shell and honest unavailable-state handling, but it does not run the Go API. To connect a deployed API for a live sale, open the page with `?sale=<SALE_ID>&api=<API_ORIGIN>`.
+
 | Service | URL |
 |---|---|
 | API | http://localhost:8080 |

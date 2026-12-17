@@ -1,4 +1,5 @@
 const saleId = window.location.pathname.match(/^\/event\/([^/]+)/)?.[1] || new URLSearchParams(window.location.search).get("sale");
+const apiOrigin = new URLSearchParams(window.location.search).get("api") || window.location.origin;
 const elements = {
   status: document.querySelector("#sale-status"),
   message: document.querySelector("#sale-message"),
@@ -50,7 +51,7 @@ async function loadSale() {
     return;
   }
   try {
-    const response = await fetch(`/api/sales/${encodeURIComponent(saleId)}`, { headers: { Accept: "application/json" } });
+    const response = await fetch(`${apiOrigin}/api/sales/${encodeURIComponent(saleId)}`, { headers: { Accept: "application/json" } });
     if (!response.ok) throw new Error(response.status === 404 ? "This event is no longer available." : "Please try again in a moment.");
     const payload = await response.json();
     const sale = payload;

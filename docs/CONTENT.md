@@ -452,6 +452,12 @@ ended and unavailable. The surprise is that a polished surface can stay small
 when the hierarchy is decided first. Diagram idea: one request from the browser
 to the sale endpoint, branching only into truthful status compositions.
 
+GitHub Pages adds a useful staging seam without pretending to be production. The
+workflow copies the embedded assets into a Pages artifact, rewrites only the
+static asset paths, and leaves API origin as an explicit query parameter. That
+means a reviewer can judge typography, spacing and empty/error states from a
+public URL, while stock and sale status still come only from the Go service.
+
 The implementation order is deliberately product-shaped: first one flagship event, then the queue and purchase journey, then asynchronous sandbox settlement, then operator controls. This avoids the common failure mode of building a dashboard before there is a compelling customer experience. The payment boundary is a seam, not a screen hierarchy; customers only see pending, succeeded and failed states.
 
 The next product decision is not “add more components”; it is to make the flash-sale engine feel like one calm events product. The workflow is split into five gates: visual foundation, storefront, waiting-room and payment flow, operator control room, then final polish. The useful constraint is separation: customers need confidence and one next action, while operators need evidence and controls. Typography, spacing, state design, keyboard flow and reduced motion are acceptance criteria rather than post-launch cleanup. The design-review gate explicitly rejects decorative gradients, glass panels, dense pill clusters, unexplained metrics and nested dashboards because they add noise without improving trust. Diagram idea: two parallel lanes—customer journey and operator journey—meeting only at the shared state machine.
