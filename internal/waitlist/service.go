@@ -48,7 +48,7 @@ type PositionResponse struct {
 }
 
 func (s *Service) Join(ctx context.Context, saleID uuid.UUID, userID string) (*JoinResponse, error) {
-	timestamp := time.Now().Unix()
+	timestamp := time.Now().UnixMilli()
 
 	rank, err := s.redis.WaitlistJoin(ctx, saleID.String(), userID, timestamp)
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Service) Join(ctx context.Context, saleID uuid.UUID, userID string) (*J
 
 	return &JoinResponse{
 		Position: int(rank) + 1,
-		JoinedAt: time.Unix(timestamp, 0),
+		JoinedAt: time.UnixMilli(timestamp),
 	}, nil
 }
 

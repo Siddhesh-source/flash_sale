@@ -27,6 +27,7 @@ func TestOpenAPIContractContainsEveryRoute(t *testing.T) {
 		"/api/sales/{id}/status",
 		"/api/sales/{id}/reservations",
 		"/api/sales/{id}/waitlist",
+		"/api/sales/{id}/queue",
 		"/api/sales/{id}/waitlist/position",
 		"/api/reservations/{id}/confirm",
 		"/api/reservations/{id}",

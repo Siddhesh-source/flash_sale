@@ -73,6 +73,14 @@ paths:
         '204': {description: Left waitlist}
         '401': {description: Unauthorized}
         '404': {description: Not in waitlist}
+  /api/sales/{id}/queue:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      security: [{bearerAuth: []}]
+      responses:
+        '201': {description: Joined admission queue}
+        '401': {description: Unauthorized}
+        '409': {description: Queue conflict}
   /api/sales/{id}/waitlist/position:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
     get:

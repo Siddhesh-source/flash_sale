@@ -83,3 +83,46 @@ func TestJoinWaitlistTwice(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, "already in waitlist", err.Error())
 }
+
+func TestAdmissionOrderEqualsArrivalOrderWithinBatch(t *testing.T) {
+	inventoryService, waitlistService, redisClient, db := setupTestServices(t)
+	defer redisClient.Close()
+	defer db.Close()
+
+	sale := &models.Sale{Name: "Test Admission Order", TotalStock: 0, StartTime: time.Now().Add(-time.Second), EndTime: time.Now().Add(time.Hour)}
+	require.NoError(t, inventoryService.CreateSale(context.Background(), sale))
+	users := make([]string, 12)
+	for i := range users {
+		users[i] = uuid.NewString()
+		_, err := waitlistService.Join(context.Background(), sale.ID, users[i])
+		require.NoError(t, err)
+	}
+
+	waitlistService.admit(context.Background())
+	for i, userID := range users {
+		_, err := redisClient.LoadAdmission(context.Background(), sale.ID.String(), userID)
+		if i < 10 && err != nil {
+			t.Fatalf("arrival %d was not admitted: %v", i, err)
+		}
+		if i >= 10 && err == nil {
+			t.Fatalf("arrival %d was admitted outside the batch", i)
+		}
+	}
+}
+
+func TestAdmissionTokenCannotBeReused(t *testing.T) {
+	inventoryService, waitlistService, redisClient, db := setupTestServices(t)
+	defer redisClient.Close()
+	defer db.Close()
+
+	sale := &models.Sale{Name: "Test Admission Reuse", TotalStock: 0, StartTime: time.Now().Add(-time.Second), EndTime: time.Now().Add(time.Hour)}
+	require.NoError(t, inventoryService.CreateSale(context.Background(), sale))
+	userID := uuid.NewString()
+	_, err := waitlistService.Join(context.Background(), sale.ID, userID)
+	require.NoError(t, err)
+	waitlistService.admit(context.Background())
+	token, err := redisClient.LoadAdmission(context.Background(), sale.ID.String(), userID)
+	require.NoError(t, err)
+	require.NoError(t, waitlistService.Consume(context.Background(), sale.ID, userID, token))
+	assert.Error(t, waitlistService.Consume(context.Background(), sale.ID, userID, token))
+}

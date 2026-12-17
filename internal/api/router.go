@@ -50,6 +50,7 @@ func NewRouter(
 
 		r.With(authenticator.Require, AbuseRateLimitMiddleware(rateLimiter), RateLimitMiddleware(rateLimiter), reserveLimiter.Handler).Post("/sales/{id}/reservations", reservationsHandler.Reserve)
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/waitlist", waitlistHandler.Join)
+		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Post("/sales/{id}/queue", waitlistHandler.Join)
 
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Get("/sales/{id}/waitlist/position", waitlistHandler.GetPosition)
 		r.With(authenticator.Require, RateLimitMiddleware(rateLimiter)).Delete("/sales/{id}/waitlist", waitlistHandler.Leave)
