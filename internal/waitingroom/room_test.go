@@ -123,6 +123,15 @@ func TestQuietSpellDoesNotSaveUpAdmissions(t *testing.T) {
 		}
 	}
 	assert.Less(t, in, 10)
+	require.Eventually(t, func() bool {
+		in = 0
+		for _, u := range burst {
+			if look(t, r, run, u).State == Admitted {
+				in++
+			}
+		}
+		return in >= 10
+	}, 3*time.Second, 50*time.Millisecond, "the line still moves")
 }
 
 func TestPlaceIsKeptAndAdmissionLapses(t *testing.T) {
