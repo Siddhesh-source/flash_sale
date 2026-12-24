@@ -231,7 +231,7 @@ The waiting room is what keeps the load at the rated level. The full crowd sent 
 ### 6.5 Choosing berths
 
 1. Consider berths free on every requested leg.
-2. Prefer the smallest unused gap around the journey, so long stretches stay sellable.
+2. Prefer the smallest unused gap around the journey. In simulation this sells hardly more than taking the first free berth (`docs/BENCHMARKS.md`).
 3. Prefer the same bay for a party, then the lowest berth number.
 
 Berths do not change after booking, so a long journey can be refused although each leg has space on some berth. We count these as `refused_by_fragmentation` and report them.
@@ -513,12 +513,14 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
+`make guards` takes away 46 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it on every push. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
 1. **Phase 11, done:** the engine alone at the rated admission rate, at three times that rate, and with the full crowd. Local results are in `docs/BENCHMARKS.md`.
 2. **Phase 16:** the rush at rated load: time to sell out, latency, refusals by reason, simulated human and bot success.
-3. **Phase 16:** load shedding on and off. The last result showed shedding with a **higher** admitted P99 (117 ms against 83 ms), so retune or remove it.
-4. **Phase 16:** best-fit against first-fit, by seat-legs sold.
+3. **Phase 16:** the same crowd with the queue and without it. Load shedding was removed with the old engine, where it gave a **higher** admitted P99 (117 ms against 83 ms). The queue now keeps the load down.
+4. **Phase 16, done:** best-fit against first-fit. Seat-legs sold are nearly equal; groups sit together more often.
 
 ## 17. Existing defects
 

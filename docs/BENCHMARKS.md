@@ -94,3 +94,45 @@ At 1,000/s the engine answered 632 requests/s and fell behind. The waiting room 
 With cold connections, two runs at 100/s had a hold P99 of about 840 ms.
 
 **After accounts and client limits were added** (same day, same laptop, 1 run at 100/s): 108 held, hold P50 3.1 ms and P99 5.0 ms, refusal P99 2.5 ms, 0 failed, 0 double-sold. This still measures the engine alone, not the HTTP API.
+
+### Choosing berths: best fit against first fit
+
+Measured on 2026-12-24 on the same laptop. No database: this compares only the choice.
+
+```bash
+make bench
+```
+
+3,000 simulated trains for each row, 72 berths and 6 legs, random journeys, parties of 1 to 4. Both ways get the same requests.
+
+| Demand | Choice | Seat-legs sold | Long journeys served | Groups in one bay |
+|---|---|---:|---:|---:|
+| 150 parties | best fit | 89.93% | 38.86% | 83.85% |
+| 150 parties | first fit | 89.79% | 38.67% | 65.53% |
+| 1,000 parties | best fit | 99.96% | 5.85% | 83.85% |
+| 1,000 parties | first fit | 99.96% | 5.82% | 64.74% |
+| 1,000 parties, 1 in 5 gives its berths back | best fit | 99.76% | 7.10% | 78.59% |
+| 1,000 parties, 1 in 5 gives its berths back | first fit | 99.76% | 6.96% | 58.53% |
+
+A long journey is 4 legs or more. **Best fit does not sell noticeably more.** Its real gain is that groups sit together more often.
+
+### Targets
+
+These are the targets in `docs/RAIL.md` §15. The rated load is 10,000 clients over 10 seconds for one run, admitted at 100 per second.
+
+```bash
+RUSH_BOTS=0 PROOF_BITS=8 make run   # with fakepay
+DATABASE_URL='postgres://...' make load
+```
+
+| Target | Result |
+|---|---|
+| Berths sold twice: 0 | **Not measured at rated load yet.** 0 in every run so far |
+| Payments without a place: 0 | **Not measured at rated load yet.** 0 in every run so far |
+| Requests answered: 99.9% | **Not measured yet** |
+| Hold P99 for admitted users: under 500 ms | **Not measured yet over HTTP.** The engine alone met it, see above |
+| Webhook reply P99: under 1 s | **Not measured yet** |
+| Capture to ticket P99: under 5 s | **Not measured yet** |
+| Deadline to berth free P99: under 5 s | **Not measured yet** |
+
+The laptop cannot measure these. It has no real Redis, only miniredis, which needs 3.6 ms for one look at a queue of 10,000 and does one at a time. Local trials missed targets: with 10,000 clients 15% of requests failed and the hold P99 was 3.0 s; with 2,000 clients 7% failed and it was 4.6 s. The server log for the larger trial shows timeouts waiting for a Redis connection. Whether a real Redis fixes this is not shown yet. The Benchmarks workflow runs the same command with Redis 7 and Postgres 18.

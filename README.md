@@ -94,6 +94,8 @@ cmd/api          server, page and background jobs
 cmd/fakepay      pretend payment provider with its own ledger
 cmd/rush         command-line rush against the engine
 cmd/record       saves one rush for the static site
+cmd/load         sends a crowd through a running server
+cmd/guards       removes each guard and expects a red test
 internal/booking     berths, waitlist, charting and money rules
 internal/cashier     webhooks, polling, refunds, comparison with the provider
 internal/railapi     HTTP API, live events and pages
