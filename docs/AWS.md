@@ -138,7 +138,7 @@ The simulated visitors come from a few addresses. The load tool names them in a 
 
 | Decision | Default |
 |---|---|
-| Free or Paid plan, and the date the account was opened | Free plan; set a reminder five months after opening |
+| Free or Paid plan | **Free** (owner, 2026-12-25). Still needed: the date the account was opened. Set a reminder five months after it |
 | After six months: pay about $14 to $19 a month, or let it end | Decide in month five |
 | Terraform or CloudFormation | Terraform |
 | A domain name | None; use the CloudFront address |
