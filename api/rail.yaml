@@ -63,6 +63,84 @@ paths:
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+  /admin/money:
+    get:
+      summary: Open reviews and refunds, oldest first
+      security: [{operator: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /admin/money/{id}/resolve:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: End a review by accepting the payment or refunding it
+      security: [{operator: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [accept, refund]}}}}}
+      responses:
+        '204': {description: Success}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /admin/money/compare:
+    post:
+      summary: Compare the last day of payments and refunds with each provider
+      security: [{operator: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '502': {$ref: '#/components/responses/Problem'}
+  /webhooks/{provider}:
+    parameters: [{name: provider, in: path, required: true, schema: {type: string, enum: [razorpay, fakepay]}}]
+    post:
+      summary: Signed events from a payment provider
+      parameters:
+        - {name: X-Razorpay-Signature, in: header, required: true, schema: {type: string}}
+        - {name: X-Razorpay-Event-Id, in: header, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '200': {description: Saved}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}/payment:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Accept the refund terms and get the payment order
+      security: [{passenger: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [terms_version], properties: {terms_version: {type: string}}}}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Checkout'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}/payment/check:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Pass on Checkout's reply and check with the provider now
+      security: [{passenger: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [razorpay_payment_id, razorpay_order_id, razorpay_signature], properties: {razorpay_payment_id: {type: string}, razorpay_order_id: {type: string}, razorpay_signature: {type: string}}}}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
   /api/runs:
     get:
       summary: List runs that are open or will open
@@ -231,7 +309,8 @@ components:
           type: string
           enum: [unauthorized, forbidden, not_found, invalid_request, rate_limited, internal, not_ready,
                  bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
-                 agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused]
+                 agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused,
+                 consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature]
     Account:
       type: object
       properties:
@@ -245,6 +324,7 @@ components:
         id: {type: string, format: uuid}
         train: {type: string}
         class: {type: string, enum: [3A, SL]}
+        provider: {type: string, enum: [razorpay, fakepay]}
         origin_date: {type: string, format: date}
         status: {type: string, enum: [scheduled, open, closed, charted]}
         opens_at: {type: string, format: date-time}
@@ -315,3 +395,21 @@ components:
         fare_paise: {type: integer}
         pay_by: {type: string, format: date-time}
         pnr: {type: string}
+        payment: {$ref: '#/components/schemas/Payment'}
+    Payment:
+      type: object
+      description: Present when one booking or the list is read
+      properties:
+        state: {type: string, enum: [none, processing, failed, paid, refunding, refund_delayed, refunded, review]}
+        amount_paise: {type: integer}
+        reference: {type: string, description: The provider's payment ID}
+        extra_refund: {type: object, description: 'A second payment for the same ticket, on its way back'}
+    Checkout:
+      type: object
+      properties:
+        provider: {type: string, enum: [razorpay, fakepay]}
+        script: {type: string, format: uri}
+        key_id: {type: string}
+        order_id: {type: string}
+        amount_paise: {type: integer}
+        currency: {type: string}

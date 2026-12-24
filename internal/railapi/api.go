@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/identity"
 	"github.com/Siddhesh-source/flash-sale/internal/metrics"
+	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
 	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -29,10 +31,13 @@ type Config struct {
 	Secret           string // signs sessions, challenges and address hashes
 	OperatorPassword string // empty turns operator sign-in off
 	ProofBits        int    // work needed to join a queue; one more doubles it
+	RunProvider      string // who takes payment on runs an operator creates
 }
 
 type API struct {
 	bookings  *booking.Store
+	cashier   *cashier.Cashier
+	origins   string // of the payment providers, for the content security policy
 	users     *identity.Users
 	sessions  identity.Sessions
 	room      *waitingroom.Room
@@ -42,9 +47,11 @@ type API struct {
 	ready     func(context.Context) error
 }
 
-func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error, cfg Config) *API {
+func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
+	cash *cashier.Cashier, providers []*razorpay.Client, cfg Config) *API {
 	return &API{
 		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg,
+		cashier: cash, origins: scriptOrigins(providers),
 		sessions:  identity.NewSessions(cfg.Secret),
 		challenge: identity.DeriveKey(cfg.Secret, "queue challenge"),
 		clientKey: identity.DeriveKey(cfg.Secret, "client address"),
@@ -53,7 +60,7 @@ func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room,
 
 func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, observe, recoverPanics, secureHeaders)
+	r.Use(middleware.RequestID, observe, recoverPanics, a.secureHeaders)
 
 	files, err := fs.Sub(assets, "assets")
 	if err != nil {
@@ -69,7 +76,14 @@ func (a *API) Router() http.Handler {
 	secrets := limit(newLimiter(5, 0.1))
 	r.With(secrets).Post("/auth/recover", handle(a.recoverGuest))
 	r.With(secrets).Post("/auth/operator", handle(a.signInOperator))
-	r.With(a.operator).Post("/admin/runs", handle(a.createRun))
+	r.Post("/webhooks/{provider}", handle(a.webhook)) // the signature is the only way in
+	r.Route("/admin", func(r chi.Router) {
+		r.Use(a.operator)
+		r.Post("/runs", handle(a.createRun))
+		r.Get("/money", handle(a.moneyToWatch))
+		r.Post("/money/{id}/resolve", handle(a.resolveReview))
+		r.Post("/money/compare", handle(a.compareMoney))
+	})
 
 	r.Route("/api", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
@@ -89,6 +103,8 @@ func (a *API) Router() http.Handler {
 			r.Get("/bookings", handle(a.listBookings))
 			r.Get("/bookings/{id}", handle(a.getBooking))
 			r.Post("/bookings/{id}/release", handle(a.release))
+			r.Post("/bookings/{id}/payment", handle(a.startPayment))
+			r.Post("/bookings/{id}/payment/check", handle(a.checkPayment))
 			r.Get("/pnr/{pnr}", handle(a.byPNR))
 		})
 	})
@@ -203,10 +219,12 @@ func recoverPanics(next http.Handler) http.Handler {
 	})
 }
 
-func secureHeaders(next http.Handler) http.Handler {
+func (a *API) secureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", fmt.Sprintf(
+			"default-src 'self'; script-src 'self'%[1]s; connect-src 'self'%[1]s; frame-src%[1]s; "+
+				"frame-ancestors 'none'; base-uri 'none'; form-action 'self'", a.origins))
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)

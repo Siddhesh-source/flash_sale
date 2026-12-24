@@ -17,6 +17,7 @@ type Run struct {
 	ID         uuid.UUID `json:"id"`
 	Train      string    `json:"train"`
 	Class      Class     `json:"class"`
+	Provider   string    `json:"provider"` // who takes the payment
 	OriginDate string    `json:"origin_date"`
 	Status     string    `json:"status"` // scheduled, open, closed or charted
 	OpensAt    time.Time `json:"opens_at"`
@@ -34,7 +35,7 @@ type Station struct {
 }
 
 const selectRun = `
-	SELECT r.id, t.name, r.class, to_char(r.origin_date, 'YYYY-MM-DD'),
+	SELECT r.id, t.name, r.class, r.provider, to_char(r.origin_date, 'YYYY-MM-DD'),
 	       CASE WHEN r.charted_at IS NOT NULL THEN 'charted'
 	            WHEN clock_timestamp() >= r.closes_at THEN 'closed'
 	            WHEN clock_timestamp() >= r.opens_at THEN 'open'
@@ -47,7 +48,7 @@ const selectRun = `
 
 func scanRun(row pgx.CollectableRow) (Run, error) {
 	var r Run
-	err := row.Scan(&r.ID, &r.Train, &r.Class, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
+	err := row.Scan(&r.ID, &r.Train, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
 	return r, err
 }
 

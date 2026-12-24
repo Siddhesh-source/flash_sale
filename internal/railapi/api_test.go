@@ -17,7 +17,10 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/admission"
 	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/cashier"
+	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
 	"github.com/Siddhesh-source/flash-sale/internal/identity"
+	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
 	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 	"github.com/Siddhesh-source/flash-sale/migrations"
 	"github.com/go-chi/chi/v5"
@@ -29,13 +32,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var testConfig = Config{Secret: strings.Repeat("test secret ", 4), OperatorPassword: "operator password", ProofBits: 4}
+var testConfig = Config{Secret: strings.Repeat("test secret ", 4), OperatorPassword: "operator password", ProofBits: 4, RunProvider: "fakepay"}
 
 // app is the real router over a real Postgres and Redis.
 type app struct {
 	t     *testing.T
 	db    *pgxpool.Pool
 	store *booking.Store
+	bank  *fakepay.Server
 	http.Handler
 }
 
@@ -60,8 +64,16 @@ func newApp(t *testing.T) app {
 func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client) app {
 	t.Cleanup(func() { _ = rdb.Close() })
 	store := booking.New(db, booking.DefaultRules())
-	api := New(store, identity.NewUsers(db), waitingroom.New(rdb, 1000, time.Minute), db.Ping, testConfig)
-	return app{t: t, db: db, store: store, Handler: api.Router()}
+	bank := fakepay.New(fakepay.Config{KeySecret: "key secret", WebhookSecret: "hook secret"})
+	t.Cleanup(bank.Close)
+	front := httptest.NewServer(bank)
+	t.Cleanup(front.Close)
+	client, err := razorpay.New(razorpay.Config{Name: "fakepay", URL: front.URL, KeyID: fakepay.KeyID, KeySecret: "key secret",
+		WebhookSecrets: []string{"hook secret"}, CheckoutScript: front.URL + "/checkout.js"})
+	require.NoError(t, err)
+	api := New(store, identity.NewUsers(db), waitingroom.New(rdb, 1000, time.Minute), db.Ping,
+		cashier.New(store, client), []*razorpay.Client{client}, testConfig)
+	return app{t: t, db: db, store: store, bank: bank, Handler: api.Router()}
 }
 
 // withoutRedis is the same app after Redis has gone away.
@@ -72,7 +84,7 @@ func (a app) withoutRedis() app {
 func (a app) openRun() string {
 	a.t.Helper()
 	id, err := a.store.CreateRun(a.t.Context(), booking.NewRun{
-		OriginDate: time.Now(), Class: booking.ThreeAC, Coaches: 1,
+		OriginDate: time.Now(), Class: booking.ThreeAC, Provider: "fakepay", Coaches: 1,
 		OpensAt: time.Now().Add(-time.Hour), ChartAt: time.Now().Add(6 * time.Hour),
 	})
 	require.NoError(a.t, err)
@@ -240,7 +252,7 @@ func TestNobodyBooksWithoutATurn(t *testing.T) {
 
 func TestQueueBeforeOpeningAdmitsNobody(t *testing.T) {
 	a := newApp(t)
-	id, err := a.store.CreateRun(t.Context(), booking.NewRun{OriginDate: time.Now(), Class: booking.Sleeper, Coaches: 1,
+	id, err := a.store.CreateRun(t.Context(), booking.NewRun{OriginDate: time.Now(), Class: booking.Sleeper, Provider: "fakepay", Coaches: 1,
 		OpensAt: time.Now().Add(time.Hour), ChartAt: time.Now().Add(6 * time.Hour)})
 	require.NoError(t, err)
 	g := a.guest("Asha")
@@ -350,6 +362,79 @@ func TestWithoutRedisOnlyNewBookingsPause(t *testing.T) {
 	assert.Equal(t, "released", gone.call("POST", "/api/bookings/"+b.str("id")+"/release", g.token, nil).str("status"))
 }
 
+func (a app) payFor(b reply, g guest) (order string, r fakepay.Receipt) {
+	a.t.Helper()
+	c := a.call("POST", "/api/bookings/"+b.str("id")+"/payment", g.token, map[string]string{"terms_version": booking.TermsVersion})
+	require.Equal(a.t, http.StatusOK, c.status, c.body)
+	r, problem := a.bank.Pay(c.str("order_id"), true)
+	require.Empty(a.t, problem)
+	return c.str("order_id"), r
+}
+
+func TestPayAndGetATicketWithoutRedis(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	b := a.book(run, g, "k")
+	at := "/api/bookings/" + b.str("id")
+	gone := a.withoutRedis()
+
+	assertProblem(t, gone.call("POST", at+"/payment", g.token, map[string]string{}), http.StatusUnprocessableEntity, "consent_required")
+	stranger := gone.guest("Ravi")
+	assertProblem(t, gone.call("POST", at+"/payment", stranger.token, map[string]string{"terms_version": booking.TermsVersion}), http.StatusNotFound, "not_found")
+
+	order, r := gone.payFor(b, g)
+	assertProblem(t, gone.call("POST", at+"/payment/check", stranger.token, r), http.StatusNotFound, "not_found")
+	forged := r
+	forged.Signature = "forged"
+	assertProblem(t, gone.call("POST", at+"/payment/check", g.token, forged), http.StatusUnauthorized, "bad_signature")
+	ticket := gone.call("POST", at+"/payment/check", g.token, r)
+	require.Equal(t, http.StatusOK, ticket.status, ticket.body)
+	assert.Equal(t, "booked", ticket.str("status"))
+	assert.Regexp(t, `^DEMO-[2-9A-HJ-NP-Z]{6}$`, ticket.str("pnr"))
+	assert.Equal(t, "paid", ticket.json["payment"].(map[string]any)["state"])
+	assert.Equal(t, ticket.str("pnr"), gone.call("GET", "/api/pnr/"+ticket.str("pnr"), g.token, nil).str("pnr"))
+	assertProblem(t, gone.call("POST", at+"/payment", g.token, map[string]string{"terms_version": booking.TermsVersion}), http.StatusConflict, "booking_changed")
+	for _, secret := range []string{ticket.str("pnr"), order, r.PaymentID} {
+		assert.NotContains(t, a.call("GET", "/api/runs/"+run+"/snapshot", "", nil).body, secret)
+	}
+}
+
+func TestWebhookIsSavedOnlyWhenSigned(t *testing.T) {
+	a := newApp(t)
+	event := "evt_" + uuid.NewString()
+	send := func(provider, signature string) reply {
+		return a.call("POST", "/webhooks/"+provider, "", map[string]string{"event": "payment.captured"},
+			"X-Razorpay-Signature", signature, "X-Razorpay-Event-Id", event)
+	}
+	signature := razorpay.Sign([]byte("{\"event\":\"payment.captured\"}\n"), "hook secret")
+	saved := func() (n int) {
+		require.NoError(t, a.db.QueryRow(t.Context(), `SELECT count(*) FROM payment_events WHERE event_id = $1`, event).Scan(&n))
+		return n
+	}
+	assertProblem(t, send("fakepay", "forged"), http.StatusUnauthorized, "bad_signature")
+	assertProblem(t, send("razorpay", signature), http.StatusUnauthorized, "bad_signature")
+	assert.Zero(t, saved())
+	for range 2 {
+		assert.Equal(t, http.StatusOK, send("fakepay", signature).status)
+	}
+	assert.Equal(t, 1, saved())
+}
+
+func TestMoneyRoutesAreForOperators(t *testing.T) {
+	a := newApp(t)
+	g := a.guest("Asha")
+	op := a.call("POST", "/auth/operator", "", map[string]string{"password": testConfig.OperatorPassword}).str("token")
+	resolve := "/admin/money/" + uuid.NewString() + "/resolve"
+	for _, r := range [][2]string{{"GET", "/admin/money"}, {"POST", "/admin/money/compare"}, {"POST", resolve}} {
+		assertProblem(t, a.call(r[0], r[1], g.token, nil), http.StatusForbidden, "forbidden")
+	}
+	assert.Equal(t, http.StatusOK, a.call("GET", "/admin/money", op, nil).status)
+	compared := a.call("POST", "/admin/money/compare", op, nil)
+	assert.Equal(t, http.StatusOK, compared.status, compared.body)
+	assertProblem(t, a.call("POST", resolve, op, map[string]string{"action": "refund"}), http.StatusNotFound, "not_found")
+}
+
 func TestFlushedRedisMeansJoiningAgain(t *testing.T) {
 	a := newApp(t)
 	run := a.openRun()
@@ -398,7 +483,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 			want = append(want, strings.ToUpper(m[2])+" "+path)
 		}
 	}
-	api := New(nil, nil, nil, func(context.Context) error { return nil }, testConfig)
+	api := New(nil, nil, nil, func(context.Context) error { return nil }, nil, nil, testConfig)
 	var got []string
 	require.NoError(t, chi.Walk(api.Router().(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if route != "/assets/*" && route != "/" {

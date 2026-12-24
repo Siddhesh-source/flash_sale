@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/identity"
 	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 )
@@ -53,6 +54,11 @@ var known = []struct {
 	{booking.ErrNoBerths, http.StatusConflict, "no_berths", "No berths are left for this journey."},
 	{booking.ErrAgentWindow, http.StatusForbidden, "agent_window", "Agents can book 30 minutes after opening."},
 	{booking.ErrTooManyHolds, http.StatusTooManyRequests, "hold_limit", "Too many unpaid holds from your network. Try again later."},
+	{booking.ErrTerms, http.StatusUnprocessableEntity, "consent_required", "Accept the current refund terms first."},
+	{booking.ErrPaymentClosed, http.StatusConflict, "payment_window_closed", "The time to pay for this booking has passed."},
+	{booking.ErrAlreadyPaid, http.StatusConflict, "booking_changed", "This booking is already paid for."},
+	{booking.ErrCannotAccept, http.StatusConflict, "booking_changed", "This payment cannot buy its booking any more. Refund it."},
+	{cashier.ErrBadSignature, http.StatusUnauthorized, "bad_signature", "The signature does not match."},
 	{identity.ErrInvalid, http.StatusBadRequest, "invalid_request", ""},
 	{identity.ErrBadCode, http.StatusUnauthorized, "bad_recovery_code", "That code is wrong or was already used."},
 	{waitingroom.ErrWrongCode, http.StatusUnprocessableEntity, "wrong_code", "That code is wrong."},
@@ -66,6 +72,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, waitingroom.ErrUnavailable):
 		slog.WarnContext(r.Context(), "waiting room unavailable", "error", err)
 		p = errBookingPaused
+	case errors.Is(err, cashier.ErrUnavailable):
+		slog.WarnContext(r.Context(), "payment provider unavailable", "error", err)
+		p = newProblem(http.StatusServiceUnavailable, "payment_unavailable", "The payment provider is not answering. Your berths are still held. Try again.")
 	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
 		return // the client went away
 	default:
