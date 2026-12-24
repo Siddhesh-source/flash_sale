@@ -1,0 +1,317 @@
+openapi: 3.0.3
+info:
+  title: Rail booking API
+  version: 1.0.0
+  description: >
+    Books berths on a fictional train. A journey is a pair of station positions.
+    Errors follow RFC 9457 and carry a stable "code".
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      summary: Process is running
+      responses:
+        '204': {description: Success}
+  /readyz:
+    get:
+      summary: Database is reachable
+      responses:
+        '204': {description: Success}
+        '503': {$ref: '#/components/responses/Problem'}
+  /auth/guest:
+    post:
+      summary: Create a guest account
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [display_name], properties: {display_name: {type: string, maxLength: 80}, account_type: {type: string, enum: [person, agent], default: person}}}}}
+      responses:
+        '201': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Account'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /auth/recover:
+    post:
+      summary: Open an account with its one-time recovery code
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [recovery_code], properties: {recovery_code: {type: string}}}}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Account'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /auth/operator:
+    post:
+      summary: Sign in as an operator
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [password], properties: {password: {type: string}}}}}
+      responses:
+        '200': {description: Success}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /admin/runs:
+    post:
+      summary: Create a run
+      security: [{operator: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [class, coaches, opens_in_seconds], properties: {class: {type: string, enum: [3A, SL]}, coaches: {type: integer, minimum: 1, maximum: 10}, opens_in_seconds: {type: integer, minimum: 0, maximum: 86400}}}}}
+      responses:
+        '201': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /api/runs:
+    get:
+      summary: List runs that are open or will open
+      responses:
+        '200': {description: Success}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: Get one run
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/availability:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: Free berths and fare for a journey (advice, not a promise)
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: integer}}
+        - {name: to, in: query, required: true, schema: {type: integer}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Availability'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/snapshot:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: Public berth grid with its revision
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Snapshot'}}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/queue:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: Your place in the waiting room
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Queue'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+    post:
+      summary: Join, or get the place you already have
+      security: [{passenger: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [proof], properties: {proof: {type: string, description: "A string for which SHA-256(text + ':' + proof) starts with the challenge's number of zero bits"}}}}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Queue'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/otp:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Make a simulated one-time code
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/otp/verify:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Check the one-time code
+      security: [{passenger: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [code], properties: {code: {type: string}}}}}
+      responses:
+        '204': {description: Success}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/bookings:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Hold berths for the whole party, or none
+      security: [{passenger: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 200}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [from, to, passengers], properties: {from: {type: integer}, to: {type: integer}, passengers: {type: array, minItems: 1, maxItems: 4, items: {$ref: '#/components/schemas/Passenger'}}}}}}
+      responses:
+        '200': {description: This key was used before; here is that booking, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '201': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/bookings:
+    get:
+      summary: Your bookings, newest first
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: One of your bookings
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}/release:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Give up an unpaid hold; repeating it is harmless
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/pnr/{pnr}:
+    parameters: [{name: pnr, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: Your ticket by PNR
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    passenger: {type: http, scheme: bearer, description: Token from /auth/guest or /auth/recover}
+    operator: {type: http, scheme: bearer, description: Token from /auth/operator}
+  responses:
+    Problem:
+      description: Refused, with a reason
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code:
+          type: string
+          enum: [unauthorized, forbidden, not_found, invalid_request, rate_limited, internal, not_ready,
+                 bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
+                 agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused]
+    Account:
+      type: object
+      properties:
+        token: {type: string}
+        user_id: {type: string, format: uuid}
+        display_name: {type: string}
+        recovery_code: {type: string, description: Works once; recovering returns a new one}
+    Run:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        train: {type: string}
+        class: {type: string, enum: [3A, SL]}
+        origin_date: {type: string, format: date}
+        status: {type: string, enum: [scheduled, open, closed, charted]}
+        opens_at: {type: string, format: date-time}
+        closes_at: {type: string, format: date-time}
+        chart_at: {type: string, format: date-time}
+        stations:
+          type: array
+          items:
+            type: object
+            properties:
+              position: {type: integer}
+              code: {type: string}
+              name: {type: string}
+              distance_km: {type: integer}
+    Availability:
+      type: object
+      properties:
+        free_berths: {type: integer}
+        fare_paise: {type: integer, description: For one passenger}
+    Snapshot:
+      type: object
+      properties:
+        revision: {type: integer}
+        berths:
+          type: array
+          items:
+            type: object
+            properties:
+              berth: {type: string, example: B1-12}
+              kind: {type: string, enum: [LB, MB, UB, SL, SU]}
+              taken:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    from: {type: integer}
+                    to: {type: integer}
+                    status: {type: string, enum: [held, booked]}
+    Queue:
+      type: object
+      properties:
+        state: {type: string, enum: [absent, waiting, queued, admitted, lapsed]}
+        ahead: {type: integer, description: People ahead of you once the run is open}
+        expires_at: {type: string, format: date-time, description: When your turn ends}
+        verified: {type: boolean}
+        challenge:
+          type: object
+          description: Present when you may join
+          properties:
+            text: {type: string}
+            bits: {type: integer}
+    Passenger:
+      type: object
+      required: [name, age, gender]
+      properties:
+        name: {type: string}
+        age: {type: integer, minimum: 0, maximum: 125}
+        gender: {type: string, enum: [F, M, X]}
+    Booking:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        from: {type: integer}
+        to: {type: integer}
+        status: {type: string, enum: [held, booked, released, expired]}
+        berths: {type: array, items: {type: string}}
+        fare_paise: {type: integer}
+        pay_by: {type: string, format: date-time}
+        pnr: {type: string}

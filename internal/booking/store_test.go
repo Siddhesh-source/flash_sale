@@ -83,11 +83,20 @@ func keepBerths(t *testing.T, run uuid.UUID, n int) {
 }
 
 func request(run uuid.UUID, from, to, party int) HoldRequest {
-	r := HoldRequest{RunID: run, UserID: uuid.New(), From: from, To: to, IdempotencyKey: uuid.NewString()}
+	r := HoldRequest{RunID: run, UserID: newUser("person"), From: from, To: to, IdempotencyKey: uuid.NewString()}
 	for i := range party {
 		r.Passengers = append(r.Passengers, Passenger{Name: fmt.Sprintf("Passenger %d", i+1), Age: 30, Gender: "X"})
 	}
 	return r
+}
+
+func newUser(accountType string) uuid.UUID {
+	id := uuid.New()
+	if _, err := db.Exec(context.Background(), `INSERT INTO users (id, display_name, account_type, recovery_hash)
+		VALUES ($1, 'Test', $2, $3)`, id, accountType, id[:]); err != nil {
+		panic(err)
+	}
+	return id
 }
 
 func hold(t *testing.T, s *Store, r HoldRequest) Booking {
@@ -449,6 +458,62 @@ func TestContentionNeverSellsABerthTwice(t *testing.T) {
 	assertSound(t, s, run)
 }
 
+func TestAgentsWaitForTheirWindow(t *testing.T) {
+	s := newStore(t)
+	run := newRun(t, s) // opened an hour ago
+	r := request(run, 0, 1, 1)
+	r.UserID = newUser("agent")
+	_, err := db.Exec(t.Context(), `UPDATE runs SET opens_at = now() - interval '29 minutes' WHERE id = $1`, run)
+	require.NoError(t, err)
+	_, err = s.Hold(t.Context(), r)
+	assert.ErrorIs(t, err, ErrAgentWindow)
+	hold(t, s, request(run, 0, 1, 1)) // people are not held back
+
+	_, err = db.Exec(t.Context(), `UPDATE runs SET opens_at = now() - interval '30 minutes' WHERE id = $1`, run)
+	require.NoError(t, err)
+	hold(t, s, r)
+}
+
+func TestOneAddressCannotLockUpATrain(t *testing.T) {
+	s := newStore(t, func(r *Rules) {
+		r.PayWindow, r.SettleGrace = 0, 300*time.Millisecond
+		r.MaxUnpaidPerClient, r.MaxExpiredPerClient = 2, 2
+	})
+	run := newRun(t, s)
+	from := func(client string) HoldRequest {
+		r := request(run, 0, 1, 1)
+		r.Client = []byte(client)
+		return r
+	}
+	hold(t, s, from("a"))
+	hold(t, s, from("a"))
+	_, err := s.Hold(t.Context(), from("a"))
+	assert.ErrorIs(t, err, ErrTooManyHolds)
+	hold(t, s, from("b"))
+
+	time.Sleep(350 * time.Millisecond)
+	_, err = s.ExpireDue(t.Context())
+	require.NoError(t, err)
+	_, err = s.Hold(t.Context(), from("a"))
+	assert.ErrorIs(t, err, ErrTooManyHolds, "two holds expired, so this address waits")
+	hold(t, s, from("b"))
+}
+
+func TestPoolIsWarmAndLeavesNothingBehind(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.EnsureDemoRuns(t.Context())) // the demo train exists
+	pool, err := OpenPool(t.Context(), os.Getenv("TEST_DATABASE_URL"), 3)
+	require.NoError(t, err)
+	defer pool.Close()
+	assert.EqualValues(t, 3, pool.Stat().TotalConns())
+	var left int
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM users WHERE display_name = 'Warm'`).Scan(&left))
+	assert.Zero(t, left)
+	var plans int
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_prepared_statements WHERE generic_plans > 0`).Scan(&plans))
+	assert.NotZero(t, plans, "the connection has reusable plans")
+}
+
 // The schema refuses each kind of bad data with no help from Go.
 func TestDatabaseRefusesBadRows(t *testing.T) {
 	s := newStore(t)
@@ -516,7 +581,7 @@ func TestAuditSeesDamageWhenTheGuardsAreOff(t *testing.T) {
 		args []any
 	}{
 		{`INSERT INTO bookings (id, run_id, leg_count, user_id, legs, party_size, status, fare_paise, pay_by, hold_expires_at, idempotency_key, request_hash)
-		  SELECT $2, run_id, leg_count, gen_random_uuid(), legs, 1, 'booked', 1, now(), now(), 'x', '' FROM bookings WHERE run_id = $1`, []any{run, second}},
+		  SELECT $2, run_id, leg_count, $3, legs, 1, 'booked', 1, now(), now(), 'x', '' FROM bookings WHERE run_id = $1`, []any{run, second, newUser("person")}},
 		{`INSERT INTO passengers (id, booking_id, name, age, gender) VALUES ($1, $2, 'Second', 30, 'X')`, []any{passenger, second}},
 		{`INSERT INTO allocations (run_id, booking_id, passenger_id, berth_id, legs)
 		  SELECT run_id, $2, $3, berth_id, legs FROM allocations WHERE run_id = $1`, []any{run, second, passenger}},

@@ -24,6 +24,8 @@ var (
 	ErrAlreadyBooked = errors.New("user already has an active booking on this run")
 	ErrKeyReused     = errors.New("idempotency key was used for a different request")
 	ErrNoBerths      = errors.New("no berths for this journey")
+	ErrAgentWindow   = errors.New("agents cannot book yet")
+	ErrTooManyHolds  = errors.New("too many unpaid holds from this address")
 	// ErrFragmented is ErrNoBerths when every leg has room, but on different berths.
 	ErrFragmented = fmt.Errorf("%w: free legs are on different berths", ErrNoBerths)
 )
@@ -55,6 +57,7 @@ type Booking struct {
 	PayBy         time.Time
 	HoldExpiresAt time.Time
 	Berths        []string // empty once the booking has ended
+	PNR           string   // empty until the booking is paid for
 }
 
 // Change is one public line in a run's history. It never identifies a person.
@@ -89,51 +92,56 @@ func (r lockedRun) open() bool {
 	return !r.charted && !r.now.Before(r.opensAt) && r.now.Before(r.closesAt)
 }
 
-// change locks the run and calls fn, which reads what it needs and queues its
+// change runs changeIn in a transaction of its own.
+func (s *Store) change(ctx context.Context, runID uuid.UUID, fn changeFunc) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error { return changeIn(ctx, tx, runID, fn) })
+}
+
+type changeFunc func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error)
+
+// changeIn locks the run and calls fn, which reads what it needs and queues its
 // writes. The writes and the run's next revision are then saved in the same
 // transaction. If fn returns no changes, nothing is written.
 //
 // Statements travel in batches because everyone else on this run waits while
 // the lock is held, and each round trip would add to that wait.
-func (s *Store) change(ctx context.Context, runID uuid.UUID, fn func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error)) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		run := lockedRun{id: runID}
-		lock := &pgx.Batch{}
-		lock.Queue(`
+func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, fn changeFunc) error {
+	run := lockedRun{id: runID}
+	lock := &pgx.Batch{}
+	lock.Queue(`
 			SELECT train_id, class, leg_count, opens_at, closes_at, charted_at IS NOT NULL
 			FROM runs WHERE id = $1 FOR UPDATE`, runID).QueryRow(func(row pgx.Row) error {
-			return row.Scan(&run.trainID, &run.class, &run.legCount, &run.opensAt, &run.closesAt, &run.charted)
-		})
-		// A separate statement, so it runs once the lock is granted. now() is
-		// fixed when the transaction starts, which may be long before that.
-		lock.Queue(`SELECT clock_timestamp()`).QueryRow(func(row pgx.Row) error { return row.Scan(&run.now) })
-		if err := tx.SendBatch(ctx, lock).Close(); errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		} else if err != nil {
-			return fmt.Errorf("lock run: %w", err)
-		}
+		return row.Scan(&run.trainID, &run.class, &run.legCount, &run.opensAt, &run.closesAt, &run.charted)
+	})
+	// A separate statement, so it runs once the lock is granted. now() is
+	// fixed when the transaction starts, which may be long before that.
+	lock.Queue(`SELECT clock_timestamp()`).QueryRow(func(row pgx.Row) error { return row.Scan(&run.now) })
+	if err := tx.SendBatch(ctx, lock).Close(); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return fmt.Errorf("lock run: %w", err)
+	}
 
-		writes := &pgx.Batch{}
-		changes, err := fn(tx, run, writes)
-		if err != nil || len(changes) == 0 {
-			return err
-		}
-		payload, err := json.Marshal(changes)
-		if err != nil {
-			return fmt.Errorf("encode changes: %w", err)
-		}
-		writes.Queue(`
+	writes := &pgx.Batch{}
+	changes, err := fn(tx, run, writes)
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+	payload, err := json.Marshal(changes)
+	if err != nil {
+		return fmt.Errorf("encode changes: %w", err)
+	}
+	writes.Queue(`
 			WITH r AS (UPDATE runs SET revision = revision + 1 WHERE id = $1 RETURNING id, revision)
 			INSERT INTO run_events (run_id, revision, changes) SELECT id, revision, $2 FROM r`, runID, payload)
-		if err := tx.SendBatch(ctx, writes).Close(); err != nil {
-			return fmt.Errorf("save changes: %w", err)
-		}
-		return nil
-	})
+	if err := tx.SendBatch(ctx, writes).Close(); err != nil {
+		return fmt.Errorf("save changes: %w", err)
+	}
+	return nil
 }
 
 const bookingColumns = `
-	k.id, k.run_id, k.user_id, lower(k.legs), upper(k.legs), k.status, k.fare_paise, k.pay_by, k.hold_expires_at,
+	k.id, k.run_id, k.user_id, lower(k.legs), upper(k.legs), k.status, k.fare_paise, k.pay_by, k.hold_expires_at, coalesce(k.pnr, ''),
 	       ARRAY(SELECT b.coach || '-' || b.number FROM allocations a JOIN berths b ON b.id = a.berth_id
 	             WHERE a.booking_id = k.id AND a.active ORDER BY b.coach, b.number)`
 
@@ -141,7 +149,7 @@ const selectBooking = `SELECT ` + bookingColumns + ` FROM bookings k `
 
 func scanBooking(row pgx.Row, extra ...any) (Booking, error) {
 	var b Booking
-	dest := append([]any{&b.ID, &b.RunID, &b.UserID, &b.From, &b.To, &b.Status, &b.FarePaise, &b.PayBy, &b.HoldExpiresAt, &b.Berths}, extra...)
+	dest := append([]any{&b.ID, &b.RunID, &b.UserID, &b.From, &b.To, &b.Status, &b.FarePaise, &b.PayBy, &b.HoldExpiresAt, &b.PNR, &b.Berths}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, ErrNotFound

@@ -405,3 +405,27 @@ Options: (A) a job that updates a status column; (B) work it out from the run's 
 Decision: B, using the database clock read after the lock is granted.
 Why: a late job cannot open a sale late, and a request that waited past closing time is refused.
 Consequences: only charting is stored, because it is an action and not a time.
+
+## D-067: The rail API is its own server
+Date: 2026-12-24 · Phase: 12 · Status: accepted
+Context: the old server lets anyone sign in by typing a name, serves metrics publicly and cannot start without Redis.
+Options: (A) add rail routes to `cmd/server`; (B) a separate `cmd/api`.
+Decision: B, with its own session key derived from its own secret.
+Why: the new server cannot inherit an old defect, and phase 14 can delete the old one whole.
+Consequences: run one or the other on port 8080. Migrations are shared.
+
+## D-068: The queue line moves inside a Redis script
+Date: 2026-12-24 · Phase: 12 · Status: accepted
+Context: admission needs a fixed rate, fair places, and no loss if a process dies.
+Options: (A) a worker that pops people and issues tokens, as before; (B) a line over a sorted set that advances whenever someone asks for their position.
+Decision: B, using the Redis clock.
+Why: nobody is removed to be admitted, so no crash can lose them, and there is no worker to run.
+Consequences: if nobody asks for a while, the next call admits everyone who became due. The line cannot pass the last person waiting.
+
+## D-069: Request limits live in each process
+Date: 2026-12-24 · Phase: 12 · Status: accepted; changes `docs/RAIL.md` §14
+Context: limits kept in Redis failed every route when Redis failed, and needed a second implementation as a fallback.
+Options: (A) Redis with an in-process fallback; (B) in-process only.
+Decision: B. Limits that must hold across replicas are elsewhere: unpaid holds in Postgres, code attempts in Redis.
+Why: one simple implementation that works in both cases.
+Consequences: with N replicas a caller gets up to N times the limit.

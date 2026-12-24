@@ -16,13 +16,17 @@ func (s *Store) Release(ctx context.Context, id, userID uuid.UUID) (Booking, err
 	if err != nil {
 		return Booking{}, err
 	}
-	err = s.change(ctx, b.RunID, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
-		return endBookings(ctx, tx, writes, Released, `WHERE k.id = $1 AND k.status = 'held'`, id)
-	})
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error { return s.release(ctx, tx, b.RunID, id) })
 	if err != nil {
 		return Booking{}, err
 	}
 	return s.Get(ctx, id, userID)
+}
+
+func (s *Store) release(ctx context.Context, tx pgx.Tx, runID, id uuid.UUID) error {
+	return changeIn(ctx, tx, runID, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
+		return endBookings(ctx, tx, writes, Released, `WHERE k.id = $1 AND k.status = 'held'`, id)
+	})
 }
 
 // ExpireDue ends every hold whose deadline has passed and returns how many it

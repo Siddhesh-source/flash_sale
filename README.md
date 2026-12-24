@@ -58,6 +58,20 @@ make run                 # API on http://localhost:8080 (run from the repo root)
 
 `GET /healthz` returns `503` while startup reconciliation runs, then `200`.
 
+### Try the railway engine
+
+This is a separate server for the new engine. It sells berths on a fictional train, leg by leg.
+
+```bash
+make infra-up
+export DATABASE_URL='postgres://user:pass@localhost:5432/flashsale?sslmode=disable'
+export SESSION_SECRET=$(openssl rand -hex 32)
+make run-rail            # page and API on http://localhost:8080
+make rush                # 1,000 simulated clients; fails if a berth is sold twice
+```
+
+Open the page, join the queue, enter the simulated code and hold a berth. The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.0.1:9091`, not on the public port.
+
 ### Create, reserve and confirm with curl
 
 Create a sale whose window is open, activate it, reserve one unit, then confirm the returned reservation:
@@ -162,7 +176,7 @@ docs/            plan, progress, decisions, blog drafts
 
 ## Documentation
 
-- [`docs/RAIL.md`](docs/RAIL.md): scope for the railway booking engine. The engine core is in `internal/booking`; it has no HTTP API yet. Try it with `make rush`
+- [`docs/RAIL.md`](docs/RAIL.md): scope for the railway booking engine. It can hold and release berths; payments come next. See [Try the railway engine](#try-the-railway-engine)
 - [`docs/OVERHAUL.md`](docs/OVERHAUL.md): audit, design, proof plan, benchmarks, phases
 - [`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md): where it stands and why
 - [`docs/BLOG.md`](docs/BLOG.md): the write-ups this project produces

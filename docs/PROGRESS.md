@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 12: Identity, waiting room and booking API** (next, not started). Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
+Current phase: **Phase 13: Payments and the passenger path** (next, not started). Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -15,8 +15,8 @@ Current phase: **Phase 12: Identity, waiting room and booking API** (next, not s
 | 8 | Reliability add-ons | Done (2026-12-17) | Adaptive AIMD reserve shedding, hosted 2x overload comparison, and a measured no-sharding hot-key decision |
 | 9 | Fairness and abuse add-ons | Done (2026-12-17) | Signed waiting-room admission, PoW challenges, account/IP velocity limits, k6 fairness scenario, and hosted human/bot measurement |
 | 10 | Control room, deploy and polish | Closed early (2026-12-24) | Storefront and admin shell shipped; stampede and chaos panels were not built and move to phase 15 |
-| 11 | Engine core: schema, run lock, allocation | Done (2026-12-24) | `internal/booking`, `cmd/rush`; Redis copy measured as unnecessary. Not yet run under `-race`, which needs CI |
-| 12 | Identity, waiting room, booking API, read-only grid | Not started | |
+| 11 | Engine core: schema, run lock, allocation | Done (2026-12-24) | `internal/booking`, `cmd/rush`; Redis copy measured as unnecessary. Passed CI with `-race` |
+| 12 | Identity, waiting room, booking API, read-only grid | Done (2026-12-24) | `cmd/api`, `internal/railapi`, `internal/waitingroom`, `internal/identity`, `api/rail.yaml` |
 | 13 | Payments and the passenger path | Not started | First full demo; needs test keys from the owner |
 | 14 | Waitlist, cancellation, charting, notifications | Not started | Old engine removed here |
 | 15 | Live events and the rush screen | Not started | |
@@ -50,8 +50,12 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
+- Automated browser tests for every passenger state (`docs/RAIL.md` §4.2), once the payment states exist.
+- Phase 14 removes `internal/admission` tokens, but `cmd/api` still uses its proof-of-work functions: keep those.
+
 ## Log
 
+- **2026-12-24, phase 12:** Added `cmd/api`, a separate server for the rail engine that starts without Redis. Guest accounts with one-time recovery codes, operator sign-in, simulated one-time code, waiting room, booking API with stable error codes, and a page with the live chart. Tests cover defects R1, R2 and R6 to R10 through the real router, and the queue draw is checked with 2,000 people. The page was walked by hand in a browser: every state, refreshes, 320px, a full chart, an expired hold and Redis stopping mid-session. There are no automated browser tests yet. Locally Redis was a stand-in (miniredis); CI uses the real one.
 - **2026-12-24, phase 11:** Built `internal/booking`: hold, release and expire under one lock per run, best-fit berths, server-side fares, gap-free `run_events`, and an audit that ignores the `active` flag. The schema refuses eleven kinds of bad row through direct SQL. Tests cover contention, retries, exact deadlines, lock waits and event replay; two of them fail when the run lock is removed. Added `cmd/rush` and `make rush`. Moved Compose, benchmarks and proof containers to Postgres 18, and put a lock around migrations. Two surprises: cold connections planned queries while holding the lock (hold P99 837 ms cold, 8 to 13 ms warm), and PL/pgSQL ends an `IF` at the first `THEN`, even one inside a `CASE`.
 - **2026-12-24, rail scope finalised:** Three independent reviews raised 47 findings, with overlap. Version 2 of `docs/RAIL.md` moves all allocation into Postgres behind one lock per run, reduces Redis to a read-only copy, adds a comparison with the payment provider, and reorders the phases so each can be shown. Local PostgreSQL 18 probes guided the locking choice. The defect list is now R1 to R12. No application code changed.
 - **2026-12-24, rail scope (first version):** Wrote `docs/RAIL.md`, the production scope for a Tatkal booking engine with leg-based berths, Razorpay Test Mode, waitlist and charting. Probed the overlap constraint on local PostgreSQL 18. Code reading found nine defects (R1 to R9), including self-service admin access and payments lost on a crash. No application code changed.

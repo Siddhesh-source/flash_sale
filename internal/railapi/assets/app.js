@@ -1,0 +1,480 @@
+// The page shows one state at a time, always taken from the server. Only the
+// session, the journey form and an unanswered booking attempt are kept here.
+
+const $ = (id) => document.getElementById(id);
+const panel = $("panel");
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
+    else if (name in el && name !== "list") el[name] = value;
+    else el.setAttribute(name, value);
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== undefined));
+  return el;
+}
+
+const saved = {
+  get: (key, fallback) => JSON.parse(localStorage.getItem(`rail:${key}`) ?? "null") ?? fallback,
+  set: (key, value) => localStorage.setItem(`rail:${key}`, JSON.stringify(value)),
+  drop: (key) => localStorage.removeItem(`rail:${key}`),
+};
+
+let account = saved.get("account", null);
+let journey = saved.get("journey", { from: 0, to: 6, passengers: [{ name: "", age: "", gender: "" }] });
+let runs = [];
+let run = null; // the run on screen
+let view = {}; // what the panel shows
+let shown = ""; // identifies the panel already drawn
+let notice = ""; // an error to show once in the panel
+let clockOffset = 0; // server clock minus ours
+let busy = false;
+
+const now = () => Date.now() + clockOffset;
+const rupees = (paise) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
+const time = (at) => new Intl.DateTimeFormat("en-IN", { timeStyle: "medium", timeZone: "Asia/Kolkata", hour12: false }).format(new Date(at));
+const day = (date) => new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date));
+const station = (position) => run.stations[position].name;
+const clock = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const two = (n) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+};
+
+class Problem extends Error {
+  constructor(code, detail) {
+    super(detail);
+    this.code = code;
+  }
+}
+
+async function call(path, { method = "GET", body, headers = {} } = {}) {
+  if (account) headers.Authorization = `Bearer ${account.token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  let res;
+  try {
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+  } catch {
+    throw new Problem("offline", "We could not reach the server. Your booking, if any, is safe.");
+  }
+  const date = Date.parse(res.headers.get("Date"));
+  if (date) clockOffset = Math.abs(date - Date.now()) > 2000 ? date - Date.now() : 0;
+  const reply = res.status === 204 ? null : await res.json().catch(() => null);
+  if (res.ok) return reply;
+  if (res.status === 401 && account && path.startsWith("/api/")) {
+    signOut();
+    throw new Problem("unauthorized", "Your session ended. Use your recovery code below to get back in.");
+  }
+  throw new Problem(reply?.code ?? "internal", reply?.detail ?? "Something went wrong. Try again.");
+}
+
+function signIn(reply) {
+  account = reply;
+  saved.set("account", account);
+  drawAccount();
+}
+
+function signOut() {
+  account = null;
+  saved.drop("account");
+  drawAccount();
+}
+
+// Finds a string whose hash, with the challenge, starts with enough zero bits.
+async function solve({ text, bits }) {
+  const encode = new TextEncoder();
+  for (let n = 0; ; n++) {
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encode.encode(`${text}:${n}`)));
+    let zeros = 0;
+    for (const byte of hash) {
+      zeros += byte ? Math.clz32(byte) - 24 : 8;
+      if (byte) break;
+    }
+    if (zeros >= bits) return String(n);
+  }
+}
+
+// --- Actions ---
+
+async function act(fn) {
+  if (busy) return;
+  busy = true;
+  notice = "";
+  for (const b of panel.querySelectorAll("button")) b.disabled = true;
+  try {
+    await fn();
+  } catch (e) {
+    notice = e.message;
+    if (!(e instanceof Problem)) console.error(e);
+  }
+  busy = false;
+  shown = "";
+  await refresh();
+}
+
+const joinQueue = () => act(async () => {
+  if (!account) signIn(await call("/auth/guest", { method: "POST", body: { display_name: "Guest" } }));
+  const at = `/api/runs/${run.id}/queue`;
+  const place = await call(at);
+  if (place.challenge) await call(at, { method: "POST", body: { proof: await solve(place.challenge) } });
+  saved.drop(`ended:${run.id}`);
+  if (!place.verified) await sendCode();
+});
+
+const sendCode = async () => saved.set(`code:${run.id}`, (await call(`/api/runs/${run.id}/otp`, { method: "POST" })).code);
+
+const checkCode = (code) => act(async () => {
+  try {
+    await call(`/api/runs/${run.id}/otp/verify`, { method: "POST", body: { code } });
+    saved.drop(`code:${run.id}`);
+  } catch (e) {
+    if (e.code === "code_expired") await sendCode();
+    throw e;
+  }
+});
+
+// The attempt is saved before it is sent. If the reply is lost, the same key
+// goes out again and the server answers with the same booking.
+const book = () => act(async () => {
+  const slot = `attempt:${run.id}`;
+  let attempt = saved.get(slot, null);
+  if (!attempt) {
+    const passengers = journey.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender }));
+    attempt = { key: crypto.randomUUID(), body: { from: journey.from, to: journey.to, passengers } };
+    saved.set(slot, attempt);
+  }
+  try {
+    await call(`/api/runs/${run.id}/bookings`, { method: "POST", body: attempt.body, headers: { "Idempotency-Key": attempt.key } });
+    saved.drop(slot);
+  } catch (e) {
+    if (!["offline", "internal", "booking_paused", "rate_limited"].includes(e.code)) saved.drop(slot);
+    if (e.code === "no_berths") saved.set(`full:${run.id}`, `${journey.from}-${journey.to}`);
+    throw e;
+  }
+});
+
+const release = (id) => act(async () => {
+  await call(`/api/bookings/${id}/release`, { method: "POST" });
+});
+
+// --- Where are we? ---
+
+async function readView() {
+  if (account) {
+    const { bookings } = await call("/api/bookings");
+    const mine = bookings.filter((b) => b.run_id === run.id);
+    const live = mine.find((b) => b.status === "held" || b.status === "booked");
+    if (live) return { name: live.status, booking: live };
+    const last = mine[0];
+    const place = await call(`/api/runs/${run.id}/queue`);
+    if (last?.status === "expired" && ["absent", "lapsed"].includes(place.state) && saved.get(`ended:${run.id}`) !== last.id) {
+      return { name: "expired", booking: last };
+    }
+    if (last?.status === "expired" && place.state === "admitted" && saved.get(`ended:${run.id}`) !== last.id) {
+      return { name: "expired", booking: last, place };
+    }
+    if (place.state !== "absent") return { name: place.state, place };
+  }
+  return { name: Date.parse(run.closes_at) <= now() ? "closed" : "plan" };
+}
+
+let reading = 0;
+async function refresh() {
+  if (!run || busy) return;
+  const turn = ++reading;
+  let next;
+  try {
+    next = await readView();
+  } catch (e) {
+    next = { name: "trouble", message: e.message };
+  }
+  if (turn !== reading || busy) return; // a newer read or an action took over
+  view = next;
+  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.place?.verified, view.message, notice, saved.get(`code:${run.id}`, "")]);
+  if (id !== shown) {
+    shown = id;
+    drawPanel();
+  }
+  tick();
+  drawChart();
+}
+
+// --- Panel ---
+
+const main = (label, onclick, disabled = false) => h("button", { type: "button", className: "main", onclick, disabled }, label);
+const plain = (label, onclick) => h("button", { type: "button", className: "plain", onclick }, label);
+const trip = () => `${station(journey.from)} to ${station(journey.to)}`;
+
+const screens = {
+  plan: () => {
+    const opens = Date.parse(run.opens_at);
+    const early = opens > now();
+    return [
+      early ? `Opens at ${time(run.opens_at)}` : "Booking is open",
+      h("p", {}, early
+        ? "Join now if you like. Everyone who joins before opening gets a random place, so there is no need to be first."
+        : `${run.class === "3A" ? "Three-tier AC" : "Sleeper"}, leaving ${day(run.origin_date)}. Join the queue and book when it is your turn.`),
+      early ? h("p", { className: "clock", id: "clock" }) : null,
+      journeyForm("Join the queue", joinQueue),
+    ];
+  },
+  closed: () => ["Booking has closed", h("p", {}, "The chart is about to be prepared for this train.")],
+  waiting: () => [
+    `Opens at ${time(run.opens_at)}`,
+    h("p", {}, "You are in. Your place is drawn at random and shown at opening."),
+    h("p", { className: "clock", id: "clock" }),
+    ...codeStep(),
+  ],
+  queued: () => [
+    "You are in the queue",
+    h("p", { className: "clock", id: "ahead" }),
+    h("p", { className: "quiet" }, "people ahead of you, roughly. You can close this page; your place is kept."),
+    ...codeStep(),
+  ],
+  admitted: () => {
+    const full = saved.get(`full:${run.id}`) === `${journey.from}-${journey.to}`;
+    return [
+      full ? "No berths for this journey" : "Your turn",
+      h("p", { className: "clock", id: "clock" }),
+      h("p", { className: "quiet" }, full ? "left in your turn. A shorter journey or a smaller party may still fit." : "left to book."),
+      ...codeStep(),
+      full || !complete() ? journeyForm("Book", book, !view.place.verified) : [
+        h("p", {}, `${trip()}, ${journey.passengers.map((p) => p.name).join(", ")}`),
+        main("Book", book, !view.place.verified),
+        view.place.verified ? null : h("p", { className: "quiet" }, "Check your one-time code first."),
+      ],
+    ];
+  },
+  lapsed: () => [
+    "Your turn has passed",
+    h("p", {}, "Each turn lasts five minutes. Join again to get a new place at the back."),
+    journeyForm("Join again", joinQueue),
+  ],
+  held: () => [
+    "These berths are yours for now",
+    h("p", { className: "berths" }, view.booking.berths.join("  ")),
+    h("p", {}, `${station(view.booking.from)} to ${station(view.booking.to)}, ${rupees(view.booking.fare_paise)}. Held until ${time(view.booking.pay_by)}.`),
+    h("p", { className: "clock", id: "clock" }),
+    h("p", { className: "quiet" }, "Payment is not built yet, so this hold will run out. Nothing is charged."),
+    main("Release berths", () => release(view.booking.id)),
+  ],
+  booked: () => [
+    "Ticket confirmed",
+    h("p", { className: "berths" }, view.booking.berths.join("  ")),
+    h("p", {}, `PNR ${view.booking.pnr}`),
+  ],
+  expired: () => [
+    "Your hold ended",
+    h("p", {}, "The berths went back on sale. You were not charged."),
+    main("Start again", () => {
+      saved.set(`ended:${run.id}`, view.booking.id);
+      if (view.place) refresh();
+      else joinQueue();
+    }),
+  ],
+  trouble: () => [
+    "We are having trouble",
+    h("p", { className: "error" }, view.message),
+    main("Try again", () => { shown = ""; refresh(); }),
+  ],
+};
+
+function drawPanel() {
+  const [headline, ...body] = screens[view.name]();
+  const focused = panel.contains(document.activeElement);
+  panel.replaceChildren(h("h1", {}, headline), ...body.flat().filter(Boolean));
+  if (notice) panel.querySelector("h1").after(h("p", { className: "error", role: "alert" }, notice));
+  if (focused) panel.focus({ preventScroll: true });
+  announce(headline);
+}
+
+function codeStep() {
+  if (view.place.verified) return [h("p", { className: "quiet" }, "One-time code checked.")];
+  const code = saved.get(`code:${run.id}`, "");
+  const input = h("input", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, required: true, name: "code" });
+  return [
+    h("form", { onsubmit: (e) => { e.preventDefault(); checkCode(input.value.trim()); } },
+      h("p", {}, code ? `Simulated message: your code is ${code}.` : "Ask for a new code to go on."),
+      h("label", {}, "One-time code", input),
+      h("div", { className: "row" },
+        h("button", { className: "plain" }, "Check code"),
+        plain("Send a new code", () => act(sendCode)))),
+  ];
+}
+
+const complete = () => journey.passengers.every((p) => p.name.trim() && p.age !== "" && p.gender);
+
+function journeyForm(label, submit, disabled = false) {
+  const keep = () => { saved.set("journey", journey); saved.drop(`attempt:${run.id}`); };
+  const redraw = () => { keep(); shown = ""; drawPanel(); showFare(); };
+  const stops = (name, title) => h("label", {}, title,
+    h("select", { name, onchange: (e) => { journey[name] = Number(e.target.value); keep(); check(); showFare(); } },
+      run.stations.map((s) => h("option", { value: s.position, selected: s.position === journey[name] }, s.name))));
+  const to = stops("to", "To");
+  const check = () => to.querySelector("select").setCustomValidity(journey.to > journey.from ? "" : "Choose a station further along the line.");
+  const people = journey.passengers.map((p, i) => {
+    const field = (name, props) => h("input", { name: `${name}${i}`, value: p[name], required: true, oninput: (e) => { p[name] = e.target.value; keep(); }, ...props });
+    return h("fieldset", {},
+      h("legend", {}, `Passenger ${i + 1}`),
+      h("label", {}, "Name", field("name", { maxLength: 60, autocomplete: "off" })),
+      h("label", {}, "Age", field("age", { type: "number", min: 0, max: 125 })),
+      h("label", {}, "Gender", h("select", { required: true, onchange: (e) => { p.gender = e.target.value; keep(); } },
+        [["", "Choose"], ["F", "Female"], ["M", "Male"], ["X", "Other"]].map(([value, text]) => h("option", { value, selected: value === p.gender }, text)))));
+  });
+  check();
+  showFare();
+  return h("form", { onsubmit: (e) => { e.preventDefault(); saved.drop(`full:${run.id}`); submit(); } },
+    h("div", { className: "journey" }, stops("from", "From"), to),
+    people,
+    h("div", { className: "row" },
+      journey.passengers.length < 4 ? plain("Add a passenger", () => { journey.passengers.push({ name: "", age: "", gender: "" }); redraw(); }) : null,
+      journey.passengers.length > 1 ? plain("Remove the last one", () => { journey.passengers.pop(); redraw(); }) : null),
+    h("p", { id: "fare", className: "quiet" }),
+    h("button", { className: "main", disabled }, label),
+    disabled ? h("p", { className: "quiet" }, "Check your one-time code first.") : null);
+}
+
+async function showFare() {
+  const { from, to } = journey;
+  let text = "";
+  if (to > from) {
+    try {
+      const a = await call(`/api/runs/${run.id}/availability?from=${from}&to=${to}`);
+      text = `${a.free_berths} berths free right now. ${rupees(a.fare_paise * journey.passengers.length)} in all.`;
+    } catch {
+      text = "Fare not available right now.";
+    }
+  }
+  if ($("fare") && from === journey.from && to === journey.to) $("fare").textContent = text;
+}
+
+// --- Clock ---
+
+const deadline = () => ({
+  plan: run.opens_at, waiting: run.opens_at, admitted: view.place?.expires_at, held: view.booking?.pay_by,
+})[view.name];
+
+let lastLeft = Infinity;
+function tick() {
+  if (view.name === "queued" && $("ahead")) $("ahead").textContent = view.place.ahead.toLocaleString("en-IN");
+  const el = $("clock");
+  if (!el || !deadline()) return;
+  const left = Date.parse(deadline()) - now();
+  el.textContent = clock(left);
+  const urgent = view.name === "held" || view.name === "admitted";
+  el.classList.toggle("late", urgent && left < 60_000);
+  if (urgent) {
+    for (const [ms, words] of [[300_000, "5 minutes left"], [120_000, "2 minutes left"], [30_000, "30 seconds left"]]) {
+      if (lastLeft > ms && left <= ms && left > ms - 5000) announce(words);
+    }
+  }
+  if (lastLeft > 0 && left <= 0) refresh();
+  lastLeft = left;
+}
+
+function announce(text) {
+  $("announce").textContent = text;
+}
+
+// --- Chart ---
+
+let revision = "";
+async function drawChart() {
+  const id = run.id;
+  let snap;
+  try {
+    snap = await call(`/api/runs/${id}/snapshot`);
+  } catch {
+    return; // the panel reports trouble; the last chart stays
+  }
+  const mine = new Set(view.booking && ["held", "booked"].includes(view.booking.status) ? view.booking.berths : []);
+  const next = `${id}:${snap.revision}:${[...mine]}`;
+  if (id !== run.id || next === revision) return;
+  revision = next;
+  const legs = run.stations.length - 1;
+  const stops = h("div", { className: "line stops", ariaHidden: "true" }, h("span"), h("span"),
+    h("div", { className: "track" }, run.stations.map((s) => h("span", { className: `at${s.position}` }, s.code))));
+  stops.querySelectorAll(".track span").forEach((el, i) => { el.style.left = `${(i / legs) * 100}%`; });
+  $("grid").replaceChildren(stops, ...snap.berths.map((b) => {
+    const parts = b.taken.map((t) => {
+      const own = mine.has(b.berth) && t.from === view.booking.from && t.to === view.booking.to;
+      const el = h("i", { className: `part ${t.status}${own ? " yours" : ""}` });
+      el.style.left = `${(t.from / legs) * 100}%`;
+      el.style.width = `${((t.to - t.from) / legs) * 100}%`;
+      return el;
+    });
+    const words = b.taken.map((t) => `${t.status} ${station(t.from)} to ${station(t.to)}`).join(", ") || "free";
+    const bay = Math.floor((Number(b.berth.split("-")[1]) - 1) / 8);
+    return h("div", { className: bay % 2 ? "line band" : "line" },
+      h("span", {}, b.berth), h("span", { className: "kind", ariaHidden: "true" }, b.kind),
+      h("div", { className: "track", role: "img", ariaLabel: words }, parts));
+  }));
+}
+
+// --- Frame ---
+
+function drawRuns() {
+  $("runs").replaceChildren(...runs.map((r) => h("button", {
+    type: "button", ariaPressed: String(r.id === run?.id), onclick: () => choose(r),
+  }, r.class === "3A" ? "3A" : "Sleeper")));
+}
+
+function choose(r) {
+  run = r;
+  notice = "";
+  shown = "";
+  lastLeft = Infinity;
+  history.replaceState(null, "", `?run=${r.id}`);
+  drawRuns();
+  refresh();
+}
+
+function drawAccount() {
+  if (account) {
+    $("account").replaceChildren(h("p", {}, "Your recovery code is ", h("code", {}, account.recovery_code),
+      ". Keep it to open this booking on another device. It works once."));
+    return;
+  }
+  const code = h("input", { name: "recovery", required: true, autocomplete: "off" });
+  const problem = h("p", { className: "error", role: "alert", hidden: true });
+  $("account").replaceChildren(h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        signIn(await call("/auth/recover", { method: "POST", body: { recovery_code: code.value } }));
+        shown = "";
+        refresh();
+      } catch (err) {
+        problem.textContent = err.message;
+        problem.hidden = false;
+      }
+    },
+  }, h("label", {}, "Booked on another device? Enter your recovery code", code), h("button", { className: "plain" }, "Open my booking"), problem));
+}
+
+async function start() {
+  drawAccount();
+  try {
+    const wanted = new URLSearchParams(location.search).get("run");
+    // One tab per class: the run in the link, else the first that is open.
+    const all = (await call("/api/runs")).runs;
+    if (wanted && !all.some((r) => r.id === wanted)) {
+      const linked = await call(`/api/runs/${wanted}`).catch(() => null);
+      if (linked) all.unshift(linked);
+    }
+    const pick = (cls) => all.find((r) => r.class === cls && r.id === wanted) ?? all.findLast((r) => r.class === cls && r.status === "open") ?? all.find((r) => r.class === cls);
+    runs = ["3A", "SL"].map(pick).filter(Boolean);
+    if (!runs.length) {
+      panel.replaceChildren(h("h1", {}, "No trains right now"), h("p", {}, "Check back in a minute."));
+      return;
+    }
+    choose(runs.find((r) => r.id === wanted) ?? runs[0]);
+  } catch (e) {
+    panel.replaceChildren(h("h1", {}, "We are having trouble"), h("p", { className: "error" }, e.message), main("Try again", start));
+  }
+}
+
+setInterval(tick, 1000);
+setInterval(refresh, 2500);
+start();

@@ -18,8 +18,8 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
 	"github.com/Siddhesh-source/flash-sale/migrations"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {
@@ -49,26 +49,20 @@ func run(clients int, over time.Duration, coaches int, release float64, conns in
 	if clients < 1 || conns < 1 {
 		return errors.New("clients and conns must be at least 1")
 	}
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
+	if err := migrations.UpURL(ctx, url); err != nil {
 		return err
 	}
-	cfg.MaxConns = int32(conns)
-	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	db, err := booking.OpenPool(ctx, url, conns)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	sqlDB := stdlib.OpenDBFromPool(db)
-	defer sqlDB.Close()
-	if err := migrations.Up(ctx, sqlDB); err != nil {
+	users, err := simulatedUsers(ctx, db, clients)
+	if err != nil {
 		return err
 	}
 
 	store := booking.New(db, booking.DefaultRules())
-	if err := warmUp(ctx, store, conns); err != nil {
-		return fmt.Errorf("warm up: %w", err)
-	}
 	runID, err := openRun(ctx, store, coaches)
 	if err != nil {
 		return err
@@ -84,7 +78,7 @@ func run(clients int, over time.Duration, coaches int, release float64, conns in
 			// spent waiting for a free connection is included.
 			arrival := start.Add(time.Duration(float64(over) * float64(i) / float64(clients)))
 			time.Sleep(time.Until(arrival))
-			req := randomRequest(runID)
+			req := randomRequest(runID, users[i])
 			b, err := store.Hold(ctx, req)
 			outcomes[i] = outcome{time.Since(arrival), err}
 			if err == nil && rand.Float64() < release {
@@ -143,35 +137,21 @@ func openRun(ctx context.Context, store *booking.Store, coaches int) (uuid.UUID,
 	})
 }
 
-// warmUp makes every connection plan the engine's queries before the crowd
-// arrives. A cold connection plans them while it holds the run lock, which
-// makes everyone else wait. Each connection gets a run of its own, so all of
-// them are busy at once and none is reused while another stays cold.
-func warmUp(ctx context.Context, store *booking.Store, conns int) error {
-	errs := make([]error, conns)
-	var wg sync.WaitGroup
-	for i := range conns {
-		wg.Go(func() {
-			runID, err := openRun(ctx, store, 1)
-			// Postgres settles on a reusable plan after five executions.
-			for n := 0; n < 10 && err == nil; n++ {
-				req := randomRequest(runID)
-				var b booking.Booking
-				if b, err = store.Hold(ctx, req); err == nil {
-					_, err = store.Release(ctx, b.ID, req.UserID)
-				}
-			}
-			errs[i] = err
-		})
+func simulatedUsers(ctx context.Context, db *pgxpool.Pool, n int) ([]uuid.UUID, error) {
+	rows, err := db.Query(ctx, `
+		INSERT INTO users (id, display_name, recovery_hash)
+		SELECT gen_random_uuid(), 'Simulated', sha256(gen_random_uuid()::text::bytea)
+		FROM generate_series(1, $1::int) RETURNING id`, n)
+	if err != nil {
+		return nil, fmt.Errorf("create users: %w", err)
 	}
-	wg.Wait()
-	return errors.Join(errs...)
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
-func randomRequest(runID uuid.UUID) booking.HoldRequest {
+func randomRequest(runID, userID uuid.UUID) booking.HoldRequest {
 	from := rand.IntN(6)
 	req := booking.HoldRequest{
-		RunID: runID, UserID: uuid.New(), IdempotencyKey: uuid.NewString(),
+		RunID: runID, UserID: userID, IdempotencyKey: uuid.NewString(),
 		From: from, To: from + 1 + rand.IntN(6-from),
 	}
 	for range 1 + rand.IntN(4) {

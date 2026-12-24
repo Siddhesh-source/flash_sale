@@ -90,3 +90,5 @@ One run of 72 berths and 6 legs, random journeys, parties of 1 to 4, one hold pe
 At 1,000/s the engine answered 632 requests/s and fell behind. The waiting room exists to prevent that load.
 
 With cold connections, two runs at 100/s had a hold P99 of about 840 ms.
+
+**After accounts and client limits were added** (same day, same laptop, 1 run at 100/s): 108 held, hold P50 3.1 ms and P99 5.0 ms, refusal P99 2.5 ms, 0 failed, 0 double-sold. This still measures the engine alone, not the HTTP API.

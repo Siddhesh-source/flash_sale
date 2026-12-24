@@ -1,4 +1,65 @@
-# Flagship Events UI
+# Rail booking UI
+
+Source of truth for the pages served by `cmd/api`. The second half of this file
+describes the old events storefront, which goes away with the old engine.
+
+## Idea
+
+Indian trains used to carry a printed reservation chart pasted beside the coach
+door: wide computer paper with pale green bands, one line per berth. The page is
+that chart, filling in live. It suits the product, because the chart is where the
+promise shows: **one line, two passengers, never on the same stretch.**
+
+Everything around the chart stays quiet.
+
+## Layout
+
+```text
+┌ Demo Express  [3A] [Sleeper]            Fictional train. No real tickets. ┐
+├──────────────────────────────┬──────────────────────────────────────────┤
+│ JOURNEY PANEL                │ CHART            BCT ST BRC RTM KOTA MTJ NDLS
+│ One headline: where you are. │ B1-1  LB         ███████▒▒▒▒▒▒░░░░░░     │
+│ One sentence: what it means. │ B1-2  MB         ░░░░░░░░░░░░░░░░░░░     │
+│ One main action.             │ █ booked  ▒ held  □ free  ▣ yours        │
+└──────────────────────────────┴──────────────────────────────────────────┘
+```
+
+Below 900px the chart follows the panel. At 320px it keeps its columns and
+shortens the station codes' spacing; nothing scrolls sideways.
+
+## Tokens
+
+| Token | Value | Use |
+|---|---|---|
+| `--ink` | `#14212b` | Text, booked berths |
+| `--ink-soft` | `#4a5a66` | Supporting text (6.9:1 on paper) |
+| `--paper` | `#fbfcfa` | Page |
+| `--band` | `#e3efe4` | Every second bay of eight berths |
+| `--rule` | `#b9c7bd` | Lines and field borders |
+| `--signal` | `#b3261e` | Deadlines and errors only |
+| `--go` | `#0b6b43` | Main action, your berths, focus |
+
+- **Type:** system fonts only, so nothing loads from another site. Headlines use
+  Bahnschrift or DIN Alternate, the family railway signs come from. Berths, codes
+  and clocks use a monospaced face, because they line up on the chart.
+- **Shape:** square corners, one-pixel rules, no shadows.
+- **Motion:** none, except that the clock changes.
+
+## Rules
+
+- The panel shows exactly one state from `docs/RAIL.md` §4.2, taken from the
+  server. Refreshing gives the same screen.
+- State is never colour alone: booked is solid, held is striped, free is empty,
+  yours has an outline and a label. Each line also has a text description.
+- The headline is announced when it changes. The countdown is announced at 5 min,
+  2 min and 30 s only.
+- A disabled action says why. An error says what to do next.
+- Simulated things say so where they appear: the one-time code, the train, and
+  that payment is not built yet.
+
+---
+
+# Old storefront: Flagship Events UI
 
 Status: foundation draft, ready for design review
 

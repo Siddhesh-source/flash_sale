@@ -7,12 +7,23 @@ import (
 	"embed"
 	"fmt"
 
+	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" driver
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 )
 
 //go:embed *.sql
 var files embed.FS
+
+// UpURL connects just long enough to apply every pending migration.
+func UpURL(ctx context.Context, url string) error {
+	db, err := sql.Open("pgx", url)
+	if err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
+	defer db.Close()
+	return Up(ctx, db)
+}
 
 // Up applies every pending migration. It is safe to run on every start, and
 // from several processes at once: a Postgres advisory lock lets one through.

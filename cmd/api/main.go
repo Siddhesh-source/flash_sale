@@ -1,0 +1,120 @@
+// Command api serves the berth booking API and its web page.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/identity"
+	"github.com/Siddhesh-source/flash-sale/internal/railapi"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/Siddhesh-source/flash-sale/migrations"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redis/go-redis/v9"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+
+	if err := migrations.UpURL(ctx, cfg.databaseURL); err != nil {
+		return err
+	}
+	db, err := booking.OpenPool(ctx, cfg.databaseURL, cfg.databaseConns)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	store := booking.New(db, booking.DefaultRules())
+	if err := store.EnsureDemoRuns(ctx); err != nil {
+		return err
+	}
+
+	// The client connects when first used, so the API starts without Redis.
+	// Short timeouts let a request fail quickly while Redis is away.
+	redisOptions, err := redis.ParseURL(cfg.redisURL)
+	if err != nil {
+		return fmt.Errorf("REDIS_URL: %w", err)
+	}
+	redisOptions.DialTimeout = 500 * time.Millisecond
+	redisOptions.ReadTimeout = 500 * time.Millisecond
+	redisOptions.WriteTimeout = 500 * time.Millisecond
+	redisOptions.MaxRetries = 1
+	rdb := redis.NewClient(redisOptions)
+	defer rdb.Close()
+
+	go every(ctx, time.Second, "expire holds", func(ctx context.Context) error {
+		_, err := store.ExpireDue(ctx)
+		return err
+	})
+	go every(ctx, time.Minute, "keep demo runs open", store.EnsureDemoRuns)
+
+	api := railapi.New(store, identity.NewUsers(db), waitingroom.New(rdb, cfg.admissionRate, 5*time.Minute), db.Ping, cfg.api)
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("GET /metrics", promhttp.Handler())
+	return serve(ctx,
+		&http.Server{Addr: cfg.addr, Handler: api.Router()},
+		&http.Server{Addr: cfg.metricsAddr, Handler: metricsMux},
+	)
+}
+
+// every runs fn on a timer until ctx ends. A failure is logged and retried.
+func every(ctx context.Context, interval time.Duration, name string, fn func(context.Context) error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := fn(ctx); err != nil && ctx.Err() == nil {
+				slog.Error(name, "error", err)
+			}
+		}
+	}
+}
+
+// serve runs the servers until ctx ends or one fails, then stops them all.
+func serve(ctx context.Context, servers ...*http.Server) error {
+	failed := make(chan error, len(servers))
+	for _, s := range servers {
+		s.ReadTimeout, s.WriteTimeout, s.IdleTimeout = 10*time.Second, 15*time.Second, time.Minute
+		go func() {
+			slog.Info("listening", "addr", s.Addr)
+			if err := s.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				failed <- err
+			}
+		}()
+	}
+	var result error
+	select {
+	case result = <-failed:
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, s := range servers {
+		result = errors.Join(result, s.Shutdown(shutdown))
+	}
+	return result
+}
