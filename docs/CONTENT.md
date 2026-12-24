@@ -569,3 +569,57 @@ Another surprise: a clever way to pick berths sold 89.93% of the train, and the 
 Third: a crowd of bots with two addresses took half the berths in a trial. Our limit counted unpaid holds, and these bots paid.
 
 Diagram idea: a wall of 46 bricks, one pulled out, an alarm next to it.
+
+### Field note: ask what the connections wait for
+
+The first hosted load test sold nothing twice and failed no request, but one hold in a hundred took 3 seconds. The target was half a second.
+
+We guessed the stand-in Redis on the laptop, and were wrong. Then we sampled what each database connection was waiting for, twice a second. All 20 waited for the disk, because every new guest account did. We let accounts skip that wait. Then the samples showed the next line: holds waiting for the lock on the train, held by transactions waiting for our own server. One round trip less under the lock fixed that.
+
+Numbers: hold P99 went from about 3 s to between 60 and 354 ms.
+
+Surprise: the same code measured 4.6 s on one machine and 0.1 s on another. One good run proves nothing.
+
+Second surprise: without the queue nothing broke, but 88 bots and 2 people got berths.
+
+Diagram idea: twenty tills, all waiting for one receipt printer.
+
+### Field note: a million people, nothing stored
+
+Most of the load in a queue is people asking "is it my turn yet?". If everyone can work out their own place, nobody has to ask us.
+
+Numbers from a simulated draw, a million visitors with a tenth of them bots: without a limit bots win 10% of the first places. With 4 places per address they win 0% from 20 addresses, 0.4% from 1,000, 4% from 10,000 and 10% from 100,000. So the limit does not stop bots; it makes them buy addresses.
+
+The price: honest people who share an address win about a fifth as often as others.
+
+Diagram idea: a curve of addresses bought against places won.
+
+### Field note: a fair draw is not a fair sale
+
+We gave a crowd random places, proved the draw fair over a million tickets, and wrote that bots with as many addresses as people would win as often as people. Then we measured it. A tenth of the crowd took 45% of the holds.
+
+The draw was fine. But a turn is a race: the bot books in milliseconds, and the person is still reading the code. The train was full four seconds after opening.
+
+The fix is ten quiet seconds at the start of each turn. Bots fell to 22%.
+
+Diagram idea: two people through the same door at the same moment, one on a motorbike.
+
+### Field note: the crash that was not the load tool's fault
+
+At 100,000 visitors the load tool crashed: a ticket was in lane 169, and there are two lanes. It would have been easy to add a check and go on.
+
+The server log had stranger lines. A number could not be read because it was "0:0 1798134283602", which is somebody's turn. Replies from Redis were going to the wrong people.
+
+It was a known defect in a client library we had not upgraded, and it needs a slow Redis to show. Our stand-in Redis was slow for a silly reason: it walked through every key ten times a second. The silly bug found the serious one.
+
+Then the scanner found ten more known holes, all in our Go version.
+
+Diagram idea: a row of post boxes, every letter one box to the left.
+
+### Field note: people who leave keep their place
+
+Nothing is stored about people who wait, so nothing says that they have left. The line then moves through a million empty places at 100 a second. The last person with a chance would wait 2.8 hours, alone.
+
+So the line watches how many turns are used. Below half, it doubles its speed every ten seconds.
+
+Diagram idea: an airport queue with ropes and nobody in it, and one person walking the whole zigzag.

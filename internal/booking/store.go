@@ -26,7 +26,7 @@ var (
 	ErrKeyReused     = errors.New("idempotency key was used for a different request")
 	ErrNoBerths      = errors.New("no berths for this journey")
 	ErrAgentWindow   = errors.New("agents cannot book yet")
-	ErrTooManyHolds  = errors.New("too many unpaid holds from this address")
+	ErrTooManyHolds  = errors.New("too many bookings from this address")
 
 	ErrWaitlistFull   = errors.New("the waitlist is full")
 	ErrBerthsFree     = errors.New("there are berths for this party, so it need not wait")

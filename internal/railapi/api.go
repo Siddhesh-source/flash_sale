@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,10 @@ type Config struct {
 	OperatorPassword string // empty turns operator sign-in off
 	ProofBits        int    // work needed to join a queue; one more doubles it
 	RunProvider      string // who takes payment on runs an operator creates
+
+	// TrustedProxies may name the client in X-Forwarded-For. From anyone else
+	// the header is ignored, or a bot could have a new address each time.
+	TrustedProxies []netip.Prefix
 }
 
 type API struct {
@@ -54,11 +59,12 @@ type API struct {
 	sessions  identity.Sessions
 	room      *waitingroom.Room
 	cfg       Config
-	challenge []byte
 	clientKey []byte
 	ready     func(context.Context) error
 	feed      *feed
-	recent    recentRuns
+	recent    recent[booking.Run]
+	statuses  recent[statusResponse]
+	snapshots recent[booking.Snapshot]
 }
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
@@ -67,7 +73,6 @@ func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room,
 		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg, feed: newFeed(bookings),
 		cashier: cash, origins: scriptOrigins(providers),
 		sessions:  identity.NewSessions(cfg.Secret),
-		challenge: identity.DeriveKey(cfg.Secret, "queue challenge"),
 		clientKey: identity.DeriveKey(cfg.Secret, "client address"),
 	}
 }
@@ -77,7 +82,7 @@ func (a *API) Close() { a.feed.close() }
 
 func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, observe, recoverPanics, a.secureHeaders)
+	r.Use(a.realAddress, middleware.RequestID, observe, recoverPanics, a.secureHeaders)
 
 	files, err := fs.Sub(assets, "assets")
 	if err != nil {
@@ -112,6 +117,7 @@ func (a *API) Router() http.Handler {
 			r.Get("/runs/{id}", handle(a.getRun))
 			r.Get("/runs/{id}/availability", handle(a.availability))
 			r.Get("/runs/{id}/snapshot", handle(a.snapshot))
+			r.Get("/runs/{id}/status", handle(a.status))
 			r.Get("/rush", handle(a.currentRush))
 			r.With(limit(newLimiter(10, 1))).Get("/runs/{id}/stream", handle(a.stream))
 			r.With(limit(newLimiter(5, 0.5))).Post("/runs/{id}/double-sell", handle(a.doubleSell))
@@ -149,7 +155,9 @@ func handle(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc 
 
 func writeJSON(w http.ResponseWriter, status int, body any) error {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body) // a write error means the client went away
 	return nil

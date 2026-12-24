@@ -1,81 +1,94 @@
--- Places are ordered by score. People who join before opening get a random
--- score; later arrivals are numbered after all of them.
+-- One hash per run says how many tickets were given out and how far each lane
+-- has moved. Nothing is kept per waiting person: only a count per address, and
+-- a turn for those who took theirs.
 --
--- "line" counts how many places from the front have been admitted. It moves
--- at a fixed rate, but never past the last person, so a quiet spell cannot
--- save up admissions for a later burst. It moves whenever anyone calls this
--- script, so there is no worker to crash.
+-- A line moves at a fixed rate, but never past the last ticket, so a quiet
+-- spell cannot save up turns for a later burst. The back lane gets only what
+-- the front lane leaves. When most people have gone home and few turns are
+-- taken, the line doubles its speed every ten seconds, or those still waiting
+-- would sit behind empty places. Lines move whenever anyone calls this script, so there
+-- is no worker to crash.
 --
--- The hash tag puts one run's keys on one node. Returns state, people ahead,
--- admission expiry in milliseconds, and whether the user has passed the code
--- check.
-local places, admitted, meta = KEYS[1], KEYS[2], KEYS[3]
-local verified = redis.call('EXISTS', KEYS[4])
-local action, user = ARGV[1], ARGV[2]
-local rate, admission = tonumber(ARGV[3]), tonumber(ARGV[4])
+-- The hash tag in the keys puts one run on one node.
+local meta, action, rate = KEYS[1], ARGV[1], tonumber(ARGV[2])
 
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 
-if action == 'join' then
-  redis.call('HSETNX', meta, 'opens_at', ARGV[5])
+if action == 'join' and redis.call('EXISTS', meta) == 0 then
+  redis.call('HSET', meta, 'opens_at', ARGV[3], 'epoch', ARGV[4], 'gone_at', ARGV[5])
+  redis.call('PEXPIREAT', meta, ARGV[5])
 end
-local opens = tonumber(redis.call('HGET', meta, 'opens_at'))
+local fields = redis.call('HMGET', meta, 'opens_at', 'epoch', 'moved', 'line0', 'line1', 'drawn0', 'drawn1', 'late0', 'late1', 'speed', 'step_at', 'taken')
+local opens = tonumber(fields[1] or '')
 if not opens then
-  return {'absent', 0, 0, verified}
+  return {0}
 end
-
-local line = tonumber(redis.call('HGET', meta, 'line') or '0')
-if now >= opens then
-  local moved = tonumber(redis.call('HGET', meta, 'moved') or opens)
-  local count = redis.call('ZCARD', places)
-  local new = math.min(count, line + math.max(0, now - moved) * rate / 1000)
-  if math.floor(new) > math.floor(line) then
-    local passed = redis.call('ZRANGE', places, math.floor(line), math.floor(new) - 1)
-    for _, member in ipairs(passed) do
-      redis.call('ZADD', admitted, now + admission, member)
-    end
-  end
-  line = new
-  redis.call('HSET', meta, 'line', string.format('%.6f', line), 'moved', string.format('%d', now))
-end
-
-local rank = redis.call('ZRANK', places, user)
-local expires = tonumber(redis.call('ZSCORE', admitted, user) or '0')
+local epoch = tonumber(fields[2])
 
 if action == 'join' then
-  if rank and expires > 0 and expires <= now then
-    -- An unused turn: go to the back. This place was already counted in the
-    -- line, so take it out of the count or someone would skip ahead.
-    redis.call('ZREM', places, user)
-    redis.call('ZREM', admitted, user)
-    line = line - 1
-    redis.call('HSET', meta, 'line', string.format('%.6f', line))
-    rank, expires = false, 0
+  -- KEYS[2] counts the tickets of this address, ARGV[6] is how many go in front.
+  local nth = redis.call('INCR', KEYS[2])
+  if nth == 1 then
+    redis.call('PEXPIREAT', KEYS[2], ARGV[5])
   end
-  if not rank then
-    local score = ARGV[6]
-    if now >= opens then
-      score = string.format('%d', 4503599627370496 + redis.call('HINCRBY', meta, 'arrivals', 1))
-    end
-    redis.call('ZADD', places, score, user)
-    rank = redis.call('ZRANK', places, user)
+  local lane = nth > tonumber(ARGV[6]) and 1 or 0
+  if now < opens then
+    redis.call('HINCRBY', meta, 'drawn' .. lane, 1)
+    return {epoch, lane, 0}
   end
-  for _, key in ipairs({places, admitted, meta}) do
-    redis.call('PEXPIREAT', key, ARGV[7])
-  end
+  return {epoch, lane, redis.call('HINCRBY', meta, 'late' .. lane, 1)}
 end
 
-if not rank then
-  return {'absent', 0, 0, verified}
+local drawn = {tonumber(fields[6] or '0'), tonumber(fields[7] or '0')}
+local late = {tonumber(fields[8] or '0'), tonumber(fields[9] or '0')}
+local line = {tonumber(fields[4] or '0'), tonumber(fields[5] or '0')}
+local speed = math.max(rate, tonumber(fields[10] or rate))
+if now >= opens then
+  local due = math.max(0, now - tonumber(fields[3] or opens)) * speed / 1000
+  for i = 1, 2 do
+    local moved = math.max(0, math.min(drawn[i] + late[i] - line[i], due))
+    line[i], due = line[i] + moved, due - moved
+  end
+  local step = now - tonumber(fields[11] or opens)
+  if step >= 10000 then
+    local used = tonumber(fields[12] or '0') / (rate * step / 1000)
+    if used < 0.5 then
+      speed = math.min(speed * 2, rate * 1000)
+    elseif used > 1 then
+      speed = math.max(speed / 2, rate)
+    end
+    if line[1] >= drawn[1] + late[1] and line[2] >= drawn[2] + late[2] then
+      speed = rate -- nobody is left waiting
+    end
+    redis.call('HSET', meta, 'speed', string.format('%.6f', speed), 'step_at', string.format('%d', now), 'taken', 0)
+  end
+  redis.call('HSET', meta, 'line0', string.format('%.6f', line[1]), 'line1', string.format('%.6f', line[2]), 'moved', string.format('%d', now))
 end
-if now < opens then
-  return {'waiting', 0, 0, verified}
+
+if action == 'turn' then
+  -- KEYS[2] is this user's turn, ARGV[3] names the ticket, ARGV[4] is how long
+  -- a turn lasts. The value is the ticket, a space, and when the turn ends.
+  local turn = redis.call('GET', KEYS[2])
+  if turn then
+    local ticket, ends = string.match(turn, '^(%S+) (%d+)$')
+    if tonumber(ends) > now or ticket == ARGV[3] then
+      return {epoch, tonumber(ends), now}
+    end
+  end
+  -- People whose place has passed may come back all at once. This keeps them
+  -- to one and a half times the rate, after a short burst.
+  local most = math.max(1, 2 * rate)
+  local bucket = redis.call('HMGET', meta, 'turns', 'turns_at')
+  local left = math.min(most, tonumber(bucket[1] or most) + (now - tonumber(bucket[2] or now)) * 1.5 * rate / 1000)
+  if left < 1 then
+    return {epoch, 0, now}
+  end
+  redis.call('HINCRBY', meta, 'taken', 1)
+  redis.call('HSET', meta, 'turns', string.format('%.6f', left - 1), 'turns_at', string.format('%d', now))
+  local ends = string.format('%d', now + tonumber(ARGV[4]))
+  redis.call('SET', KEYS[2], ARGV[3] .. ' ' .. ends, 'PXAT', redis.call('HGET', meta, 'gone_at'))
+  return {epoch, tonumber(ends), now}
 end
-if expires > now then
-  return {'admitted', 0, expires, verified}
-end
-if expires > 0 then
-  return {'lapsed', 0, 0, verified}
-end
-return {'queued', math.max(0, rank - math.floor(line)), 0, verified}
+
+return {epoch, now >= opens and 1 or 0, drawn[1], late[1], math.floor(line[1]), drawn[2], late[2], math.floor(line[2]), math.ceil(speed)}

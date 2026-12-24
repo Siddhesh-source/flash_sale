@@ -116,23 +116,127 @@ make bench
 
 A long journey is 4 legs or more. **Best fit does not sell noticeably more.** Its real gain is that groups sit together more often.
 
-### Targets
+### Rated load, hosted
 
-These are the targets in `docs/RAIL.md` §15. The rated load is 10,000 clients over 10 seconds for one run, admitted at 100 per second.
+Measured on 2026-12-24 at commit 6df40e4. Raw results: [`docs/results/2026-12-24`](results/2026-12-24).
+
+10,000 clients go through the real HTTP API for one run of 72 berths: 9,000 people arrive over 10 seconds, booking opens halfway, and 1,000 bots are there from the start. The queue admits 100 per second. Each run had its own GitHub runner with 4 processors. Clients, server, Postgres 18 and Redis 7 shared it.
 
 ```bash
-RUSH_BOTS=0 PROOF_BITS=8 make run   # with fakepay
+# The server, with fakepay running (docs/PAYMENTS.md):
+RUSH_BOTS=0 PROOF_BITS=8 make run
+# The crowd:
 DATABASE_URL='postgres://...' make load
 ```
 
-| Target | Result |
-|---|---|
-| Berths sold twice: 0 | **Not measured at rated load yet.** 0 in every run so far |
-| Payments without a place: 0 | **Not measured at rated load yet.** 0 in every run so far |
-| Requests answered: 99.9% | **Not measured yet** |
-| Hold P99 for admitted users: under 500 ms | **Not measured yet over HTTP.** The engine alone met it, see above |
-| Webhook reply P99: under 1 s | **Not measured yet** |
-| Capture to ticket P99: under 5 s | **Not measured yet** |
-| Deadline to berth free P99: under 5 s | **Not measured yet** |
+| Target | Run 1 | Run 2 | Run 3 | |
+|---|---:|---:|---:|---|
+| Berths sold twice: 0 | 0 | 0 | 0 | **Met** |
+| Payments without a place: 0 | 0 of 93 | 0 of 107 | 0 of 98 | **Met** |
+| Requests answered: 99.9% | 100% of 344,335 | 100% of 337,013 | 100% of 344,529 | **Met** |
+| Hold P99: under 500 ms | 60 ms | 354 ms | 78 ms | **Met** |
+| Webhook reply P99: under 1 s | 10 ms or less | 100 ms or less | 10 ms or less | **Met** |
+| Capture to ticket P99: under 5 s | 45 ms | 208 ms | 52 ms | **Met** |
+| Deadline to berth free P99: under 5 s | 0.99 s | 0.98 s | 0.99 s | **Met** |
 
-The laptop cannot measure these. It has no real Redis, only miniredis, which needs 3.6 ms for one look at a queue of 10,000 and does one at a time. Local trials missed targets: with 10,000 clients 15% of requests failed and the hold P99 was 3.0 s; with 2,000 clients 7% failed and it was 4.6 s. The server log for the larger trial shows timeouts waiting for a Redis connection. Whether a real Redis fixes this is not shown yet. The Benchmarks workflow runs the same command with Redis 7 and Postgres 18.
+| | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Processor | EPYC 9V45 | EPYC 7763 | Xeon 8370C |
+| Hold P50 | 4.7 ms | 197 ms | 10.8 ms |
+| First refusal after opening | 3.1 s | 3.4 s | 3.1 s |
+| People who got berths, of 9,000 | 41 | 58 | 51 |
+| Bots that got berths, of 1,000 | 50 | 43 | 42 |
+
+What this does not show:
+
+- Three runs on shared machines are a small sample. Run 2 used up its processors while people arrived, and has the least room to spare.
+- 99.9% is a target over 30 days. These runs last two minutes and only show that nothing failed in them.
+- Overdue money is covered by tests, not by this load.
+- The proof of work was easier than in production (8 bits, not 14), because the clients share the server's machine.
+- **Bots do well.** They were a tenth of the crowd and got about half the berths.
+
+### With the queue and without it
+
+The same crowd, with the queue admitting 100 per second (the three runs above) or 10,000 per second.
+
+| | Queue | No queue |
+|---|---:|---:|
+| Hold P99 | 60 to 354 ms | 2.8 s |
+| Capture to ticket P99 | 45 to 208 ms | 16.6 s |
+| Webhook reply P99 | 100 ms or less | over 2.5 s |
+| Berths sold twice, payments without a place | 0 | 0 |
+| People who got berths | 41 to 58 | 2 |
+| Bots that got berths | 42 to 50 | 88 |
+
+Without the queue the engine stays correct but misses three targets, and people get almost nothing. The queue is what keeps the load down, so there is no load shedding.
+
+With ten coaches (720 berths) and the queue, hold P99 was 32 ms and nothing was sold twice.
+
+### What made holds slow
+
+| Version | Hold P99, three runs each |
+|---|---|
+| First (950b312) | 2.96 s, 2.98 s, 2.96 s |
+| The same code, measured again (0dcf0f3) | 4.63 s, 0.10 s, 1.08 s |
+| New accounts do not wait for the disk (0687b26) | 2.38 s, 1.98 s, 0.08 s |
+| Fewer round trips (6df40e4) | 0.06 s, 0.35 s, 0.08 s |
+
+Hosted machines differ, so single runs can mislead. The samples of what connections wait for were the better guide: first the disk, then the run lock.
+
+### Local trials
+
+The laptop has no real Redis, only miniredis, which needs 3.6 ms for one look at a queue of 10,000 and does one at a time. Before the changes above, trials there missed targets: with 10,000 clients 15% of requests failed and hold P99 was 3.0 s. They do not describe the system.
+
+### A crowd of a million, local
+
+Measured on 2026-12-24 and 2026-12-25 with the code of commit a42b677. Raw results: [`docs/results/2026-12-25-million`](results/2026-12-25-million).
+
+One laptop (AMD Ryzen 7 7435HS, 24 GB, Windows 11) ran everything: the visitors, one server, PostgreSQL 18, the payment provider and miniredis in place of Redis. Each column is **one run** of 72 berths. The queue starts 100 turns a second. A tenth of the visitors are bots on 20 addresses. Nine tenths of the arrival time lies before opening.
+
+```bash
+# The server, with fakepay running:
+TRUSTED_PROXIES=127.0.0.0/8 RUSH_BOTS=0 PROOF_BITS=8 make run
+# The crowd:
+go run ./cmd/load -people 900000 -bots 100000 -over 480s -patience 16m
+```
+
+| | 10,000 | 100,000 | 1,000,000 | Target |
+|---|---:|---:|---:|---|
+| People, bots wanted | 9,000 and 1,000 | 90,000 and 10,000 | 900,000 and 100,000 | |
+| Arrive over | 30 s | 45 s | 480 s | |
+| Queue tickets given out | 10,000 | 91,445 | 845,243 | |
+| Berths sold twice | 0 | 0 | 0 | 0, **met** |
+| Payments without a place | 0 of 90 | 0 of 101 | 0 of 85 | 0, **met** |
+| Requests to the server | 26,893 | 191,190 | 1,714,204 | |
+| Failed requests | 0 | 0 | 1 | 0.1%, **met** |
+| Hold P99 | 23 ms | 33 ms | 47 ms | 500 ms, **met** |
+| Capture to ticket P99 | 23 ms | 15 ms | 20 ms | 5 s, **met** |
+| Looks at the status | 78,885 | 414,660 | 11,555,810 | |
+| Looks that reached the server | 990 | 1,662 | 9,615 | |
+| The same, each second | about 20 | about 20 | about 20 | the same, **met** |
+| Holds won by bots | 3 of 92 | 0 of 103 | 0 of 85 | 2%, met from 100,000 up |
+
+**Waiting costs the server the same at every size.** Each of 20 simulated cache locations asks once a second.
+
+What this does not show:
+
+- **Not everyone got a ticket.** Bots wanted 100,000 places and the limits let them have 9,272. Of the people, 64,029 came after opening, saw that the train was full and never joined.
+- It is not a million open connections, and not a million requests in one second. New visitors came at about 1,900 a second.
+- The load tool plays the CDN. No real one was tested.
+- One run of each size on one laptop. Real Redis was not used, and an earlier attempt at a million was stopped because the stand-in froze while it expired old keys. It now expires them rarely.
+- The proof of work was easier than in production (8 bits, not 14).
+- Three in four people leave when no berth fits, and the fourth wants the waitlist. That is our guess. If people stayed, the queue would drain more slowly.
+
+### What bots gain with more addresses
+
+100,000 visitors, 10,000 of them bots. One run each, so expect the last column to move by several points.
+
+| Bot addresses | Pause in each turn | Holds | Won by bots |
+|---:|---|---:|---:|
+| 20 | 10 s | 103 | 0 (0%) |
+| 1,000 | none | 82 | 12 (15%) |
+| 1,000 | 10 s | 102 | 9 (9%) |
+| 10,000, one each | none | 95 | 43 (45%) |
+| 10,000, one each | 10 s | 98 | 22 (22%) |
+
+The limits do not stop bots. They make them buy addresses. With an address each, bots are still about twice as lucky as people, because they press the button first when the pause ends. The two runs without the pause also had about 1% of requests refused, because the load tool opened too many connections at once; their raw files were not kept.

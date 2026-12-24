@@ -56,7 +56,7 @@ A berth is harder to sell than a flash-sale item, because it is not one unit: on
 **Known simplifications,** also stated in the README:
 - A booking is confirmed or waitlisted as a whole. Real systems can confirm part of a party.
 - Fares use a fictional distance table, without GST or convenience fees.
-- The OTP is simulated and is checked in the waiting room, so it does not use up hold time.
+- The OTP is simulated and is checked at the start of a turn, before berths are held, so it does not use up hold time.
 - The waiting room is our own design, not a railway feature.
 
 ## 3. Railway rules
@@ -238,15 +238,19 @@ Berths do not change after booking, so a long journey can be refused although ea
 
 ## 7. Waiting room
 
-- Everyone who joins before opening gets a random place, so arriving early or by script gives no advantage. People who join after opening queue in arrival order behind them.
-- Position is "about N ahead". Early joiners see their place at opening.
-- Admission moves a line forward at a fixed rate. Being admitted means your place is behind the line; nobody is removed from the queue to be admitted, so a crash loses nobody.
-- Booking always requires admission. There is no path around it.
-- One queue place per user per run, shared by all their devices.
-- The line never moves past the last person waiting, so a quiet spell cannot save up admissions for a burst.
+- Joining returns a signed ticket. Nothing is kept per waiting person: Redis holds a few counts per run, a count per address, and a turn for those who took theirs.
+- Everyone who joins before opening gets a random place, so arriving early or by script gives no advantage. The place follows from the ticket and a seed. The seed's fingerprint is public from the start and the seed from opening, so every page works out its own place and checks the draw. People who join after opening come behind, in order of arrival.
+- The first 4 tickets of an address are in the front lane. The rest are in the back lane, which moves only when the front lane is empty. Nobody is refused. An IPv6 address counts by its /64.
+- A page that waits reads only the public status, which is the same for everyone and may be cached for a second. It asks for itself once its place has come up.
+- The line moves at a fixed rate and never past the last ticket, so a quiet spell cannot save up admissions for a burst.
+- When most people have left, few turns are taken. The line then doubles its speed every ten seconds, or the last ones would wait behind empty places. Turns given out stay below one and a half times the rate, after a short burst.
+- Booking always requires a turn and a checked one-time code. The code is sent when the turn starts, and the account is saved when the code is right.
+- Nobody can book in the first 10 seconds of a turn. A bot books in milliseconds and a person cannot, so without this the draw would be fair and the result would not.
 - An unused turn ends after 5 minutes. Joining again means a new place at the back.
-- Joining costs a small proof of work, fixed per account and run. Unpaid holds are capped at 6 per IP address and run, and 6 expired holds within 30 minutes mean a wait. Postgres checks both under the run lock. People behind one shared address share these limits.
-- If Redis is lost, the queue is lost. New bookings pause and people rejoin. Existing bookings are not affected.
+- Joining costs a small proof of work, fixed per account and run. An address may have 6 live bookings per run, paid or not, and 6 expired holds within 30 minutes mean a wait. Postgres checks both under the run lock.
+- If Redis is lost, the queue is lost. New bookings pause and people rejoin; tickets of the lost queue are not accepted. Existing bookings are not affected.
+
+**People behind one shared address share these limits.** Mobile networks put many customers behind one IPv4 address, so they get fewer front places and may meet the limit of 6. Raising `FRONT_PLACES_PER_ADDRESS` helps them and helps bots.
 
 Bot results describe our own simulated bots and are labelled that way.
 
@@ -369,8 +373,9 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 | `POST /auth/guest`, `POST /auth/recover` | Create or recover a guest account |
 | `POST /api/runs/{id}/otp`, `.../otp/verify` | Simulated OTP |
 | `GET /api/runs`, `GET /api/runs/{id}` | Runs and status |
+| `GET /api/runs/{id}/status` | The queue and what is left, the same for everyone; cacheable for a second |
 | `GET /api/runs/{id}/availability?from=&to=` | Free berths and fare; advisory |
-| `POST` and `GET /api/runs/{id}/queue` | Join; current position |
+| `POST` and `GET /api/runs/{id}/queue` | Join and get a ticket; take the turn with the ticket in `Queue-Ticket` |
 | `POST /api/runs/{id}/bookings` | Hold berths; needs `Idempotency-Key` |
 | `POST /api/runs/{id}/waitlist` | Accept a waitlist offer; needs its own key |
 | `GET /api/bookings`, `GET /api/bookings/{id}`, `GET /api/pnr/{pnr}` | Owner only |
@@ -513,18 +518,18 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
-`make guards` takes away 46 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it on every push. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+`make guards` takes away 46 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
 1. **Phase 11, done:** the engine alone at the rated admission rate, at three times that rate, and with the full crowd. Local results are in `docs/BENCHMARKS.md`.
-2. **Phase 16:** the rush at rated load: time to sell out, latency, refusals by reason, simulated human and bot success.
-3. **Phase 16:** the same crowd with the queue and without it. Load shedding was removed with the old engine, where it gave a **higher** admitted P99 (117 ms against 83 ms). The queue now keeps the load down.
+2. **Phase 16, done:** the rush at rated load. Every target in §15 that a load test can check was met in three of three hosted runs.
+3. **Phase 16, done:** the same crowd with the queue and without it. Without it, three targets are missed. Load shedding was removed with the old engine, where it gave a **higher** admitted P99 (117 ms against 83 ms). The queue now keeps the load down.
 4. **Phase 16, done:** best-fit against first-fit. Seat-legs sold are nearly equal; groups sit together more often.
 
 ## 17. Existing defects
 
-Found by reading the code and checked by a second reviewer. None has been reproduced by a test yet. That code has been removed, so the paths below exist only in Git history. "Tested in" is the phase that proves the rail engine does not repeat the problem. R12 still applies, in `cmd/api/main.go`.
+Found by reading the code and checked by a second reviewer. None has been reproduced by a test yet. That code has been removed, so the paths below exist only in Git history. "Tested in" is the phase that proves the rail engine does not repeat the problem. R12 is fixed: migrations take a Postgres advisory lock.
 
 | # | Defect | Where | Tested in |
 |---|---|---|---|
@@ -553,7 +558,8 @@ Every phase ends with green tests, updated docs and something to show in under t
 | 14 | Waitlist, cancellation, charting, notifications; old engine removed | A cancelled berth going to the next person waiting |
 | 15 | Live events, rush screen, operator controls, storefront polish | The rush, with faults, in real time |
 | 16 | Full proof suite and benchmarks | Evidence for every claim |
-| 17 | Security review, operations, deployment, README | A public link |
+| 17 | **Done.** A crowd of a million: draw, public status, bot limits (§21) | One million simulated visitors, with the same proofs |
+| 18 | Security review, operations, deployment, README | A public link |
 
 The new engine was built beside the old one, which was removed in phase 14.
 
@@ -590,6 +596,42 @@ Three independent reviews on 2026-12-24: product and design (Claude), engineerin
 | Decision | Needed by | Default |
 |---|---|---|
 | Razorpay test keys and webhook secret, in `.env` only | End of phase 13 | Build and demo with `fakepay` |
-| Hosting for the API, Postgres and Redis | Phase 17 | Local demo plus recorded replay |
+| Hosting for the API, Postgres and Redis | Phase 18 | Local demo plus recorded replay |
 | Official confirmation of rows marked "confirm" | Phase 15 | "Demo rule" label |
 | Product name | Phase 15 | Repo name stays `flash-sale` |
+
+## 21. A crowd of a million
+
+**The problem.** In the rated load, about nine requests in ten were people asking for their place in the queue. A million people asking every 2.5 seconds would be 400,000 requests a second. At 100 turns a second they would also wait 2.8 hours for a train that is full within seconds.
+
+```mermaid
+flowchart LR
+  V[Visitors] -->|status, once a second per cache| C[CDN]
+  C --> S[Public status]
+  V -->|join, once| A[API]
+  A -->|signed ticket| V
+  V -->|only when it is their turn| A
+  A --> P[(Postgres: one lock per run)]
+```
+
+1. **Nothing is stored for people who wait.** Joining returns a signed ticket. The account is saved when a turn is used.
+2. **A draw that anyone can check.** The seed's fingerprint is published before joining starts, and the seed at opening. A place is worked out from the seed and the ticket.
+3. **One public status for everyone:** how far the line has moved, what is still free for each journey, and whether the waitlist is full. Browsers work out the rest.
+4. **People leave early.** When a journey is sold out and the waitlist is full, the page says so without a turn.
+5. **Bots need addresses.** Each address gets 4 places in the front lane; more go to the back lane, and nobody is refused. Paid bookings count towards the limit per address too.
+6. **Postgres still decides who gets a berth.** Nothing in §6 changes.
+
+| Target, at 1,000,000 simulated visitors, a tenth of them bots | |
+|---|---|
+| Berths sold twice, payments without a place | 0 |
+| Hold P99 | under 500 ms |
+| Requests to our server caused by waiting | the same at 10,000 and at 1,000,000 |
+| Holds won by bots on 20 addresses | 2% or less |
+
+**What this does not claim.** The visitors are simulated and arrive over some minutes, and the load tool stands in for the CDN. It is not a million open connections. **The limits do not stop bots; they make them buy addresses.** Bots with one address each still get about twice their share (`docs/BENCHMARKS.md`).
+
+Three things came out of building it:
+
+1. **The line has to hurry.** People leave when the status says full, but their places stay. At 100 a second the last of a million would wait 2.8 hours behind empty places. So the line speeds up when few turns are taken.
+2. **A fair draw is not a fair sale.** Bots book in milliseconds. With an address each, a tenth of the crowd took almost half the berths, until nobody could book in the first 10 seconds of a turn.
+3. **A slow Redis gave answers to the wrong people.** That was a known defect in our client library (CVE-2025-29923). CI now scans for known vulnerabilities.

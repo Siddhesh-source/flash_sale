@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 16**. Proofs are done; the rated load still has to run on GitHub. Open from phase 15: the comprehension test, which needs five people. Open from phase 13: three sandbox checklist steps that need a person to pay. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
+Current phase: **Phase 18**, release (`docs/RAIL.md` §18). Phase 17 is done. The public link needs the owner to choose a host. Open from phase 15: the comprehension test, which needs five people. Open from phase 13: three sandbox checklist steps that need a person to pay. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -20,8 +20,9 @@ Current phase: **Phase 16**. Proofs are done; the rated load still has to run on
 | 13 | Payments and the passenger path | Done except three sandbox steps (2026-12-24) | `internal/cashier`, `internal/razorpay`, `internal/fakepay`, `cmd/fakepay`. Checklist in `docs/PAYMENTS.md`: failure, closed tab and refund still to try |
 | 14 | Waitlist, cancellation, charting, notifications | Done (2026-12-24) | `internal/booking/waitlist.go`, `notify.go`. Old engine, its tables, storefront and dashboards removed |
 | 15 | Live events and the rush screen | Done except the comprehension test (2026-12-24) | `internal/rush`, `internal/railapi/live.go`, `/rush`, `cmd/record`, `site/` |
-| 16 | Proof and benchmarks | In progress | Proofs done. The rated load needs a hosted run |
-| 17 | Production readiness and release | Not started | Needs a hosting decision |
+| 16 | Proof and benchmarks | Done | Every rated-load target met in three hosted runs |
+| 17 | A crowd of a million | Done (2026-12-25) | One run on a laptop with a stand-in Redis and a simulated CDN; every target met |
+| 18 | Production readiness and release | Not started | Needs a hosting decision |
 
 ## Blog status
 
@@ -45,18 +46,22 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
 - Raw webhook bodies are kept for good; `docs/RAIL.md` §14 wants them erased 30 days after the run.
-- Rush runs are kept for good, about 25 an hour while a server runs. Phase 17 needs a rule for deleting old ones that the payment comparison can live with.
+- Rush runs are kept for good, about 25 an hour while a server runs. Phase 18 needs a rule for deleting old ones that the payment comparison can live with.
 - The rush runs whether or not anyone watches. Starting only for viewers would save a small host some work.
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.
-- Grafana and Prometheus setup went with the old metrics. Phase 17 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
+- Grafana and Prometheus setup went with the old metrics. Phase 18 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
 - A passenger with a confirmed ticket finds it after the run closes only through its link. A list of their bookings would help.
-- **Needs the owner:** the limit per address counts only unpaid holds, so bots that pay at once are not held back. In a local trial, 100 bot accounts on 2 addresses took 48 of 95 holds, and 900 people took 47. A limit on all live bookings per address would stop that, but it would also limit people who share one address.
+- Bots with one address each still win about twice their share. Closing that gap needs proof that a person is one person, such as a checked phone number.
+- The queue was tested only with a stand-in Redis at 100,000 and more. Run it once with real Redis on the chosen host.
+- The CDN needs a cache rule for `/api/runs/*/status` and `/snapshot`; JSON is not cached by default. Check that it keeps an answer for one second.
 - fakepay forgets its ledger when it restarts. Hosting it needs a file or its own database.
 - Automated browser tests for every passenger state (`docs/RAIL.md` §4.2), once the payment states exist.
 
 ## Log
 
-- **2026-12-24, phase 16 (in progress):** Five events now arrive in all 120 orders, for holds and for waitlist offers, and every end is the right one. `cmd/guards` removes 46 guards one at a time and a test notices each. Its first run found a weak test: without its guard the queue stood still, and the test passed because it only checked that few people got in. Best fit turned out to sell hardly more than first fit. `cmd/load` sends a crowd through the real HTTP API, each client from its own address. The rated load waits for a hosted run, because this machine has no real Redis.
+- **2026-12-25, phase 17 (done):** The queue now uses the draw. Joining returns a signed ticket, waiting pages read one cacheable status, and accounts are saved at the first turn. A million simulated visitors went through one laptop: nothing sold twice, no payment lost, hold P99 47 ms, and waiting cost the server about 20 requests a second, as it did with 10,000. Three problems came up. Slow Redis mixed up replies (a known defect in go-redis, now upgraded; CI scans for such defects). The line crawled past people who had left, so it now speeds up. Bots with an address each took 45% of the holds; a ten-second pause in each turn brought that to 22%. All 53 guards are noticed by a test. Redis was a stand-in and the CDN was simulated.
+- **2026-12-24, phase 17 (in progress):** The release moved to phase 18, and the owner asked for a crowd of a million first. `internal/draw` gives everyone a place without storing anything. In simulated draws with a million visitors, bots on 20 addresses win none of the first 300 places. Next: use it in the queue, publish the status, then test over HTTP at 10,000, 100,000 and 1,000,000.
+- **2026-12-24, phase 16:** Five events now arrive in all 120 orders, for holds and for waitlist offers, and every end is the right one. `cmd/guards` removes 46 guards one at a time and a test notices each. Its first run found a weak test: without its guard the queue stood still, and the test passed because it only checked that few people got in. Best fit turned out to sell hardly more than first fit. `cmd/load` sends a crowd through the real HTTP API, each client from its own address. The first hosted runs missed the hold target by a factor of six. Samples showed connections waiting for the disk, then for the run lock. Accounts now skip the disk wait, and a hold makes one trip less under the lock. Hold P99 is now 60 to 354 ms.
 - **2026-12-24, phase 15:** Changes reach the browser as numbered server-sent events, read from Postgres once per watched run. A test runs the page's own code in Node against the real server, loses, repeats and cuts events, always loses the last one, and compares the grid with the database. Bots now rush a run of their own every few minutes. With every payment fault on, 250 bots made 60 payments and each one found its place, while a visitor at the same provider was not affected. Anyone can try to sell a berth twice and read the refusal from Postgres; a test drops the constraint to prove the button would admit it. One rush is recorded for the static site. Axe found nothing on either page, and both fit 320px. **Comprehension test: not run,** because it needs five people who do not know the project.
 - **2026-12-24, phase 14:** A full train now offers a waitlist. Any transaction that frees a berth promotes the next party that fits, cancelling follows the quoted terms, and charting closes a run in one transaction. The event replay checks the promotion rule after every revision, and an independent query checks it again. Tests cover promotion racing cancel in both orders, a connection killed just before the chart commits, a random run with everything at once, and partial refunds against fakepay's ledger with faults on. Three guards were removed one at a time, and the tests failed each time. The page was walked by hand: joining, waiting, stale terms after a promotion, cancelling, an unconfirmed ticket after charting, news, and 320px. Then the flash-sale engine, its tables and its storefront were removed.
 - **2026-12-24, phase 13:** A person can book, pay and see a ticket. Captured money becomes a ticket, a refund or a review in one settle function under the run lock. Tests cover every event order, both sides of the deadline, orders racing, lost replies, a crash after a webhook is saved, and failed refunds. One test runs 72 passengers and two workers with every fault on, then checks our records against the fake provider's own ledger. The page was walked by hand: paid, failed then paid, late payment refunded, and a lost webhook with the browser closed. Against Razorpay Test Mode, orders, listing and the comparison work and a person paid by test card and got a ticket. Failure and refund there are not yet tried.

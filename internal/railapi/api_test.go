@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -60,10 +61,12 @@ func newApp(t *testing.T) app {
 	t.Cleanup(db.Close)
 	opts, err := redis.ParseURL(redisURL)
 	require.NoError(t, err)
-	return appWith(t, db, redis.NewClient(opts))
+	return appWith(t, db, redis.NewClient(opts), testRules)
 }
 
-func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client) app {
+var testRules = waitingroom.Rules{Rate: 1000, Turn: time.Minute, FrontPerAddress: 4}
+
+func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client, rules waitingroom.Rules) app {
 	t.Cleanup(func() { _ = rdb.Close() })
 	store := booking.New(db, booking.DefaultRules())
 	bank := fakepay.New(fakepay.Config{KeySecret: "key secret", WebhookSecret: "hook secret"})
@@ -73,14 +76,14 @@ func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client) app {
 	client, err := razorpay.New(razorpay.Config{Name: "fakepay", URL: front.URL, KeyID: fakepay.KeyID, KeySecret: "key secret",
 		WebhookSecrets: []string{"hook secret"}, CheckoutScript: front.URL + "/checkout.js"})
 	require.NoError(t, err)
-	api := New(store, identity.NewUsers(db), waitingroom.New(rdb, 1000, time.Minute), db.Ping,
+	api := New(store, identity.NewUsers(db, testConfig.Secret), waitingroom.New(rdb, rules, testConfig.Secret), db.Ping,
 		cashier.New(store, client), []*razorpay.Client{client}, testConfig)
 	return app{t: t, db: db, store: store, bank: bank, Handler: api.Router()}
 }
 
 // withoutRedis is the same app after Redis has gone away.
 func (a app) withoutRedis() app {
-	return appWith(a.t, a.db, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1}))
+	return appWith(a.t, a.db, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1}), testRules)
 }
 
 func (a app) openRun() string {
@@ -121,13 +124,16 @@ func (a app) call(method, path, token string, body any, headers ...string) reply
 	return r
 }
 
-type guest struct{ token, id, recovery string }
+type guest struct {
+	token, id, recovery string
+	tickets             map[string]string // by run
+}
 
 func (a app) guest(name string) guest {
 	a.t.Helper()
 	r := a.call("POST", "/auth/guest", "", map[string]string{"display_name": name})
 	require.Equal(a.t, http.StatusCreated, r.status, r.body)
-	return guest{r.str("token"), r.str("user_id"), r.str("recovery_code")}
+	return guest{r.str("token"), r.str("user_id"), r.str("recovery_code"), map[string]string{}}
 }
 
 func (a app) join(run string, g guest) reply {
@@ -136,7 +142,9 @@ func (a app) join(run string, g guest) reply {
 	c, ok := q.json["challenge"].(map[string]any)
 	require.True(a.t, ok, q.body)
 	proof := admission.Solve(c["text"].(string), int(c["bits"].(float64)))
-	return a.call("POST", "/api/runs/"+run+"/queue", g.token, map[string]string{"proof": proof})
+	r := a.call("POST", "/api/runs/"+run+"/queue", g.token, map[string]string{"proof": proof})
+	g.tickets[run] = r.str("ticket")
+	return r
 }
 
 func (a app) verify(run string, g guest) {
@@ -150,7 +158,7 @@ func (a app) verify(run string, g guest) {
 func (a app) waitForTurn(run string, g guest) {
 	a.t.Helper()
 	require.Eventually(a.t, func() bool {
-		return a.call("GET", "/api/runs/"+run+"/queue", g.token, nil).str("state") == "admitted"
+		return a.call("GET", "/api/runs/"+run+"/queue", g.token, nil, "Queue-Ticket", g.tickets[run]).str("state") == "admitted"
 	}, 3*time.Second, 100*time.Millisecond)
 }
 
@@ -164,8 +172,8 @@ func (a app) admittedGuest(run string) guest {
 	a.t.Helper()
 	g := a.guest("Asha")
 	require.Equal(a.t, http.StatusOK, a.join(run, g).status)
-	a.verify(run, g)
 	a.waitForTurn(run, g)
+	a.verify(run, g)
 	return g
 }
 
@@ -222,7 +230,7 @@ func TestANameOpensNoAccount(t *testing.T) {
 
 func TestRecoveryCodeWorksOnce(t *testing.T) {
 	a := newApp(t)
-	g := a.guest("Asha")
+	g := a.admittedGuest(a.openRun())
 	r := a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": strings.ToLower(g.recovery)})
 	require.Equal(t, http.StatusOK, r.status, r.body)
 	assert.Equal(t, g.id, r.str("user_id"))
@@ -255,6 +263,23 @@ func TestNobodyBooksWithoutATurn(t *testing.T) {
 	assertProblem(t, a.book(a.openRun(), g, "k"), http.StatusForbidden, "not_admitted")
 }
 
+// Bots book the moment their turn starts. People need a few seconds.
+func TestBeingFastWinsNothing(t *testing.T) {
+	a := newApp(t)
+	opts, err := redis.ParseURL(os.Getenv("TEST_REDIS_URL"))
+	require.NoError(t, err)
+	rules := testRules
+	rules.Pause = 1500 * time.Millisecond
+	a = appWith(t, a.db, redis.NewClient(opts), rules)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	assertProblem(t, a.book(run, g, "k"), http.StatusForbidden, "too_soon")
+	from, err := time.Parse(time.RFC3339Nano, a.call("GET", "/api/runs/"+run+"/queue", g.token, nil).str("books_from"))
+	require.NoError(t, err)
+	time.Sleep(time.Until(from) + 5*time.Millisecond)
+	assert.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
+}
+
 func TestQueueBeforeOpeningAdmitsNobody(t *testing.T) {
 	a := newApp(t)
 	id, err := a.store.CreateRun(t.Context(), booking.NewRun{OriginDate: time.Now(), Class: booking.Sleeper, Provider: "fakepay", Coaches: 1,
@@ -262,7 +287,7 @@ func TestQueueBeforeOpeningAdmitsNobody(t *testing.T) {
 	require.NoError(t, err)
 	g := a.guest("Asha")
 	assert.Equal(t, "waiting", a.join(id.String(), g).str("state"))
-	a.verify(id.String(), g)
+	assertProblem(t, a.call("POST", "/api/runs/"+id.String()+"/otp", g.token, nil), http.StatusForbidden, "not_admitted")
 	assertProblem(t, a.book(id.String(), g, "k"), http.StatusForbidden, "not_admitted")
 }
 
@@ -499,8 +524,8 @@ func TestFlushedRedisMeansJoiningAgain(t *testing.T) {
 
 	assertProblem(t, a.book(run, g, "k"), http.StatusForbidden, "not_admitted")
 	a.join(run, g)
-	a.verify(run, g)
 	a.waitForTurn(run, g)
+	a.verify(run, g)
 	assert.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
 }
 
@@ -544,24 +569,24 @@ func TestContractListsEveryRoute(t *testing.T) {
 	assert.Equal(t, got, want)
 }
 
-// New accounts do not wait for the disk. That must not spread to the bookings
-// that use the same connection next.
-func TestOnlyNewAccountsSkipTheDisk(t *testing.T) {
+// Someone who only waits leaves nothing behind.
+func TestWaitingStoresNoAccount(t *testing.T) {
 	a := newApp(t)
-	cfg := a.db.Config()
-	cfg.MaxConns = 1
-	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	require.NoError(t, err)
-	defer db.Close()
-	_, err = identity.NewUsers(db).Create(t.Context(), "Asha", "person")
-	require.NoError(t, err)
-	var wait string
-	require.NoError(t, db.QueryRow(t.Context(), `SHOW synchronous_commit`).Scan(&wait))
-	assert.Equal(t, "on", wait)
+	run := a.openRun()
+	g := a.guest("Asha")
+	saved := func() (n int) {
+		require.NoError(t, a.db.QueryRow(t.Context(), `SELECT count(*) FROM users WHERE id = $1`, g.id).Scan(&n))
+		return n
+	}
+	a.join(run, g)
+	a.waitForTurn(run, g)
+	assert.Zero(t, saved())
+	a.verify(run, g)
+	assert.Equal(t, 1, saved())
 }
 
-// A database crash can lose an account that was just opened. Its session is
-// still signed, so the answer must be to sign in again, not an error.
+// If a database is restored from a backup, a session can outlive its account.
+// The answer must be to sign in again, not an error.
 func TestSessionOfALostAccount(t *testing.T) {
 	a := newApp(t)
 	run := a.openRun()
@@ -569,4 +594,54 @@ func TestSessionOfALostAccount(t *testing.T) {
 	_, err := a.db.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, g.id)
 	require.NoError(t, err)
 	assertProblem(t, a.book(run, g, "k"), http.StatusUnauthorized, "unauthorized")
+}
+
+// The status is all a waiting page reads, so a cache must be able to give it to
+// everyone, and it must not name anyone.
+func TestStatusIsForEveryone(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	path := "/api/runs/" + run + "/status"
+	g := a.admittedGuest(run)
+	require.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
+	var s reply
+	require.Eventually(t, func() bool { // it may be a second old
+		s = a.call("GET", path, "", nil)
+		return s.status == http.StatusOK && s.json["free"].(map[string]any)["0-3"] == 71.0
+	}, 3*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 72.0, s.json["free"].(map[string]any)["3-6"])
+	assert.Equal(t, 10.0, s.json["waitlist_places"])
+	assert.NotContains(t, s.body, g.id)
+	assert.Equal(t, s.body, a.call("GET", path, g.token, nil).body)
+
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
+	assert.Equal(t, "public, max-age=1", rec.Header().Get("Cache-Control"))
+	assertProblem(t, a.call("GET", "/api/runs/"+uuid.NewString()+"/status", "", nil), http.StatusNotFound, "not_found")
+}
+
+func TestOnlyTrustedProxiesNameTheClient(t *testing.T) {
+	api := &API{cfg: Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}}
+	for _, tc := range []struct{ name, peer, forwarded, want string }{
+		{"direct", "198.51.100.7:5000", "", "198.51.100.7"},
+		{"direct, with a made-up header", "198.51.100.7:5000", "203.0.113.9", "198.51.100.7"},
+		{"through a proxy", "10.0.0.1:5000", "203.0.113.9", "203.0.113.9"},
+		{"through a proxy, with a made-up start", "10.0.0.1:5000", "1.1.1.1, 203.0.113.9", "203.0.113.9"},
+		{"through two proxies", "10.0.0.1:5000", "1.1.1.1, 203.0.113.9, 10.0.0.2", "203.0.113.9"},
+		{"unreadable", "10.0.0.1:5000", "nonsense", "10.0.0.1"},
+		{"IPv6 counts by /64", "[2001:db8:1:2:3:4:5:6]:5000", "", "2001:db8:1:2::/64"},
+		{"IPv4 written as IPv6", "[::ffff:198.51.100.7]:5000", "", "198.51.100.7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+			r.RemoteAddr = tc.peer
+			if tc.forwarded != "" {
+				r.Header.Set("X-Forwarded-For", tc.forwarded)
+			}
+			got := ""
+			api.realAddress(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = clientIP(r) })).
+				ServeHTTP(httptest.NewRecorder(), r)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }

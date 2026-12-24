@@ -1,0 +1,156 @@
+cpu -- 16:01:13
+cpu %Cpu(s): 14.3 us,  7.1 sy,  0.0 ni, 59.5 id, 19.0 wa,  0.0 hi,  0.0 si,  0.0 st 
+cpu  30.0 Runner.+
+cpu  10.0 postgres
+cpu -- 16:01:15
+cpu %Cpu(s): 19.6 us, 13.4 sy,  0.0 ni, 61.1 id,  1.4 wa,  0.0 hi,  4.5 si,  0.0 st 
+cpu  57.2 api
+cpu  50.2 load
+cpu  19.4 docker-+
+cpu  12.9 redis-s+
+cpu  5.0 docker-+
+cpu -- 16:01:17
+cpu %Cpu(s): 29.7 us, 22.5 sy,  0.0 ni, 39.1 id,  1.4 wa,  0.0 hi,  7.2 si,  0.0 st 
+cpu  88.6 api
+cpu  70.6 load
+cpu  31.8 docker-+
+cpu  21.9 redis-s+
+cpu  6.0 docker-+
+cpu -- 16:01:19
+cpu %Cpu(s): 33.2 us, 22.3 sy,  0.0 ni, 36.2 id,  0.6 wa,  0.0 hi,  7.7 si,  0.0 st 
+cpu  93.0 api
+cpu  77.0 load
+cpu  34.5 docker-+
+cpu  24.0 redis-s+
+cpu  6.0 docker-+
+cpu -- 16:01:21
+cpu %Cpu(s): 40.0 us, 25.0 sy,  0.0 ni, 26.5 id,  0.5 wa,  0.0 hi,  7.9 si,  0.0 st 
+cpu  101.0 api
+cpu  83.6 load
+cpu  37.3 docker-+
+cpu  28.4 redis-s+
+cpu  8.0 docker-+
+cpu -- 16:01:23
+cpu %Cpu(s): 41.1 us, 26.3 sy,  0.0 ni, 23.6 id,  0.7 wa,  0.0 hi,  8.3 si,  0.0 st 
+cpu  108.5 api
+cpu  83.6 load
+cpu  39.8 docker-+
+cpu  31.3 redis-s+
+cpu  8.5 docker-+
+cpu -- 16:01:25
+cpu %Cpu(s): 29.9 us, 18.5 sy,  0.0 ni, 45.3 id,  0.8 wa,  0.0 hi,  5.5 si,  0.0 st 
+cpu  78.6 api
+cpu  64.7 load
+cpu  28.4 docker-+
+cpu  22.4 redis-s+
+cpu -- 16:01:27
+cpu %Cpu(s): 26.3 us, 14.1 sy,  0.0 ni, 53.2 id,  1.6 wa,  0.0 hi,  4.9 si,  0.0 st 
+cpu  65.5 api
+cpu  43.0 load
+cpu  21.5 docker-+
+cpu  18.0 provjob+
+cpu  17.0 redis-s+
+cpu -- 16:01:29
+cpu %Cpu(s): 22.6 us, 13.2 sy,  0.0 ni, 58.2 id,  1.4 wa,  0.0 hi,  4.6 si,  0.0 st 
+cpu  55.2 api
+cpu  48.8 load
+cpu  19.9 docker-+
+cpu  15.9 redis-s+
+cpu  5.5 provjob+
+cpu -- 16:01:31
+cpu %Cpu(s): 21.4 us, 12.6 sy,  0.0 ni, 60.4 id,  1.4 wa,  0.0 hi,  4.2 si,  0.0 st 
+cpu  59.2 api
+cpu  40.3 load
+cpu  19.9 docker-+
+cpu  16.4 redis-s+
+cpu -- 16:01:33
+cpu %Cpu(s): 22.3 us, 12.2 sy,  0.0 ni, 59.2 id,  1.7 wa,  0.0 hi,  4.6 si,  0.0 st 
+cpu  59.0 api
+cpu  46.5 load
+cpu  19.0 docker-+
+cpu  15.5 redis-s+
+cpu -- 16:01:35
+cpu %Cpu(s): 18.7 us, 12.1 sy,  0.0 ni, 63.7 id,  1.4 wa,  0.0 hi,  4.1 si,  0.0 st 
+cpu  55.7 api
+cpu  38.8 load
+cpu  18.4 docker-+
+cpu  14.9 redis-s+
+cpu -- 16:01:37
+cpu %Cpu(s): 19.4 us, 11.9 sy,  0.0 ni, 63.4 id,  1.6 wa,  0.0 hi,  3.8 si,  0.0 st 
+cpu  53.0 api
+cpu  41.5 load
+cpu  17.5 docker-+
+cpu  14.5 redis-s+
+cpu -- 16:01:39
+cpu %Cpu(s): 17.4 us, 11.8 sy,  0.0 ni, 65.2 id,  1.6 wa,  0.0 hi,  4.1 si,  0.0 st 
+cpu  49.3 api
+cpu  35.8 load
+cpu  17.9 docker-+
+cpu  13.9 redis-s+
+cpu -- 16:01:41
+cpu %Cpu(s): 17.2 us, 10.3 sy,  0.0 ni, 67.6 id,  1.4 wa,  0.0 hi,  3.4 si,  0.0 st 
+cpu  49.8 api
+cpu  33.3 load
+cpu  16.4 docker-+
+cpu  13.4 redis-s+
+db 01:13 idle=21
+db 01:13 idle=21
+db 01:14 idle=21
+db 01:14 idle=21
+db 01:15 idle=21
+db 01:15 idle=20 Client/ClientRead=1
+db 01:16 idle=21
+db 01:16 idle=21
+db 01:17 idle=21
+db 01:17 idle=21
+db 01:18 idle=21
+db 01:18 idle=21
+db 01:19 idle=21
+db 01:19 idle=21
+db 01:20 idle=21
+db 01:20 idle=21
+db 01:21 idle=21
+db 01:21 idle=21
+db 01:22 idle=21
+db 01:22 idle=20 running=1
+db 01:23 idle=20 running=1
+db 01:23 idle=21
+db 01:24 idle=21
+db 01:24 idle=21
+db 01:25 idle=21
+db 01:25 idle=21
+db 01:26 idle=21
+db 01:26 idle=21
+db 01:27 idle=21
+db 01:27 idle=21
+db 01:28 idle=21
+db 01:28 idle=19 idle in transaction=1 Lock/transactionid=1
+db 01:29 idle=21
+db 01:29 idle=21
+db 01:30 idle=21
+db 01:30 idle=21
+db 01:31 idle=21
+db 01:31 idle=21
+db 01:32 idle=21
+db 01:32 idle=21
+db 01:33 idle=21
+db 01:33 idle=21
+db 01:34 idle=21
+db 01:34 idle=21
+db 01:35 idle=21
+db 01:35 idle=21
+db 01:36 idle=21
+db 01:36 idle=21
+db 01:37 idle=21
+db 01:37 idle=21
+db 01:38 idle=21
+db 01:38 idle=21
+db 01:39 idle=21
+db 01:39 idle=21
+db 01:40 idle=21
+db 01:40 idle=21
+db 01:41 idle=21
+db 01:41 idle=21
+db 01:42 idle=21
+db 01:42 idle=21
+db 

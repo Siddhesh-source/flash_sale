@@ -23,6 +23,8 @@ const sessionLife = 24 * time.Hour
 // Session says who is calling. An operator session belongs to no passenger.
 type Session struct {
 	UserID   uuid.UUID `json:"user,omitzero"`
+	Name     string    `json:"name,omitempty"`
+	Kind     string    `json:"kind,omitempty"` // of account: person or agent
 	Operator bool      `json:"operator,omitempty"`
 	Expires  int64     `json:"exp"`
 }
@@ -46,8 +48,8 @@ func NewSessions(secret string) Sessions {
 	return Sessions{key: DeriveKey(secret, "rail session")}
 }
 
-func (s Sessions) ForUser(id uuid.UUID) (string, error) {
-	return s.sign(Session{UserID: id, Expires: time.Now().Add(sessionLife).Unix()})
+func (s Sessions) ForUser(u User) (string, error) {
+	return s.sign(Session{UserID: u.ID, Name: u.DisplayName, Kind: u.Kind, Expires: time.Now().Add(sessionLife).Unix()})
 }
 
 func (s Sessions) ForOperator() (string, error) {

@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: ['**']
-  pull_request:
     branches: [main]
+  pull_request:
+
+# A newer push makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -83,3 +87,16 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.16.0
+
+  vulnerabilities:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

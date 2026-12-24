@@ -1,7 +1,6 @@
 package railapi
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -9,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/admission"
@@ -36,7 +34,7 @@ type accountResponse struct {
 }
 
 func (a *API) writeAccount(w http.ResponseWriter, status int, u identity.User) error {
-	token, err := a.sessions.ForUser(u.ID)
+	token, err := a.sessions.ForUser(u)
 	if err != nil {
 		return err
 	}
@@ -54,7 +52,7 @@ func (a *API) createGuest(w http.ResponseWriter, r *http.Request) error {
 	if body.AccountType == "" {
 		body.AccountType = "person"
 	}
-	u, err := a.users.Create(r.Context(), body.DisplayName, body.AccountType)
+	u, err := a.users.New(body.DisplayName, body.AccountType)
 	if err != nil {
 		return err
 	}
@@ -159,24 +157,14 @@ func (a *API) availability(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, av)
 }
 
-func (a *API) snapshot(w http.ResponseWriter, r *http.Request) error {
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	snap, err := a.bookings.Snapshot(r.Context(), id)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, snap)
-}
-
 type queueResponse struct {
 	State     waitingroom.State `json:"state"`
-	Ahead     int               `json:"ahead"`
+	Ahead     uint64            `json:"ahead"`
+	BooksFrom *time.Time        `json:"books_from,omitempty"`
 	ExpiresAt *time.Time        `json:"expires_at,omitempty"`
 	Verified  bool              `json:"verified"`
 	Challenge *challenge        `json:"challenge,omitempty"` // when the caller may join
+	Ticket    string            `json:"ticket,omitempty"`    // when the caller has just joined
 }
 
 type challenge struct {
@@ -185,18 +173,16 @@ type challenge struct {
 }
 
 // challengeFor is fixed per user and run, so nothing needs storing and one
-// solution cannot be shared between accounts.
+// solution cannot be shared between accounts. The page can work it out: neither
+// ID can be guessed before the run and the account exist.
 func (a *API) challengeFor(run, user uuid.UUID) challenge {
-	h := hmac.New(sha256.New, a.challenge)
-	h.Write(run[:])
-	h.Write(user[:])
-	return challenge{Text: hex.EncodeToString(h.Sum(nil)[:16]), Bits: a.cfg.ProofBits}
+	return challenge{Text: run.String() + "." + user.String(), Bits: a.cfg.ProofBits}
 }
 
-func (a *API) writePosition(w http.ResponseWriter, r *http.Request, run uuid.UUID, p waitingroom.Position) error {
-	body := queueResponse{State: p.State, Ahead: p.Ahead, Verified: p.Verified}
+func (a *API) writePosition(w http.ResponseWriter, r *http.Request, run uuid.UUID, p waitingroom.Position, ticket string) error {
+	body := queueResponse{State: p.State, Ahead: p.Ahead, Verified: p.Verified, Ticket: ticket}
 	if p.State == waitingroom.Admitted {
-		body.ExpiresAt = &p.ExpiresAt
+		body.BooksFrom, body.ExpiresAt = &p.BooksFrom, &p.ExpiresAt
 	}
 	if p.State == waitingroom.Absent || p.State == waitingroom.Lapsed {
 		c := a.challengeFor(run, userID(r))
@@ -205,16 +191,18 @@ func (a *API) writePosition(w http.ResponseWriter, r *http.Request, run uuid.UUI
 	return writeJSON(w, http.StatusOK, body)
 }
 
+// queuePosition takes the turn of the ticket in the Queue-Ticket header once it
+// is due. A waiting page has no need to ask: the public status tells it when.
 func (a *API) queuePosition(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {
 		return err
 	}
-	p, err := a.room.Position(r.Context(), id, userID(r))
+	p, err := a.room.Enter(r.Context(), id, userID(r), r.Header.Get("Queue-Ticket"))
 	if err != nil {
 		return err
 	}
-	return a.writePosition(w, r, id, p)
+	return a.writePosition(w, r, id, p, "")
 }
 
 func (a *API) joinQueue(w http.ResponseWriter, r *http.Request) error {
@@ -232,44 +220,22 @@ func (a *API) joinQueue(w http.ResponseWriter, r *http.Request) error {
 	if !admission.ValidProof(c.Text, body.Proof, c.Bits) {
 		return errProof
 	}
-	p, err := a.room.Join(r.Context(), run.ID, userID(r), run.OpensAt, run.ClosesAt)
+	ticket, err := a.room.Join(r.Context(), run.ID, userID(r), hex.EncodeToString(a.addressHash(r)[:12]), run.OpensAt, run.ClosesAt)
 	if err != nil {
 		return err
 	}
-	return a.writePosition(w, r, run.ID, p)
+	state := waitingroom.Waiting
+	if !time.Now().Before(run.OpensAt) {
+		state = waitingroom.Queued // the status says how far ahead the line is
+	}
+	return a.writePosition(w, r, run.ID, waitingroom.Position{State: state}, ticket)
 }
 
-// recentRuns remembers runs for a second. A crowd asks for the same one several
-// times each, and it hardly changes. Whether booking is open is checked again
-// under the run lock.
-type recentRuns struct {
-	mu   sync.Mutex
-	runs map[uuid.UUID]recentRun
-}
-
-type recentRun struct {
-	booking.Run
-	read time.Time
-}
-
-func (c *recentRuns) get(ctx context.Context, store *booking.Store, id uuid.UUID) (booking.Run, error) {
-	c.mu.Lock()
-	r, ok := c.runs[id]
-	c.mu.Unlock()
-	if ok && time.Since(r.read) < time.Second {
-		return r.Run, nil
-	}
-	run, err := store.GetRun(ctx, id)
-	if err != nil {
-		return booking.Run{}, err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.runs == nil || len(c.runs) >= 1000 {
-		c.runs = map[uuid.UUID]recentRun{}
-	}
-	c.runs[id] = recentRun{Run: run, read: time.Now()}
-	return run, nil
+// addressHash stands for the caller's address where it is stored.
+func (a *API) addressHash(r *http.Request) []byte {
+	h := hmac.New(sha256.New, a.clientKey)
+	h.Write([]byte(clientIP(r)))
+	return h.Sum(nil)
 }
 
 // bookableRun returns the run in the path unless it has closed.
@@ -278,7 +244,7 @@ func (a *API) bookableRun(r *http.Request) (booking.Run, error) {
 	if err != nil {
 		return booking.Run{}, err
 	}
-	run, err := a.recent.get(r.Context(), a.bookings, id)
+	run, err := a.recent.get(r.Context(), id, a.bookings.GetRun)
 	if err != nil {
 		return booking.Run{}, err
 	}
@@ -292,6 +258,14 @@ func (a *API) sendCode(w http.ResponseWriter, r *http.Request) error {
 	run, err := a.bookableRun(r)
 	if err != nil {
 		return err
+	}
+	// Codes are for people whose turn it is, so waiting costs nothing here too.
+	p, err := a.room.Turn(r.Context(), run.ID, userID(r))
+	if err != nil {
+		return err
+	}
+	if p.State != waitingroom.Admitted {
+		return errNotAdmitted
 	}
 	code, err := a.room.SendCode(r.Context(), run.ID, userID(r))
 	if err != nil {
@@ -312,6 +286,10 @@ func (a *API) checkCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := a.room.CheckCode(r.Context(), run.ID, userID(r), body.Code, run.ClosesAt); err != nil {
+		return err
+	}
+	s, _ := sessionFrom(r.Context())
+	if err := a.users.Save(r.Context(), s); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -371,11 +349,9 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error 
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	address := hmac.New(sha256.New, a.clientKey)
-	address.Write([]byte(clientIP(r)))
 	req := booking.HoldRequest{
 		RunID: id, UserID: userID(r), From: body.From, To: body.To, Passengers: body.Passengers,
-		IdempotencyKey: r.Header.Get("Idempotency-Key"), Client: address.Sum(nil), Waitlist: waitlist,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"), Client: a.addressHash(r), Waitlist: waitlist,
 	}
 	if req.IdempotencyKey == "" {
 		return newProblem(http.StatusBadRequest, "invalid_request", "An Idempotency-Key header is required.")
@@ -389,7 +365,7 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error 
 	if !errors.Is(err, booking.ErrNotFound) {
 		return err
 	}
-	p, err := a.room.Position(r.Context(), id, req.UserID)
+	p, err := a.room.Turn(r.Context(), id, req.UserID)
 	if err != nil {
 		return err
 	}
@@ -398,6 +374,9 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error 
 	}
 	if !p.Verified {
 		return errOTPRequired
+	}
+	if time.Now().Before(p.BooksFrom) {
+		return errTooSoon
 	}
 	b, err = a.bookings.Hold(r.Context(), req)
 	if err != nil {

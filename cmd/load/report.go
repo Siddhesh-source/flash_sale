@@ -41,8 +41,9 @@ func (t Times) String() string {
 
 func (c *crowd) result() Result {
 	r := Result{People: c.people, Bots: c.bots, Coaches: c.coaches, Requests: c.requests.Load(), Failed: c.failed.Load(),
-		Ends: c.ends, PeopleHeld: c.peopleHeld, BotsHeld: c.botsHeld, BotAccounts: c.botAccounts,
-		Hold: summary(c.holds), Refusal: summary(c.refusals), Queue: summary(c.looks)}
+		Ends: c.ends, PeopleHeld: c.peopleHeld, BotsHeld: c.botsHeld, Tickets: c.tickets, BotTickets: c.botTickets, Early: c.early,
+		Looks: c.polls.Load(), StatusFetches: c.fetches.Load(), Join: summary(c.joins),
+		Hold: summary(c.holds), Refusal: summary(c.refusals), Status: summary(c.looks)}
 	if !c.soldOut.IsZero() {
 		r.SoldOutAfter = c.soldOut.Sub(c.opens).Seconds()
 	}
@@ -72,9 +73,12 @@ func (r Result) print(w io.Writer) {
 	for _, p := range r.Problems {
 		line("  problem: %s", p)
 	}
-	line("berths went to %d of %d people and %d of %d bots, which opened %d accounts", r.PeopleHeld, r.People, r.BotsHeld, r.Bots, r.BotAccounts)
+	line("%d tickets, %d of them before opening; bots got %d", r.Tickets, r.Early, r.BotTickets)
+	line("%d looks at the status, %d reached the server", r.Looks, r.StatusFetches)
+	line("berths went to %d of %d people and %d of %d bots", r.PeopleHeld, r.People, r.BotsHeld, r.Bots)
+	line("join:    %s", r.Join)
 	line("refusal: %s", r.Refusal)
-	line("queue:   %s", r.Queue)
+	line("status:  %s", r.Status)
 	line("")
 	target("berths sold twice: 0", r.Audit.DoubleSold == 0, fmt.Sprint(r.Audit.DoubleSold))
 	target("payments without a place: 0", r.Unplaced == 0, fmt.Sprintf("%d of %d", r.Unplaced, r.Paid))

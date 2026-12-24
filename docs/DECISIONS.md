@@ -536,10 +536,10 @@ Decision: keep it, and stop saying that it sells more.
 Why: 84% of groups sit in one bay, against 66%. The choice costs well under a millisecond.
 
 ## D-084: No load shedding in the rail engine
-Date: 2026-12-24 · Phase: 16 · Status: accepted, to be confirmed by the hosted run without a queue
+Date: 2026-12-24 · Phase: 16 · Status: accepted
 Context: the old engine shed load, and its admitted P99 was worse with it (117 ms against 83 ms).
 Decision: the queue is the only thing that keeps load down.
-Why: it already admits at the rate the engine can take. A second mechanism would need evidence that it helps.
+Why: it already admits at the rate the engine can take. A second mechanism would need evidence that it helps. The hosted run without a queue confirmed that the queue is needed: hold P99 was 2.8 s without it and at most 354 ms with it.
 
 ## D-085: Load clients have their own addresses
 Date: 2026-12-24 · Phase: 16 · Status: accepted
@@ -548,3 +548,75 @@ Options: (A) a server setting that turns limits off; (B) trust a header; (C) con
 Decision: C.
 Why: the server runs as it does for visitors, limits included, and has no switch that could be left on.
 Consequences: clients and server share one machine. The proof of work is made easier in these runs, so that solving it does not take the server's share.
+
+## D-086: Opening an account does not wait for the disk
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: 900 new accounts a second kept all 20 database connections waiting for the log, and holds queued behind them.
+Options: (A) more connections; (B) a separate pool for accounts; (C) commit accounts without waiting.
+Decision: C, for that one statement.
+Why: Postgres writes its log in order. A booking on disk always has its account on disk too.
+Consequences: a database crash can lose accounts from the last moment. Their sessions get a 401 when they try to book.
+
+## D-087: A hold reads in the same trip as the lock
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: with the disk wait gone, holds waited for the run lock, often held by a transaction waiting for our own busy server.
+Decision: send the lock and the reads together. Also look up a queue place in one Redis trip, and remember a run for a second while people join.
+Why: every trip under the lock is a wait for everyone behind it. Each statement still sees what was committed before it started, so the reads see all earlier holds.
+Consequences: joining can look open for up to a second after a run closes. Booking checks again under the lock.
+
+## D-088: Load tests start by hand
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: the load tests started with every push to a pull request that touched them, and CI ran twice for each push to a pull request into main.
+Decision: start load tests by hand. CI runs once for a pull request and once on main, and a newer push cancels the older run.
+Why: hosted compute should answer a question, not repeat an answer.
+Consequences: a branch without a pull request gets no CI.
+
+## D-089: A draw instead of a stored queue
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: the queue in Redis keeps an entry per person and answers every poll.
+Options: (A) more Redis and more servers; (B) longer polling; (C) a signed ticket and a draw that everyone can work out.
+Decision: C.
+Why: the cost of waiting no longer grows with the crowd, and people can check that the draw was fair.
+Consequences: two tickets can share a place, which is harmless. People who share an address pay for the limit of 4. In the simulation, people behind addresses of 20 were 4.5% of the crowd and won about 1% of the first places.
+
+## D-090: The waiting page asks a cache, not the server
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: D-089 makes places computable. The page still needs to know how far the line has moved.
+Options: (A) a stream per person; (B) one public status, the same for everyone, that a CDN may keep for a second.
+Decision: B. The page makes no request of its own until its place comes up. In a crowd of 1,000 or more, the chart comes from a cached snapshot too.
+Why: load from waiting depends on the number of cache locations, not on the number of people.
+Consequences: what people see is up to two seconds old. The server decides again when a turn is taken. The CDN needs a rule to cache this JSON.
+
+## D-091: Accounts are saved at the first turn
+Date: 2026-12-24 · Phase: 17 · Status: accepted, replaces the asynchronous insert
+Context: every visitor cost a row, and almost none of them booked.
+Decision: the session holds the account until the one-time code is checked. The first recovery code is derived from the secret, so it need not be stored earlier.
+Consequences: codes are sent at the turn and not while waiting. Whoever knows the secret could work out first recovery codes; they could already sign sessions.
+
+## D-092: The line speeds up when turns are not taken
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: people who leave keep their place in the line, because nothing is stored about them.
+Options: (A) ask people to say when they leave; (B) double the speed every ten seconds while fewer than half of the turns are used.
+Decision: B. Turns given out are still capped at one and a half times the rate.
+Why: closed browsers tell us nothing.
+Consequences: for a few seconds more people can be due than there are turns. They retry, so order among them is not exact.
+
+## D-093: Count paid bookings in the limit per address
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: bots that paid at once were never limited (the rated load, phase 16).
+Decision: at most 6 live bookings per address and run, paid or not. An IPv6 address counts by its /64. Only trusted proxies may name the client.
+Consequences: customers of a mobile network that share an IPv4 address share the limit. Cloudflare reports that such addresses can stand for hundreds or thousands of users. Raise the limits if real users meet them.
+
+## D-094: Nobody books in the first ten seconds of a turn
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: at 100,000 visitors, bots with an address each were 10% of the crowd and got 45% of the holds. They were faster once a turn began.
+Options: (A) admit only as many as there are berths; (B) harder proofs; (C) a pause at the start of each turn.
+Decision: C, ten seconds.
+Why: people need that time for the code anyway. A lets one idle person block a berth for minutes, and B hurts slow phones most.
+Consequences: bots got 22% in the next run. The first refusal comes about 13 seconds after opening, not 5. People who need longer than ten seconds still lose to bots.
+
+## D-095: Upgrade go-redis and scan for known vulnerabilities
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: under load, one caller got the turn of another. go-redis 9.5.1 can answer out of order after a slow connection (CVE-2025-29923).
+Decision: go-redis 9.24.1, Go 1.27.5, and govulncheck in CI. A test with a slow fake Redis fails on the old version.
+Why: more retries or longer timeouts would only have made it rarer.

@@ -6,7 +6,7 @@ A Go booking engine for a fictional Tatkal train, where many people want few ber
 
 **Its promise:** no berth is sold twice on the same stretch of track, and every captured payment ends as a ticket, a waitlist place or a refund.
 
-> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. Hosted benchmarks and a public deployment are still to come ([progress](docs/PROGRESS.md)).
+> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. A public deployment is still to come ([progress](docs/PROGRESS.md)).
 
 ## The problem
 
@@ -26,6 +26,7 @@ Meera                  ███████████████████
 - **Freed berths go to the waitlist first.** The transaction that frees a berth also gives it to the next party that fits. Nobody can get in between.
 - **Nobody is cancelled on terms they did not see.** Cancelling sends back the quoted refund. If anything has changed, nothing is cancelled.
 - **Every change is live and in order.** Each transaction on a train writes one numbered event. The browser applies each number once, and asks for what it missed.
+- **Waiting costs the server nothing extra.** Places come from a draw that every browser can work out and check, so a waiting page only reads one public status that a cache can answer.
 - **Redis only runs the queue.** If it fails, new bookings pause. Tickets, payments and refunds go on.
 
 ```mermaid
@@ -45,6 +46,19 @@ stateDiagram-v2
 ```
 
 The full design is in [`docs/RAIL.md`](docs/RAIL.md).
+
+## A crowd of a million
+
+A load test sent 1,000,000 simulated visitors at one train with 72 berths, a tenth of them bots, through the real HTTP API on one laptop.
+
+| | 10,000 visitors | 1,000,000 visitors |
+|---|---:|---:|
+| Berths sold twice | 0 | 0 |
+| Captured payments lost | 0 | 0 |
+| Hold P99 | 23 ms | 47 ms |
+| Server requests each second caused by waiting | about 20 | about 20 |
+
+The visitors arrive over eight minutes, and the load tool stands in for the CDN and miniredis for Redis. Bots on 20 addresses won nothing; bots with an address each still win about twice their share. [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the method and the limits.
 
 ## Try it
 
@@ -78,6 +92,9 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 | `API_ADDR` [`:8080`], `METRICS_ADDR` [`127.0.0.1:9091`] | Where to listen |
 | `DATABASE_CONNS` [`20`] | Warm database connections |
 | `ADMISSION_RATE` [`100`] | People admitted from the queue each second |
+| `FRONT_PLACES_PER_ADDRESS` [`4`] | Queue tickets of one address that go in front; more wait behind |
+| `TURN_PAUSE_SECONDS` [`10`] | Start of a turn in which nobody can book, so that bots win nothing by being fast |
+| `TRUSTED_PROXIES` | Networks of your own proxies or CDN, such as `10.0.0.0/8`. Only they may name the client in `X-Forwarded-For` |
 | `PROOF_BITS` [`14`] | Work needed to join the queue |
 | `RUSH_BOTS` [`600`] | Bots in each rush; 0 switches rushes off. Needs fakepay |
 | `DEMO_PROVIDER` [`razorpay`], `RAZORPAY_*`, `FAKEPAY_*` | Payments, see [`docs/PAYMENTS.md`](docs/PAYMENTS.md) |
@@ -100,7 +117,8 @@ internal/booking     berths, waitlist, charting and money rules
 internal/cashier     webhooks, polling, refunds, comparison with the provider
 internal/railapi     HTTP API, live events and pages
 internal/rush        the bots on the rush screen
-internal/waitingroom queue in Redis
+internal/waitingroom the queue: counts in Redis, turns
+internal/draw        signed tickets and the draw for places
 internal/identity    guest accounts and sessions
 migrations           schema, applied on startup
 ```

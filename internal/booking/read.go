@@ -184,3 +184,47 @@ func (s *Store) Repeat(ctx context.Context, req HoldRequest) (Booking, error) {
 	}
 	return b, nil
 }
+
+// Vacancy is what is left on a run, for everyone to see.
+type Vacancy struct {
+	Free           map[string]int   `json:"free"`  // berths free all the way, by journey, such as "0-3"
+	Fares          map[string]int64 `json:"fares"` // paise for one passenger
+	WaitlistPlaces int              `json:"waitlist_places"`
+}
+
+// Vacancy answers for every journey at once, so one answer serves everybody.
+func (s *Store) Vacancy(ctx context.Context, runID uuid.UUID) (Vacancy, error) {
+	v := Vacancy{Free: map[string]int{}, Fares: map[string]int64{}}
+	legs := 0
+	var class Class
+	var km []int // from the origin, by station
+	var berths []berth
+	reads := &pgx.Batch{}
+	reads.Queue(`SELECT leg_count, class,
+			(SELECT array_agg(distance_km ORDER BY position) FROM stations WHERE train_id = runs.train_id), greatest(waitlist_limit - (SELECT count(*) FROM bookings
+			WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted')), 0) FROM runs WHERE id = $1`, runID).
+		QueryRow(func(row pgx.Row) error { return row.Scan(&legs, &class, &km, &v.WaitlistPlaces) })
+	reads.Queue(selectBerths, runID).Query(func(rows pgx.Rows) (err error) {
+		berths, err = collectBerths(rows)
+		return err
+	})
+	if err := s.db.SendBatch(ctx, reads).Close(); errors.Is(err, pgx.ErrNoRows) {
+		return Vacancy{}, ErrNotFound
+	} else if err != nil {
+		return Vacancy{}, fmt.Errorf("read vacancy: %w", err)
+	}
+	for from := range legs {
+		for to := from + 1; to <= legs; to++ {
+			n := 0
+			for _, b := range berths {
+				if b.taken&legMask(from, to) == 0 {
+					n++
+				}
+			}
+			journey := fmt.Sprintf("%d-%d", from, to)
+			v.Free[journey] = n
+			v.Fares[journey] = s.rules.Tariffs[class].Fare(km[to]-km[from], 1)
+		}
+	}
+	return v, nil
+}

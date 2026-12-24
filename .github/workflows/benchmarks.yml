@@ -1,13 +1,10 @@
 name: Benchmarks
 
 # Runs the rated load against a real server, Postgres 18 and Redis 7 on one
-# hosted machine, and keeps the results. Also runs when the load test changes.
+# hosted machine, and keeps the results. Started by hand, since it takes five
+# machines for several minutes.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "cmd/load/**"
-      - ".github/workflows/benchmarks.yml"
 
 permissions:
   contents: read
@@ -51,6 +48,7 @@ jobs:
       # The clients share this machine, so their proofs must not use it up.
       PROOF_BITS: "8"
       ADMISSION_RATE: ${{ matrix.rate }}
+      TRUSTED_PROXIES: 127.0.0.0/8
     steps:
       - uses: actions/checkout@v5
 
@@ -77,7 +75,7 @@ jobs:
           ulimit -n 65536
           .github/sample.sh > samples.txt 2>&1 &
           lscpu | grep -E '^(Model name|CPU\(s\))'
-          ./bin/load ${{ matrix.args }} -out result.json -note "${{ matrix.name }}, admission ${{ matrix.rate }}/s, commit ${{ github.event.pull_request.head.sha || github.sha }}"
+          ./bin/load ${{ matrix.args }} -out result.json -note "${{ matrix.name }}, admission ${{ matrix.rate }}/s, commit ${{ github.sha }}"
 
       - name: Show where the time went
         if: always()

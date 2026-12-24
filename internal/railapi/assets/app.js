@@ -3,7 +3,8 @@
 
 import { $, h } from "./dom.js";
 import { drawChart } from "./chart.js";
-import { follow } from "./live.js";
+import { fits, locate } from "./draw.js";
+import { follow, Grid } from "./live.js";
 
 const panel = $("panel");
 
@@ -17,6 +18,7 @@ let account = saved.get("account", null);
 let journey = saved.get("journey", { from: 0, to: 6, passengers: [{ name: "", age: "", gender: "" }] });
 let runs = [];
 let run = null; // the run on screen
+let status = null; // the queue and what is left, the same for everyone
 let view = {}; // what the panel shows
 let shown = ""; // identifies the panel already drawn
 let notice = ""; // an error to show once in the panel
@@ -41,8 +43,8 @@ class Problem extends Error {
   }
 }
 
-async function call(path, { method = "GET", body, headers = {} } = {}) {
-  if (account) headers.Authorization = `Bearer ${account.token}`;
+async function call(path, { method = "GET", body, headers = {}, shared = false } = {}) {
+  if (account && !shared) headers.Authorization = `Bearer ${account.token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
   try {
@@ -69,6 +71,7 @@ function signIn(reply) {
 
 function signOut() {
   account = null;
+  asked = "";
   saved.drop("account");
   drawAccount();
 }
@@ -108,10 +111,13 @@ async function act(fn) {
 const joinQueue = () => act(async () => {
   if (!account) signIn(await call("/auth/guest", { method: "POST", body: { display_name: "Guest" } }));
   const at = `/api/runs/${run.id}/queue`;
-  const place = await call(at);
-  if (place.challenge) await call(at, { method: "POST", body: { proof: await solve(place.challenge) } });
+  status = await call(`/api/runs/${run.id}/status`, { shared: true });
+  const proof = await solve({ text: `${run.id}.${account.user_id}`, bits: status.proof_bits });
+  const { ticket } = await call(at, { method: "POST", body: { proof } });
+  saved.set(`ticket:${run.id}`, ticket);
+  if (!status.queue.seed) saved.set(`print:${run.id}`, status.queue.fingerprint);
   saved.drop(`ended:${run.id}`);
-  if (!place.verified) await sendCode();
+  saved.drop(`code:${run.id}`);
 });
 
 const sendCode = async () => saved.set(`code:${run.id}`, (await call(`/api/runs/${run.id}/otp`, { method: "POST" })).code);
@@ -197,14 +203,56 @@ const waitlistTerms = ({ from, to }) => call(`/api/runs/${run.id}/availability?f
 const endOf = (b) => ({ cancelled: "cancelled", chart_cancelled: "unconfirmed", expired: captured(b) ? "late" : "expired", released: captured(b) ? "late" : "" })[b?.status];
 const captured = (b) => ["refunding", "refund_delayed", "refunded", "review", "paid"].includes(b?.payment.state);
 
+const early = () => Date.parse(run.opens_at) > now();
+const journeyKey = () => `${journey.from}-${journey.to}`;
+// Nothing left to try for: no berths for this party, and no waitlist place.
+const hopeless = () => Boolean(status) && journey.to > journey.from && !early()
+  && status.free[journeyKey()] < journey.passengers.length && !status.waitlist_places;
+
+// Someone who only waits sends nothing but the shared status request, which a
+// cache can answer. Their own requests start when their turn comes.
+let asked = ""; // the run whose bookings we have read since the page opened
 async function readView() {
+  let trouble = null;
+  const id = run.id;
+  try {
+    const next = await call(`/api/runs/${id}/status`, { shared: true });
+    if (run.id === id) status = next;
+  } catch (e) {
+    trouble = e;
+  }
+  if (run.id !== id) return view;
+  if (status && Boolean(feed) === status.crowded) watchChart();
+  if (status?.crowded && !early() && !document.hidden) showSnapshot(id);
+
+  const ticket = account && saved.get(`ticket:${id}`, null);
+  const own = ticket && !trouble ? await locate(ticket, status.queue) : null;
+  if (own?.state === "queued") {
+    const print = saved.get(`print:${id}`, "");
+    if (print) own.checked = await fits(status.queue.seed, print);
+  }
+  const idle = own ? own.state !== "due" : !ticket;
+  if (account && idle && !trouble && asked === id && !view.booking && !view.past) {
+    if (isOver()) return { name: "closed" };
+    return own ? { name: own.state, place: own } : { name: "plan" };
+  }
+  const findPlace = async () => {
+    if (trouble) throw trouble;
+    if (own && own.state !== "due") return own;
+    const place = await call(`/api/runs/${id}/queue`, { headers: ticket ? { "Queue-Ticket": ticket } : {} });
+    if (ticket && place.state === "absent") saved.drop(`ticket:${id}`); // that queue was lost
+    if (place.state === "admitted" && !place.verified && !saved.get(`code:${id}`, "")) await sendCode();
+    return place;
+  };
   if (account) {
+    drawNews();
     const { bookings } = await call("/api/bookings");
     const mine = bookings.filter((b) => b.run_id === run.id);
+    asked = id;
     const live = mine.find((b) => LIVE.includes(b.status));
     if (live) return { name: live.status, booking: live, terms: live.status === "wl_offered" ? await waitlistTerms(live) : null };
     const last = mine[0];
-    const place = await call(`/api/runs/${run.id}/queue`);
+    const place = await findPlace();
     if (endOf(last) && saved.get(`ended:${run.id}`) !== last.id && (isOver() || ["absent", "lapsed", "admitted"].includes(place.state))) {
       return { name: endOf(last), booking: last, place };
     }
@@ -213,11 +261,42 @@ async function readView() {
     if (place.state === "admitted" && isFull()) return { name: "admitted", place, past, terms: await waitlistTerms(journey) };
     return { name: place.state === "absent" ? "plan" : place.state, place, past };
   }
+  if (trouble) throw trouble;
   return { name: isOver() ? "closed" : "plan" };
 }
 
+// How long until the page looks again. The spread keeps a crowd from asking in
+// step, above all at opening.
+function nextLook() {
+  const spread = (ms) => ms * (0.75 + Math.random() / 2);
+  if (!run) return spread(2500);
+  if (["plan", "waiting"].includes(view.name) && early()) {
+    return Math.min(spread(20_000), Date.parse(run.opens_at) - now() + 1000 + Math.random() * 2000);
+  }
+  if (view.name === "queued") {
+    const due = 1000 * view.place.ahead / status.queue.per_second;
+    if (due < 3000) return 300 + due + Math.random() * 300; // look again just as the turn starts
+    return spread(Math.min(Math.max(due / 10, 2500), 30_000));
+  }
+  if (tooSoon()) return Math.min(spread(2500), Date.parse(view.place.books_from) - now() + 50);
+  return spread(["plan", "closed"].includes(view.name) ? 10_000 : 2500);
+}
+
+// Nobody can book in the first seconds of a turn, so that being fast wins nothing.
+const tooSoon = () => view.name === "admitted" && Date.parse(view.place.books_from) > now();
+
+let looking = 0;
 let reading = 0;
 async function refresh() {
+  try {
+    await look();
+  } finally {
+    clearTimeout(looking);
+    looking = setTimeout(refresh, nextLook());
+  }
+}
+
+async function look() {
   if (!run || busy) return;
   const turn = ++reading;
   let next;
@@ -228,14 +307,13 @@ async function refresh() {
   }
   if (turn !== reading || busy) return; // a newer read or an action took over
   view = next;
-  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, view.terms, quote, tooLate(), view.place?.verified, view.message, notice, saved.get(`code:${run.id}`, "")]);
+  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, view.terms, quote, tooLate(), view.place?.verified, view.place?.checked, early(), hopeless(), tooSoon(), view.message, notice, saved.get(`code:${run.id}`, "")]);
   if (id !== shown) {
     shown = id;
     drawPanel();
   }
   tick();
   drawSoon();
-  drawNews();
 }
 
 // --- Panel ---
@@ -244,16 +322,18 @@ const main = (label, onclick, disabled = false) => h("button", { type: "button",
 const plain = (label, onclick) => h("button", { type: "button", className: "plain", onclick }, label);
 const trip = () => `${station(journey.from)} to ${station(journey.to)}`;
 
+const FULL = "No berths are left for your journey, and the waitlist is full. You can leave now. A berth may still come free if someone does not pay.";
+
 const screens = {
   plan: () => {
-    const opens = Date.parse(run.opens_at);
-    const early = opens > now();
+    const soon = early();
     return [
-      early ? `Opens at ${time(run.opens_at)}` : "Booking is open",
-      h("p", {}, early
+      soon ? `Opens at ${time(run.opens_at)}` : "Booking is open",
+      h("p", {}, soon
         ? "Join now if you like. Everyone who joins before opening gets a random place, so there is no need to be first."
         : `${run.class === "3A" ? "Three-tier AC" : "Sleeper"}, leaving ${day(run.origin_date)}. Join the queue and book when it is your turn.`),
-      early ? h("p", { className: "clock", id: "clock" }) : null,
+      hopeless() ? h("p", {}, FULL) : null,
+      soon ? h("p", { className: "clock", id: "clock" }) : null,
       journeyForm("Join the queue", joinQueue),
     ];
   },
@@ -262,26 +342,30 @@ const screens = {
     `Opens at ${time(run.opens_at)}`,
     h("p", {}, "You are in. Your place is drawn at random and shown at opening."),
     h("p", { className: "clock", id: "clock" }),
-    ...codeStep(),
   ],
   queued: () => [
     "You are in the queue",
     h("p", { className: "clock", id: "ahead" }),
-    h("p", { className: "quiet" }, "people ahead of you, roughly. You can close this page; your place is kept."),
-    ...codeStep(),
+    h("p", { className: "quiet" }, "people ahead of you, at most. You can close this page, but come back for your turn."),
+    hopeless() ? h("p", {}, FULL) : h("p", { className: "quiet", id: "left" }),
+    view.place.checked === undefined ? null : h("p", { className: view.place.checked ? "quiet" : "error" }, view.place.checked
+      ? "The draw was not changed: it matches the fingerprint published before booking opened."
+      : "The draw does not match the fingerprint published before booking opened."),
   ],
   admitted: () => {
     const full = isFull();
+    const wait = !view.place.verified ? "Check your one-time code first."
+      : tooSoon() ? `Everyone can book from ${time(view.place.books_from)}, a few seconds into their turn. You lose nothing by reading this.` : "";
     return [
       full ? "No berths for this journey" : "Your turn",
       h("p", { className: "clock", id: "clock" }),
       h("p", { className: "quiet" }, full ? "left in your turn. A shorter journey or a smaller party may still fit." : "left to book."),
       ...codeStep(),
       full && complete() ? waitlistOffer() : null,
-      full || !complete() ? journeyForm("Book", () => book(), !view.place.verified) : [
+      full || !complete() ? journeyForm("Book", () => book(), wait) : [
         h("p", {}, `${trip()}, ${journey.passengers.map((p) => p.name).join(", ")}`),
-        main("Book", () => book(), !view.place.verified),
-        view.place.verified ? null : h("p", { className: "quiet" }, "Check your one-time code first."),
+        main("Book", () => book(), Boolean(wait)),
+        wait ? h("p", { className: "quiet" }, wait) : null,
       ],
     ];
   },
@@ -450,7 +534,7 @@ function codeStep() {
 
 const complete = () => journey.passengers.every((p) => p.name.trim() && p.age !== "" && p.gender);
 
-function journeyForm(label, submit, disabled = false) {
+function journeyForm(label, submit, wait = "") {
   const keep = () => { saved.set("journey", journey); saved.drop(`attempt:${run.id}`); };
   const redraw = () => { keep(); shown = ""; drawPanel(); showFare(); };
   const stops = (name, title) => h("label", {}, title,
@@ -476,20 +560,17 @@ function journeyForm(label, submit, disabled = false) {
       journey.passengers.length < 4 ? plain("Add a passenger", () => { journey.passengers.push({ name: "", age: "", gender: "" }); redraw(); }) : null,
       journey.passengers.length > 1 ? plain("Remove the last one", () => { journey.passengers.pop(); redraw(); }) : null),
     h("p", { id: "fare", className: "quiet" }),
-    h("button", { className: "main", disabled }, label),
-    disabled ? h("p", { className: "quiet" }, "Check your one-time code first.") : null);
+    h("button", { className: "main", disabled: Boolean(wait) }, label),
+    wait ? h("p", { className: "quiet" }, wait) : null);
 }
 
-async function showFare() {
+function showFare() {
   const { from, to } = journey;
   let text = "";
   if (to > from) {
-    try {
-      const a = await call(`/api/runs/${run.id}/availability?from=${from}&to=${to}`);
-      text = `${a.free_berths} berths free right now. ${rupees(a.fare_paise * journey.passengers.length)} in all.`;
-    } catch {
-      text = "Fare not available right now.";
-    }
+    text = status
+      ? `${status.free[journeyKey()]} berths free right now. ${rupees(status.fares[journeyKey()] * journey.passengers.length)} in all.`
+      : "Fare not available right now.";
   }
   if ($("fare") && from === journey.from && to === journey.to) $("fare").textContent = text;
 }
@@ -503,6 +584,7 @@ const deadline = () => ({
 let lastLeft = Infinity;
 function tick() {
   if (view.name === "queued" && $("ahead")) $("ahead").textContent = view.place.ahead.toLocaleString("en-IN");
+  if (view.name === "queued" && $("left")) $("left").textContent = `${status.free[journeyKey()] ?? 0} berths are free for your journey.`;
   const el = $("clock");
   if (!el || !deadline()) return;
   const left = Date.parse(deadline()) - now();
@@ -514,7 +596,7 @@ function tick() {
       if (lastLeft > ms && left <= ms && left > ms - 5000) announce(words);
     }
   }
-  if (lastLeft > 0 && left <= 0) refresh();
+  if (urgent && lastLeft > 0 && left <= 0) refresh();
   lastLeft = left;
 }
 
@@ -530,12 +612,25 @@ let due = 0;
 
 function watchChart() {
   feed?.close();
+  feed = null;
   grid = null;
   $("grid").replaceChildren();
+  if (status?.crowded) {
+    $("chart-state").textContent = "Many people are here, so the chart is a few seconds behind.";
+    return;
+  }
   feed = follow(run.id, {
     grid: (g) => { grid = g; drawSoon(); },
     live: (on) => { $("chart-state").textContent = on ? "" : "Connecting to the chart. It may be a few seconds old."; },
   });
+}
+
+// In a crowd the chart comes from a cache, not from a stream per person.
+async function showSnapshot(id) {
+  const snap = await call(`/api/runs/${id}/snapshot`, { shared: true }).catch(() => null);
+  if (!snap || run.id !== id || feed) return;
+  grid = new Grid(snap);
+  drawSoon();
 }
 
 // Many changes a second need only one drawing.
@@ -585,6 +680,9 @@ function drawRuns() {
 
 function choose(r) {
   run = r;
+  status = null;
+  view = {};
+  asked = "";
   notice = "";
   quote = null;
   shown = "";
@@ -642,5 +740,4 @@ async function start() {
 
 document.addEventListener("visibilitychange", () => (document.hidden ? feed?.pause() : feed?.resume()));
 setInterval(tick, 1000);
-setInterval(refresh, 2500);
 start();
