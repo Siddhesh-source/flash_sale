@@ -72,8 +72,15 @@ jobs:
       - name: Send the crowd
         run: |
           ulimit -n 65536
+          .github/sample.sh > samples.txt 2>&1 &
           lscpu | grep -E '^(Model name|CPU\(s\))'
           ./bin/load ${{ matrix.args }} -out result.json -note "${{ matrix.name }}, admission ${{ matrix.rate }}/s, commit ${{ github.event.pull_request.head.sha || github.sha }}"
+
+      - name: Show where the time went
+        if: always()
+        run: |
+          curl -s http://127.0.0.1:9091/metrics | grep '^http_request_duration_seconds' > latency.txt
+          head -150 samples.txt
 
       - name: Show errors
         if: always()
@@ -83,4 +90,7 @@ jobs:
         if: always()
         with:
           name: ${{ matrix.name }}
-          path: result.json
+          path: |
+            result.json
+            samples.txt
+            latency.txt
