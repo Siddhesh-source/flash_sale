@@ -7,8 +7,10 @@
 -- script, so there is no worker to crash.
 --
 -- The hash tag puts one run's keys on one node. Returns state, people ahead,
--- and admission expiry in milliseconds.
+-- admission expiry in milliseconds, and whether the user has passed the code
+-- check.
 local places, admitted, meta = KEYS[1], KEYS[2], KEYS[3]
+local verified = redis.call('EXISTS', KEYS[4])
 local action, user = ARGV[1], ARGV[2]
 local rate, admission = tonumber(ARGV[3]), tonumber(ARGV[4])
 
@@ -20,7 +22,7 @@ if action == 'join' then
 end
 local opens = tonumber(redis.call('HGET', meta, 'opens_at'))
 if not opens then
-  return {'absent', 0, 0}
+  return {'absent', 0, 0, verified}
 end
 
 local line = tonumber(redis.call('HGET', meta, 'line') or '0')
@@ -65,15 +67,15 @@ if action == 'join' then
 end
 
 if not rank then
-  return {'absent', 0, 0}
+  return {'absent', 0, 0, verified}
 end
 if now < opens then
-  return {'waiting', 0, 0}
+  return {'waiting', 0, 0, verified}
 end
 if expires > now then
-  return {'admitted', 0, expires}
+  return {'admitted', 0, expires, verified}
 end
 if expires > 0 then
-  return {'lapsed', 0, 0}
+  return {'lapsed', 0, 0, verified}
 end
-return {'queued', math.max(0, rank - math.floor(line)), 0}
+return {'queued', math.max(0, rank - math.floor(line)), 0, verified}

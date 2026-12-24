@@ -80,7 +80,7 @@ func (r *Room) Position(ctx context.Context, run, user uuid.UUID) (Position, err
 
 func (r *Room) call(ctx context.Context, run, user uuid.UUID, action string, extra ...any) (Position, error) {
 	args := append([]any{action, user.String(), r.rate, r.admission.Milliseconds()}, extra...)
-	keys := []string{key(run, "places"), key(run, "admitted"), key(run, "meta")}
+	keys := []string{key(run, "places"), key(run, "admitted"), key(run, "meta"), key(run, "verified:"+user.String())}
 	reply, err := queueScript.Run(ctx, r.rdb, keys, args...).Slice()
 	if err != nil {
 		return Position{}, unavailable(err)
@@ -88,18 +88,14 @@ func (r *Room) call(ctx context.Context, run, user uuid.UUID, action string, ext
 	state, ok1 := reply[0].(string)
 	ahead, ok2 := reply[1].(int64)
 	expires, ok3 := reply[2].(int64)
-	if !ok1 || !ok2 || !ok3 {
+	verified, ok4 := reply[3].(int64)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return Position{}, fmt.Errorf("waiting room: unexpected reply %v", reply)
 	}
-	p := Position{State: State(state), Ahead: int(ahead)}
+	p := Position{State: State(state), Ahead: int(ahead), Verified: verified == 1}
 	if p.State == Admitted {
 		p.ExpiresAt = time.UnixMilli(expires)
 	}
-	verified, err := r.rdb.Exists(ctx, key(run, "verified:"+user.String())).Result()
-	if err != nil {
-		return Position{}, unavailable(err)
-	}
-	p.Verified = verified == 1
 	return p, nil
 }
 
