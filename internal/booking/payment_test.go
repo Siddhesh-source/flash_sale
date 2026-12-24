@@ -274,7 +274,7 @@ func TestDatabaseRefusesImpossibleMoney(t *testing.T) {
 		"payments_one_per_ticket":      `INSERT INTO payments (order_id, booking_id, provider, provider_payment_id, amount_paise, currency, status, disposition) SELECT order_id, booking_id, provider, provider_payment_id || 'x', amount_paise, currency, status, disposition FROM payments WHERE provider_payment_id = $1`,
 	} {
 		_, err := db.Exec(t.Context(), q, p.ID)
-		assert.ErrorContains(t, err, name)
+		assert.ErrorContains(t, err, name, name)
 	}
 	assert.Equal(t, Booked, statusOf(t, s, b).Status)
 }
