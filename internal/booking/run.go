@@ -43,6 +43,48 @@ type NewRun struct {
 // CreateRun adds a run with its berths, and the demo train if it is missing.
 // New holds stop early enough that every hold ends before the chart.
 func (s *Store) CreateRun(ctx context.Context, r NewRun) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var err error
+		id, err = s.createRun(ctx, tx, r)
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, nil
+}
+
+// EnsureDemoRuns keeps one bookable run per class, so a visitor always finds
+// one. Replicas may call it together; the advisory lock lets one act at a time.
+func (s *Store) EnsureDemoRuns(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('demo runs'))`); err != nil {
+			return fmt.Errorf("lock demo runs: %w", err)
+		}
+		for _, class := range []Class{ThreeAC, Sleeper} {
+			var now time.Time
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT clock_timestamp(), EXISTS (SELECT 1 FROM runs
+				WHERE class = $1 AND charted_at IS NULL AND opens_at <= clock_timestamp()
+				AND closes_at > clock_timestamp())`, string(class)).Scan(&now, &exists); err != nil {
+				return fmt.Errorf("find demo run: %w", err)
+			}
+			if exists {
+				continue
+			}
+			departs := now.Add(32 * time.Hour)
+			if _, err := s.createRun(ctx, tx, NewRun{
+				OriginDate: departs.In(IST), Class: class, Coaches: 1, OpensAt: now, ChartAt: departs.Add(-8 * time.Hour),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) createRun(ctx context.Context, tx pgx.Tx, r NewRun) (uuid.UUID, error) {
 	if r.Coaches < 1 {
 		return uuid.Nil, fmt.Errorf("create run: need at least one coach")
 	}
@@ -53,7 +95,7 @@ func (s *Store) CreateRun(ctx context.Context, r NewRun) (uuid.UUID, error) {
 	id := uuid.New()
 	closesAt := r.ChartAt.Add(-s.rules.PayWindow - s.rules.SettleGrace)
 
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := func() error {
 		if _, err := tx.Exec(ctx, `INSERT INTO trains (id, name) VALUES ($1, 'Demo Express') ON CONFLICT DO NOTHING`, DemoTrain); err != nil {
 			return err
 		}
@@ -74,7 +116,7 @@ func (s *Store) CreateRun(ctx context.Context, r NewRun) (uuid.UUID, error) {
 			FROM generate_series(1, $4::int) c, generate_series(1, $5::int) n`,
 			id, prefix, berthKinds, r.Coaches, berthsPerCoach)
 		return err
-	})
+	}()
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("create run: %w", err)
 	}

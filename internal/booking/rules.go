@@ -38,7 +38,14 @@ type Rules struct {
 	MaxParty    int
 	PayWindow   time.Duration // hold start to pay_by, shown to the passenger
 	SettleGrace time.Duration // extra time for a slow payment confirmation
+	AgentDelay  time.Duration // agents may not book this long after opening
 	Tariffs     map[Class]Tariff
+
+	// Limits per client address on one run, so free guest accounts cannot
+	// lock up a train. People behind one shared address share them.
+	MaxUnpaidPerClient  int
+	MaxExpiredPerClient int
+	ExpiredWindow       time.Duration
 }
 
 // DefaultRules returns the demo rules. Per-kilometre fares are fictional.
@@ -47,6 +54,12 @@ func DefaultRules() Rules {
 		MaxParty:    4,
 		PayWindow:   8 * time.Minute,
 		SettleGrace: 2 * time.Minute,
+		AgentDelay:  30 * time.Minute,
+
+		MaxUnpaidPerClient:  6,
+		MaxExpiredPerClient: 6,
+		ExpiredWindow:       30 * time.Minute,
+
 		Tariffs: map[Class]Tariff{
 			ThreeAC: {PerKm: 120, TatkalPercent: 30, TatkalMin: 300_00, TatkalMax: 400_00},
 			Sleeper: {PerKm: 45, TatkalPercent: 30, TatkalMin: 100_00, TatkalMax: 200_00},

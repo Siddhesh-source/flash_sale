@@ -20,11 +20,12 @@ type HoldRequest struct {
 	From, To       int
 	Passengers     []Passenger
 	IdempotencyKey string
+	Client         []byte // identifies the caller's address for hold limits; nil means no limit
 }
 
 func (r HoldRequest) validate(maxParty int) error {
-	if r.UserID == uuid.Nil || r.IdempotencyKey == "" {
-		return fmt.Errorf("%w: user and idempotency key are required", ErrInvalid)
+	if r.UserID == uuid.Nil || r.IdempotencyKey == "" || len(r.IdempotencyKey) > 200 {
+		return fmt.Errorf("%w: a user and an idempotency key of up to 200 characters are required", ErrInvalid)
 	}
 	if r.From < 0 || r.To <= r.From {
 		return fmt.Errorf("%w: the journey must end after it starts", ErrInvalid)
@@ -33,7 +34,7 @@ func (r HoldRequest) validate(maxParty int) error {
 		return fmt.Errorf("%w: a booking has 1 to %d passengers", ErrInvalid, maxParty)
 	}
 	for _, p := range r.Passengers {
-		if strings.TrimSpace(p.Name) == "" || p.Age < 0 || p.Age > 125 || (p.Gender != "F" && p.Gender != "M" && p.Gender != "X") {
+		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 200 || p.Age < 0 || p.Age > 125 || (p.Gender != "F" && p.Gender != "M" && p.Gender != "X") {
 			return fmt.Errorf("%w: each passenger needs a name, an age and a gender of F, M or X", ErrInvalid)
 		}
 	}
@@ -62,8 +63,20 @@ func (s *Store) Hold(ctx context.Context, req HoldRequest) (Booking, error) {
 	}
 
 	var booking Booking
-	err = s.change(ctx, req.RunID, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
-		now, err := readForHold(ctx, tx, run, req)
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		booking, err = s.hold(ctx, tx, req, hash)
+		return err
+	})
+	if err != nil {
+		return Booking{}, err
+	}
+	return booking, nil
+}
+
+func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byte) (Booking, error) {
+	var booking Booking
+	err := changeIn(ctx, tx, req.RunID, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
+		now, err := s.readForHold(ctx, tx, run, req)
 		if err != nil {
 			return nil, err
 		}
@@ -77,11 +90,17 @@ func (s *Store) Hold(ctx context.Context, req HoldRequest) (Booking, error) {
 		if !run.open() {
 			return nil, ErrNotOpen
 		}
+		if now.agent && run.now.Before(run.opensAt.Add(s.rules.AgentDelay)) {
+			return nil, ErrAgentWindow
+		}
 		if req.To > run.legCount {
 			return nil, fmt.Errorf("%w: the journey leaves the route", ErrInvalid)
 		}
 		if now.active {
 			return nil, ErrAlreadyBooked
+		}
+		if now.unpaid >= s.rules.MaxUnpaidPerClient || now.expired >= s.rules.MaxExpiredPerClient {
+			return nil, ErrTooManyHolds
 		}
 		chosen := chooseBerths(now.berths, req.From, req.To, run.legCount, len(req.Passengers))
 		if chosen == nil {
@@ -117,11 +136,14 @@ type holdState struct {
 	first     *Booking // an earlier booking with the same key, if any
 	firstHash []byte
 	active    bool // the user already has a live booking on this run
+	agent     bool
+	unpaid    int // holds this client has now
+	expired   int // holds this client let expire recently
 	berths    []berth
 	km        int
 }
 
-func readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req HoldRequest) (holdState, error) {
+func (s *Store) readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req HoldRequest) (holdState, error) {
 	var st holdState
 	reads := &pgx.Batch{}
 	reads.Queue(`SELECT `+bookingColumns+`, k.request_hash FROM bookings k
@@ -134,9 +156,14 @@ func readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req HoldRequest)
 			st.first = &b
 			return err
 		})
-	reads.Queue(`SELECT EXISTS (SELECT 1 FROM bookings WHERE run_id = $1 AND user_id = $2
-		AND status IN ('held', 'wl_offered', 'waitlisted', 'booked'))`, run.id, req.UserID).
-		QueryRow(func(row pgx.Row) error { return row.Scan(&st.active) })
+	reads.Queue(`SELECT
+		EXISTS (SELECT 1 FROM bookings WHERE run_id = $1 AND user_id = $2
+			AND status IN ('held', 'wl_offered', 'waitlisted', 'booked')),
+		EXISTS (SELECT 1 FROM users WHERE id = $2 AND account_type = 'agent'),
+		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'held'),
+		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'expired'
+			AND hold_expires_at > $4)`, run.id, req.UserID, req.Client, run.now.Add(-s.rules.ExpiredWindow)).
+		QueryRow(func(row pgx.Row) error { return row.Scan(&st.active, &st.agent, &st.unpaid, &st.expired) })
 	reads.Queue(`
 		SELECT b.id, b.coach, b.number, b.bay, coalesce(a.taken, 0)
 		FROM berths b LEFT JOIN (
@@ -169,10 +196,10 @@ func readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req HoldRequest)
 func queueHold(writes *pgx.Batch, run lockedRun, req HoldRequest, hash []byte, b Booking, chosen []berth) {
 	writes.Queue(`
 		INSERT INTO bookings (id, run_id, leg_count, user_id, legs, party_size, status, fare_paise,
-		                      pay_by, hold_expires_at, idempotency_key, request_hash)
-		VALUES ($1, $2, $3, $4, int4range($5, $6), $7, 'held', $8, $9, $10, $11, $12)`,
+		                      pay_by, hold_expires_at, idempotency_key, request_hash, client_hash)
+		VALUES ($1, $2, $3, $4, int4range($5, $6), $7, 'held', $8, $9, $10, $11, $12, $13)`,
 		b.ID, run.id, run.legCount, b.UserID, b.From, b.To, len(req.Passengers), b.FarePaise,
-		b.PayBy, b.HoldExpiresAt, req.IdempotencyKey, hash)
+		b.PayBy, b.HoldExpiresAt, req.IdempotencyKey, hash, req.Client)
 	for i, p := range req.Passengers {
 		passengerID := uuid.New()
 		writes.Queue(`INSERT INTO passengers (id, booking_id, name, age, gender) VALUES ($1, $2, $3, $4, $5)`,
