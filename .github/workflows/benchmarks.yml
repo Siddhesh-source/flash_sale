@@ -48,6 +48,7 @@ jobs:
       # The clients share this machine, so their proofs must not use it up.
       PROOF_BITS: "8"
       ADMISSION_RATE: ${{ matrix.rate }}
+      TRUSTED_PROXIES: 127.0.0.0/8
     steps:
       - uses: actions/checkout@v5
 

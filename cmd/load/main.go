@@ -1,10 +1,11 @@
 // Command load sends a crowd through a running server as browsers would: open
-// an account, solve the proof, wait in the queue, check the code, book and pay.
-// Then it checks the database and prints each target with what was measured.
+// an account, solve the proof, join, wait, check the code, book and pay. Then
+// it checks the database and prints each target with what was measured.
 //
-// Every client has its own address in 127.0.0.0/8, so the server's limits apply
-// as they would to real visitors. That works on Linux and Windows, and needs
-// the server on this machine. The server must use fakepay, with RUSH_BOTS=0.
+// It also stands in for the CDN: a few edges keep the public status for one
+// second, so most looks at it never reach the server. Every visitor names their
+// own address in X-Forwarded-For, so the server must trust this machine with
+// TRUSTED_PROXIES. It must use fakepay, with RUSH_BOTS=0.
 package main
 
 import (
@@ -28,6 +29,8 @@ type options struct {
 	people, bots          int
 	botAddresses          int
 	over                  time.Duration
+	before                float64
+	edges                 int
 	coaches               int
 	patience              time.Duration
 	out, note             string
@@ -42,7 +45,9 @@ func main() {
 	flag.IntVar(&o.people, "people", 9000, "people, each with one account and one address")
 	flag.IntVar(&o.bots, "bots", 1000, "bot accounts wanted")
 	flag.IntVar(&o.botAddresses, "bot-addresses", 20, "addresses the bots share")
-	flag.DurationVar(&o.over, "over", 10*time.Second, "time over which the people arrive; booking opens halfway")
+	flag.DurationVar(&o.over, "over", 10*time.Second, "time over which the people arrive")
+	flag.Float64Var(&o.before, "before", 0.9, "share of that time before booking opens")
+	flag.IntVar(&o.edges, "edges", 20, "places of the CDN that each keep their own copy of the status")
 	flag.IntVar(&o.coaches, "coaches", 1, "coaches in the run, 72 berths each")
 	flag.DurationVar(&o.patience, "patience", 5*time.Minute, "how long a client keeps trying")
 	flag.StringVar(&o.out, "out", "", "also save the result as JSON here")
@@ -69,11 +74,17 @@ type Result struct {
 	Ends         map[string]int `json:"ends"`                   // how each client's visit ended
 	PeopleHeld   int            `json:"people_with_berths"`
 	BotsHeld     int            `json:"bots_with_berths"`
-	BotAccounts  int            `json:"bot_accounts"` // that the limits let them open
 
+	Tickets       int   `json:"tickets"`        // in the queue
+	BotTickets    int   `json:"bot_tickets"`    // that the limits let them get
+	Early         int   `json:"early_tickets"`  // given out before opening
+	Looks         int64 `json:"looks"`          // at the public status
+	StatusFetches int64 `json:"status_fetches"` // looks that reached the server
+
+	Join       Times   `json:"join"`              // open an account and join
 	Hold       Times   `json:"hold"`              // the request that got berths
 	Refusal    Times   `json:"refusal"`           // the request that found none
-	Queue      Times   `json:"queue"`             // one look at the queue
+	Status     Times   `json:"status"`            // reading the public status from the server
 	Ticket     Times   `json:"capture_to_ticket"` // money accepted to ticket saved
 	Release    Times   `json:"deadline_to_free"`  // hold ended to berth free
 	WebhookP99 float64 `json:"webhook_p99_at_most_ms"`
@@ -101,7 +112,7 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	start := time.Now().Add(time.Second)
-	opens := start.Add(o.over / 2)
+	opens := start.Add(time.Duration(float64(o.over) * o.before))
 	id, err := store.CreateRun(ctx, booking.NewRun{OriginDate: opens.Add(32 * time.Hour).In(booking.IST), Class: booking.ThreeAC,
 		Provider: "fakepay", Coaches: o.coaches, OpensAt: opens, ChartAt: opens.Add(24 * time.Hour)})
 	if err != nil {

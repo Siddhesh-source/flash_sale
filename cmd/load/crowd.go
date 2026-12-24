@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,7 +18,9 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/admission"
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
 	"github.com/Siddhesh-source/flash-sale/internal/cashier"
+	"github.com/Siddhesh-source/flash-sale/internal/draw"
 	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 	"github.com/google/uuid"
 )
 
@@ -27,84 +29,278 @@ type crowd struct {
 	options
 	run          uuid.UUID
 	start, opens time.Time
+	http         *http.Client
+	edges        []edge
+	joined       chan *visitor // to the ones who wait
+	busy         atomic.Int64  // visitors who are arriving or have their turn
 
-	requests, failed atomic.Int64
+	requests, failed atomic.Int64 // to our server or the bank
+	polls, fetches   atomic.Int64 // looks at the status, and those that reached our server
 
 	mu                   sync.Mutex
+	joins, looks         []time.Duration
 	holds, refusals      []time.Duration
-	looks                []time.Duration
 	ends                 map[string]int
 	problems             map[string]int
 	paid                 map[string]time.Time // when the provider said yes, by payment ID
 	peopleHeld, botsHeld int
-	botAccounts          int
+	tickets, botTickets  int
+	early                int // tickets given out before opening
 	soldOut              time.Time
 }
 
 func newCrowd(o options, run uuid.UUID, start, opens time.Time) *crowd {
-	return &crowd{options: o, run: run, start: start, opens: opens,
-		ends: map[string]int{}, problems: map[string]int{}, paid: map[string]time.Time{}}
+	c := &crowd{options: o, run: run, start: start, opens: opens, edges: make([]edge, o.edges), joined: make(chan *visitor, 10_000),
+		ends: map[string]int{}, problems: map[string]int{}, paid: map[string]time.Time{},
+		http: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
+			MaxConnsPerHost: 1000, MaxIdleConnsPerHost: 1000, IdleConnTimeout: 30 * time.Second}}}
+	return c
 }
+
+// status is what the page of someone who waits reads.
+type status struct {
+	State     string           `json:"state"`
+	ProofBits int              `json:"proof_bits"`
+	Queue     waitingroom.Line `json:"queue"`
+	booking.Vacancy
+	seed []byte
+}
+
+// edge is one place of a CDN. It keeps the status for the second that the
+// server allows, and asks for a new one only when somebody wants it.
+type edge struct {
+	mu     sync.Mutex
+	status status
+	read   time.Time
+}
+
+func (v *visitor) look(ctx context.Context) (status, error) {
+	v.polls.Add(1)
+	e := &v.edges[v.number%len(v.edges)]
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if time.Since(e.read) < time.Second {
+		return e.status, nil
+	}
+	v.fetches.Add(1)
+	var s status
+	took, err := v.call(ctx, "GET", v.server+"/api/runs/"+v.run.String()+"/status", nil, &s, "")
+	if err != nil {
+		return status{}, err
+	}
+	if s.seed, err = hex.DecodeString(s.Queue.Seed); err != nil {
+		return status{}, err
+	}
+	e.status, e.read = s, time.Now()
+	v.mu.Lock()
+	v.looks = append(v.looks, took)
+	v.mu.Unlock()
+	return s, nil
+}
+
+// visitor is a person or a bot. It is small, because there may be a million.
+type visitor struct {
+	*crowd
+	number          int
+	address         string
+	token, ticket   string
+	next            time.Time // when to look at the status again
+	place           uint64    // in its lane, once the draw is known
+	lane            draw.Lane
+	placed, bot     bool
+	waits           bool // would take a waitlist place
+	from, to, party uint8
+}
+
+func (c *crowd) visitor(number int, address string, bot bool) *visitor {
+	from := rand.IntN(6)
+	return &visitor{crowd: c, number: number, address: address, bot: bot, waits: !bot && rand.IntN(4) == 0,
+		from: uint8(from), to: uint8(from + 1 + rand.IntN(6-from)), party: uint8(1 + rand.IntN(4))}
+}
+
+func (v *visitor) fits(s status) bool {
+	return s.Free[fmt.Sprintf("%d-%d", v.from, v.to)] >= int(v.party)
+}
+
+// arrivers is how many visitors can be joining at the same moment.
+const arrivers = 256
 
 func (c *crowd) visit(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, c.patience)
 	defer cancel()
-	var all sync.WaitGroup
-	enter := func(v *visitor, arrives time.Time) {
-		all.Go(func() {
-			defer v.http.CloseIdleConnections()
-			end, err := "ran out of time", pause(ctx, time.Until(arrives))
-			if err == nil {
-				end, err = v.book(ctx)
+	defer c.http.CloseIdleConnections()
+
+	c.busy.Add(1) // until everyone has arrived
+	var arriving sync.WaitGroup
+	arrivals := make(chan *visitor, arrivers)
+	for range arrivers {
+		arriving.Go(func() {
+			for v := range arrivals {
+				v.finish(ctx, v.arrive)
 			}
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if err != nil {
-				if end = "ran out of time"; ctx.Err() == nil {
-					end = "failed"
-					c.problems[err.Error()]++
-				}
-			}
-			if v.bot {
-				end = "bot: " + end
-			}
-			c.ends[end]++
 		})
 	}
-	for i := range c.people {
-		address := net.IPv4(127, byte(16+i>>16), byte(i>>8), byte(i))
-		enter(c.visitor(address, false), c.start.Add(time.Duration(float64(c.over)*float64(i)/float64(c.people))))
+	arriving.Go(func() {
+		defer close(arrivals)
+		for i := range c.people {
+			if pause(ctx, time.Until(c.start.Add(time.Duration(float64(c.over)*float64(i)/float64(c.people))))) != nil {
+				return
+			}
+			c.busy.Add(1)
+			arrivals <- c.visitor(i, fmt.Sprintf("10.%d.%d.%d", i>>16, i>>8&255, i&255), false)
+		}
+	})
+	// Bots start at the first moment and open accounts as fast as the limits
+	// let them, until booking opens.
+	var left atomic.Int64
+	left.Store(int64(c.bots))
+	for i := range min(2*c.botAddresses, c.bots) {
+		arriving.Go(func() {
+			address := fmt.Sprintf("192.168.%d.%d", i%c.botAddresses>>8, i%c.botAddresses&255)
+			for time.Now().Before(c.opens) && left.Add(-1) >= 0 {
+				c.busy.Add(1)
+				v := c.visitor(i, address, true)
+				v.finish(ctx, v.arrive)
+			}
+		})
 	}
-	for i := range c.bots { // all there from the first moment
-		enter(c.visitor(net.IPv4(127, 8, 0, byte(1+i%c.botAddresses)), true), c.start)
+	go func() { arriving.Wait(); c.busy.Add(-1) }()
+	c.wait(ctx)
+}
+
+// finish runs one part of a visit, and counts how the visit ended if it did.
+func (v *visitor) finish(ctx context.Context, part func(context.Context) (string, error)) {
+	defer v.busy.Add(-1)
+	end, err := part(ctx)
+	if err == nil && end == "" {
+		return // now waiting
 	}
-	done := make(chan struct{})
-	go func() { all.Wait(); close(done) }()
-	for tick := time.NewTicker(10 * time.Second); ; {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err != nil {
+		if end = "ran out of time"; ctx.Err() == nil {
+			end = "failed"
+			v.problems[err.Error()]++
+		}
+	}
+	v.count(end)
+}
+
+// count needs the lock.
+func (v *visitor) count(end string) {
+	if v.bot {
+		end = "bot: " + end
+	}
+	v.ends[end]++
+}
+
+// wait keeps those who wait, who are only data, and looks at the status for
+// each of them as often as the page would.
+func (c *crowd) wait(ctx context.Context) {
+	var all []*visitor
+	keep := func(v *visitor) {
+		v.next = time.Now().Add(spread(v.delay(status{}, 0)))
+		all = append(all, v)
+	}
+	tick, report := time.NewTicker(100*time.Millisecond), time.NewTicker(10*time.Second)
+	defer tick.Stop()
+	defer report.Stop()
+	for {
 		select {
-		case <-done:
-			tick.Stop()
-			return
-		case <-tick.C:
+		case v := <-c.joined:
+			keep(v)
+			continue
+		case <-report.C:
 			c.mu.Lock()
-			fmt.Printf("%4.0f s  %d requests, %d failed, %d held, %d found no berth\n",
-				time.Since(c.start).Seconds(), c.requests.Load(), c.failed.Load(), len(c.holds), len(c.refusals))
+			fmt.Printf("%4.0f s  %d waiting, %d requests, %d failed, %d looks at the edge, %d held, %d found no berth\n", time.Since(c.start).Seconds(),
+				len(all), c.requests.Load(), c.failed.Load(), c.polls.Load(), len(c.holds), len(c.refusals))
 			c.mu.Unlock()
+			continue
+		case <-tick.C:
+		}
+		now := time.Now()
+		stay := all[:0]
+		for _, v := range all {
+			if now.Before(v.next) || !v.decide(ctx, now) {
+				stay = append(stay, v)
+			}
+		}
+		clear(all[len(stay):])
+		all = stay
+		// busy is read first: a visitor is in the channel before it is not busy.
+		if (len(all) == 0 && c.busy.Load() == 0 && len(c.joined) == 0) || ctx.Err() != nil {
+			c.mu.Lock()
+			for _, v := range all {
+				v.count("still waiting at the end")
+			}
+			c.mu.Unlock()
+			for c.busy.Load() > 0 {
+				select {
+				case <-c.joined:
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			return
 		}
 	}
 }
 
-type visitor struct {
-	*crowd
-	bot   bool
-	http  *http.Client
-	token string
+// decide looks at the status and reports whether the visitor stops waiting.
+func (v *visitor) decide(ctx context.Context, now time.Time) bool {
+	s, err := v.look(ctx)
+	if err != nil {
+		v.next = now.Add(spread(2500 * time.Millisecond))
+		return false
+	}
+	if len(s.seed) == 0 {
+		v.next = now.Add(spread(v.delay(s, 0)))
+		return false
+	}
+	if !v.fits(s) && (s.WaitlistPlaces == 0 || !v.waits) {
+		v.mu.Lock()
+		v.count("left when the status said full")
+		v.mu.Unlock()
+		return true
+	}
+	lane := s.Queue.Lanes
+	if !v.placed {
+		t, err := draw.Read(v.ticket)
+		if err != nil {
+			panic(err) // it was read when it was given out
+		}
+		v.place, v.lane, v.placed = t.Place(s.seed, lane[t.Lane].Drawn), t.Lane, true
+	}
+	if v.place < lane[v.lane].Line {
+		v.busy.Add(1)
+		go v.finish(ctx, v.book)
+		return true
+	}
+	ahead := v.place - lane[v.lane].Line
+	if v.lane == draw.Back {
+		ahead += lane[0].Drawn + lane[0].Late - lane[0].Line
+	}
+	v.next = now.Add(spread(v.delay(s, ahead)))
+	return false
 }
 
-func (c *crowd) visitor(address net.IP, bot bool) *visitor {
-	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: address}, Timeout: 10 * time.Second}
-	return &visitor{crowd: c, bot: bot, http: &http.Client{Timeout: 15 * time.Second,
-		Transport: &http.Transport{DialContext: dialer.DialContext, MaxIdleConnsPerHost: 1, IdleConnTimeout: 30 * time.Second}}}
+// delay is how long the page would wait before it looks again.
+func (v *visitor) delay(s status, ahead uint64) time.Duration {
+	switch untilOpen := time.Until(v.opens); {
+	case untilOpen > 0 && v.bot:
+		return min(20*time.Second, untilOpen)
+	case untilOpen > 0:
+		return min(20*time.Second, untilOpen+rand.N(3*time.Second))
+	case v.bot:
+		return 500 * time.Millisecond
+	case s.Queue.PerSecond == 0:
+		return 2500 * time.Millisecond
+	default:
+		return min(max(100*time.Millisecond*time.Duration(ahead)/time.Duration(s.Queue.PerSecond), 2500*time.Millisecond), 30*time.Second)
+	}
+}
+
+func spread(d time.Duration) time.Duration {
+	return time.Duration(float64(d) * (0.75 + rand.Float64()/2))
 }
 
 func pause(ctx context.Context, d time.Duration) error {
@@ -133,7 +329,8 @@ func refusedWith(err error, code string) bool {
 
 // call makes one request. When told to slow down, or when our server fails, it
 // waits and tries again, as the page does. Every failure is counted.
-func (v *visitor) call(ctx context.Context, method, url string, body, into any, key string) (time.Duration, error) {
+func (v *visitor) call(ctx context.Context, method, url string, body, into any, key string, ticket ...string) (time.Duration, error) {
+	at := strings.Join(ticket, "")
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return 0, err
@@ -144,6 +341,10 @@ func (v *visitor) call(ctx context.Context, method, url string, body, into any, 
 			return 0, err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", v.address) // as a CDN would
+		if at != "" {
+			req.Header.Set("Queue-Ticket", at)
+		}
 		if v.token != "" {
 			req.Header.Set("Authorization", "Bearer "+v.token)
 		}
@@ -224,40 +425,73 @@ func innermost(err error) error {
 	return err
 }
 
-type place struct {
-	State     string `json:"state"`
-	Challenge *struct {
-		Text string `json:"text"`
-		Bits int    `json:"bits"`
-	} `json:"challenge"`
-}
-
-// book is one visit from arrival to a ticket or a no. It returns how it ended.
-func (v *visitor) book(ctx context.Context) (string, error) {
-	run := v.server + "/api/runs/" + v.run.String()
+// arrive looks at the status, opens an account and joins the queue.
+func (v *visitor) arrive(ctx context.Context) (string, error) {
+	s, err := v.look(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !time.Now().Before(v.opens) && !v.fits(s) && (s.WaitlistPlaces == 0 || !v.waits) {
+		return "did not join, the status said full", nil
+	}
 	var account struct {
 		Token string `json:"token"`
+		User  string `json:"user_id"`
 	}
-	if _, err := v.call(ctx, "POST", v.server+"/auth/guest", map[string]string{"display_name": "Simulated"}, &account, ""); err != nil {
+	opened, err := v.call(ctx, "POST", v.server+"/auth/guest", map[string]string{"display_name": "Simulated"}, &account, "")
+	if err != nil {
 		return "", err
 	}
 	v.token = account.Token
+	proof := admission.Solve(v.run.String()+"."+account.User, s.ProofBits)
+	var at struct {
+		State  string `json:"state"`
+		Ticket string `json:"ticket"`
+	}
+	took, err := v.call(ctx, "POST", v.server+"/api/runs/"+v.run.String()+"/queue", map[string]string{"proof": proof}, &at, "")
+	if err != nil {
+		return "", err
+	}
+	if _, err := draw.Read(at.Ticket); err != nil {
+		return "", err
+	}
+	v.ticket = at.Ticket
+	v.mu.Lock()
+	v.joins = append(v.joins, opened+took)
+	v.tickets++
 	if v.bot {
-		v.mu.Lock()
-		v.botAccounts++
-		v.mu.Unlock()
+		v.botTickets++
 	}
+	if at.State == "waiting" {
+		v.early++
+	}
+	v.mu.Unlock()
+	select {
+	case v.joined <- v:
+		return "", nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
 
-	var at place
-	if _, err := v.call(ctx, "GET", run+"/queue", nil, &at, ""); err != nil {
-		return "", err
+// book takes the turn, from the one-time code to a ticket or a no.
+func (v *visitor) book(ctx context.Context) (string, error) {
+	run := v.server + "/api/runs/" + v.run.String()
+	var at struct {
+		State string `json:"state"`
 	}
-	if at.Challenge == nil {
-		return "", errors.New("the queue gave no challenge")
-	}
-	proof := admission.Solve(at.Challenge.Text, at.Challenge.Bits)
-	if _, err := v.call(ctx, "POST", run+"/queue", map[string]string{"proof": proof}, &at, ""); err != nil {
-		return "", err
+	for at.State != "admitted" {
+		if at.State != "" {
+			if err := pause(ctx, spread(2500*time.Millisecond)); err != nil {
+				return "", err
+			}
+		}
+		if _, err := v.call(ctx, "GET", run+"/queue", nil, &at, "", v.ticket); err != nil {
+			return "", err
+		}
+		if at.State != "queued" && at.State != "admitted" {
+			return "", errors.New("the server says " + at.State + " when a turn was due")
+		}
 	}
 	for checked := false; !checked; {
 		var code struct {
@@ -272,33 +506,18 @@ func (v *visitor) book(ctx context.Context) (string, error) {
 		}
 		checked = err == nil
 	}
-	every, think := 2500*time.Millisecond, between(time.Second, 5*time.Second) // the page asks this often
-	if v.bot {
-		every, think = 500*time.Millisecond, 0
-	}
-	for at.State != "admitted" {
-		if err := pause(ctx, every); err != nil {
+	if !v.bot {
+		if err := pause(ctx, between(time.Second, 5*time.Second)); err != nil {
 			return "", err
 		}
-		took, err := v.call(ctx, "GET", run+"/queue", nil, &at, "")
-		if err != nil {
-			return "", err
-		}
-		v.mu.Lock()
-		v.looks = append(v.looks, took)
-		v.mu.Unlock()
-	}
-	if err := pause(ctx, think); err != nil {
-		return "", err
 	}
 	return v.choose(ctx, run)
 }
 
 func (v *visitor) choose(ctx context.Context, run string) (string, error) {
-	from := rand.IntN(6)
-	ask := map[string]any{"from": from, "to": from + 1 + rand.IntN(6-from)}
+	ask := map[string]any{"from": v.from, "to": v.to}
 	var party []booking.Passenger
-	for range 1 + rand.IntN(4) {
+	for range v.party {
 		party = append(party, booking.Passenger{Name: "Simulated", Age: 30, Gender: "X"})
 	}
 	ask["passengers"] = party
@@ -325,7 +544,7 @@ func (v *visitor) choose(ctx context.Context, run string) (string, error) {
 			v.soldOut = time.Now()
 		}
 		v.mu.Unlock()
-		if v.bot || rand.IntN(4) > 0 {
+		if !v.waits {
 			return "no berth", nil
 		}
 		if _, err := v.call(ctx, "POST", run+"/waitlist", ask, &b, uuid.NewString()); err != nil {
@@ -336,7 +555,7 @@ func (v *visitor) choose(ctx context.Context, run string) (string, error) {
 			return "", err
 		}
 	case refusedWith(err, "hold_limit"):
-		return "too many holds from this address", nil
+		return "too many bookings from this address", nil
 	default:
 		return "", err
 	}
