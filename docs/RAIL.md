@@ -262,7 +262,7 @@ One Go client over `net/http` talks to either:
 
 ### 8.2 From order to ticket
 
-1. **Create the order.** One order per booking. The booking ID is the order's receipt, which Razorpay keeps unique. If the reply to an order call is lost, the retry is refused and the first order is found by its receipt. If two requests race, the first saved order wins and both return it. The other is recorded as unused, still watched, and refunded if ever paid.
+1. **Create the order.** One order per booking. The booking ID is the order's receipt. If the reply to an order call is lost, the retry makes a new order; the first was never shown, so nobody can pay it. Razorpay documents that repeated receipts are refused, but Test Mode accepts them, so we handle both. If two requests race, the first saved order wins and both return it. The other is recorded as unused, still watched, and refunded if ever paid.
 2. **Receive the webhook.** Verify HMAC-SHA256 over the raw body, save the event keyed by provider and event ID, and return 200. Razorpay allows [5 seconds, delivers at least once and does not guarantee order](https://razorpay.com/docs/webhooks/best-practices/).
 3. **Settle.** A worker locks the run and applies §5. Settlement is keyed by the provider's **payment ID**, because the event ID header is not covered by the signature.
 4. **Poll as a backup.** Unsettled orders are checked with `GET /orders/{id}/payments`, using the same settle function. This also makes local development work, because Razorpay cannot send webhooks to localhost.

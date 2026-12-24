@@ -531,3 +531,5 @@ Our own tables cannot show money we never heard about. So the test provider keep
 Surprise: the fault test passed, and still showed a gap. A berth can be held while its mismatched payment has been refunded. The engine was right, but the page offered a Pay button that could not work.
 
 Diagram idea: four arrows (webhook, poll, browser, comparison) into one box, and three out (ticket, refund, review).
+
+First contact with the real sandbox: the documentation says a repeated receipt is refused, and Test Mode accepted it. A new order was also missing from the provider's own list for a short time. Nothing broke, because neither was the only safeguard, but our fake provider had copied the documentation instead of the behaviour.

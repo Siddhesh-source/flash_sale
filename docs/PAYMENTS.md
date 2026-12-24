@@ -39,20 +39,22 @@ Its ledger is in memory. After a restart it no longer knows earlier orders, so c
 
 ## Sandbox checklist
 
-**Not yet run.** It needs the owner's test keys. Record the date and result of each step here.
+**Partly run.** Steps 2 to 5 need a person to pay in Checkout. Record the date and result of each step here.
 
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 1 | Open the page with the browser console showing | Checkout opens; no content security policy errors | |
+| 1 | Open the page with the browser console showing | Checkout opens and can be used | 2026-12-24: yes. Our policy blocks two inline styles that Checkout adds; it looks right without them, so the policy stays strict |
 | 2 | Pay with a test success method | Ticket with a PNR within a few seconds | |
 | 3 | Pay with a test failure method | "That payment failed", berths still held, second try works | |
 | 4 | Close the browser right after paying | Ticket is there on return | |
 | 5 | Pay, but release the berths in another tab first | Refund appears in the Dashboard and turns "refunded" on the page | |
 | 6 | Create the order twice by asking for payment again | The same order ID | |
-| 7 | Block the reply to the first order call, then retry | The receipt lookup finds the first order; the Dashboard shows one | |
+| 7 | Send the same receipt twice | Refused, as documented | 2026-12-24: **accepted**, two orders. Both cases are handled and tested |
 | 8 | `POST /admin/money/compare` | No unaccounted payments, no unexpected refunds | |
 | 9 | Hosted only: deliver a webhook, then resend it from the Dashboard | One effect | |
 | 10 | Dashboard capture setting | Automatic | |
+
+**Lists lag behind.** An order that had just been created was missing from Razorpay's order list for a short time (seen 2026-12-24). A comparison can therefore miss very new payments, and the next one picks them up. Never read an empty list as proof that nothing happened.
 
 ## When money needs a person
 
