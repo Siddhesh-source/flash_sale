@@ -69,6 +69,9 @@ jobs:
           ./bin/api > api.log 2>&1 &
           timeout 60 sh -c 'until curl -sf http://127.0.0.1:8080/readyz; do sleep 0.5; done'
 
+      - name: Measure the disk
+        run: docker exec ${{ job.services.postgres.id }} pg_test_fsync -s 1 -f /var/lib/postgresql/fsync.tmp | tee disk.txt
+
       - name: Send the crowd
         run: |
           ulimit -n 65536
@@ -93,4 +96,5 @@ jobs:
           path: |
             result.json
             samples.txt
+            disk.txt
             latency.txt
