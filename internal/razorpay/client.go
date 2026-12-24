@@ -94,8 +94,10 @@ func Refused(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusBadRequest
 }
 
-// CreateOrder makes an order. Receipts are unique at the provider, so if an
-// earlier reply was lost, the order it made is found and returned.
+// CreateOrder makes an order. If an earlier reply was lost, a repeat makes a
+// second order; the first was never shown to anyone, so nobody can pay it.
+// Razorpay's documentation says a repeated receipt is refused instead. Test
+// Mode accepted one, but if it is refused, the first order is found and used.
 func (c *Client) CreateOrder(ctx context.Context, receipt string, amount int64, currency string) (Order, error) {
 	var o Order
 	err := c.do(ctx, http.MethodPost, "/v1/orders", nil, map[string]any{"amount": amount, "currency": currency, "receipt": receipt}, &o)

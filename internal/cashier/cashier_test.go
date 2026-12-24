@@ -70,7 +70,7 @@ type shop struct {
 	run      uuid.UUID
 }
 
-func newShop(t *testing.T) shop {
+func newShop(t *testing.T, change ...func(*fakepay.Config)) shop {
 	t.Helper()
 	if db == nil {
 		t.Skip("TEST_DATABASE_URL not set")
@@ -87,7 +87,11 @@ func newShop(t *testing.T) shop {
 		}
 	}))
 	t.Cleanup(hook.Close)
-	s.provider = fakepay.New(fakepay.Config{KeySecret: keySecret, WebhookSecret: webhookSecret, WebhookURL: hook.URL, RefundDelay: 10 * time.Millisecond})
+	cfg := fakepay.Config{KeySecret: keySecret, WebhookSecret: webhookSecret, WebhookURL: hook.URL, RefundDelay: 10 * time.Millisecond}
+	for _, c := range change {
+		c(&cfg)
+	}
+	s.provider = fakepay.New(cfg)
 	t.Cleanup(s.provider.Close)
 	s.front = httptest.NewServer(s.provider)
 	t.Cleanup(s.front.Close)
@@ -297,17 +301,21 @@ func TestWebhooksNeedASignature(t *testing.T) {
 	assert.Zero(t, n, "an unreadable event is set aside, not retried forever")
 }
 
-func TestLostOrderReplyKeepsOneOrder(t *testing.T) {
-	s := newShop(t)
-	b := s.hold()
-	s.provider.SetFaults(fakepay.Faults{LoseReplies: 1})
-	_, err := s.Start(t.Context(), b.ID, b.UserID, booking.TermsVersion)
-	require.ErrorIs(t, err, ErrUnavailable)
-	assert.Equal(t, booking.Held, s.status(b))
-	s.provider.SetFaults(fakepay.Faults{})
-	s.pay(s.order(b)) // the order made the first time is found by its receipt
-	s.workUntil(func() bool { return s.status(b) == booking.Booked })
-	s.assertBalanced()
+func TestLostOrderReplyCanBeRetried(t *testing.T) {
+	for _, unique := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unique receipts %t", unique), func(t *testing.T) {
+			s := newShop(t, func(c *fakepay.Config) { c.UniqueReceipts = unique })
+			b := s.hold()
+			s.provider.SetFaults(fakepay.Faults{LoseReplies: 1})
+			_, err := s.Start(t.Context(), b.ID, b.UserID, booking.TermsVersion)
+			require.ErrorIs(t, err, ErrUnavailable)
+			assert.Equal(t, booking.Held, s.status(b))
+			s.provider.SetFaults(fakepay.Faults{})
+			s.pay(s.order(b))
+			s.workUntil(func() bool { return s.status(b) == booking.Booked })
+			s.assertBalanced()
+		})
+	}
 }
 
 func TestProviderDownKeepsTheHold(t *testing.T) {

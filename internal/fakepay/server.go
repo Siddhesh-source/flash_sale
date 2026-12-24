@@ -32,6 +32,10 @@ type Config struct {
 	WebhookSecret string
 	WebhookURL    string
 	RefundDelay   time.Duration // from pending to processed
+
+	// UniqueReceipts refuses a second order with the same receipt. Razorpay
+	// documents this, but its Test Mode does not do it.
+	UniqueReceipts bool
 }
 
 // Faults are chances from 0 to 1, except DelayWebhooksMs: each webhook waits a
@@ -157,7 +161,7 @@ func (s *Server) createOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if o.Receipt != "" && slices.ContainsFunc(s.orders, func(x *razorpay.Order) bool { return x.Receipt == o.Receipt }) {
+	if s.cfg.UniqueReceipts && o.Receipt != "" && slices.ContainsFunc(s.orders, func(x *razorpay.Order) bool { return x.Receipt == o.Receipt }) {
 		refuse(w, http.StatusBadRequest, "Duplicate request. This request has already been processed.")
 		return
 	}
