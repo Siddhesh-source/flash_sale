@@ -1,0 +1,158 @@
+// Package booking sells berths on a train, leg by leg.
+//
+// Two rules keep it correct. Every change to a run locks that run's row
+// first, so changes to one run happen one at a time. And the schema refuses
+// overlapping berths, or a ticket without a berth, even if this code is wrong.
+package booking
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrNotFound      = errors.New("not found")
+	ErrInvalid       = errors.New("invalid booking request")
+	ErrNotOpen       = errors.New("booking is not open for this run")
+	ErrAlreadyBooked = errors.New("user already has an active booking on this run")
+	ErrKeyReused     = errors.New("idempotency key was used for a different request")
+	ErrNoBerths      = errors.New("no berths for this journey")
+	// ErrFragmented is ErrNoBerths when every leg has room, but on different berths.
+	ErrFragmented = fmt.Errorf("%w: free legs are on different berths", ErrNoBerths)
+)
+
+// Status is a booking's state, as in docs/RAIL.md §5.
+type Status string
+
+const (
+	Held     Status = "held"
+	Booked   Status = "booked"
+	Released Status = "released"
+	Expired  Status = "expired"
+)
+
+type Passenger struct {
+	Name   string `json:"name"`
+	Age    int    `json:"age"`
+	Gender string `json:"gender"`
+}
+
+// Booking is one party's journey. From and To are station positions.
+type Booking struct {
+	ID            uuid.UUID
+	RunID         uuid.UUID
+	UserID        uuid.UUID
+	From, To      int
+	Status        Status
+	FarePaise     int64
+	PayBy         time.Time
+	HoldExpiresAt time.Time
+	Berths        []string // empty once the booking has ended
+}
+
+// Change is one public line in a run's history. It never identifies a person.
+type Change struct {
+	Kind      Status    `json:"kind"`
+	BookingID uuid.UUID `json:"booking_id"`
+	From      int       `json:"from"`
+	To        int       `json:"to"`
+	Berths    []string  `json:"berths"`
+}
+
+type Store struct {
+	db    *pgxpool.Pool
+	rules Rules
+}
+
+func New(db *pgxpool.Pool, rules Rules) *Store { return &Store{db: db, rules: rules} }
+
+// lockedRun is a run whose row this transaction has locked.
+type lockedRun struct {
+	id       uuid.UUID
+	trainID  uuid.UUID
+	class    Class
+	legCount int
+	opensAt  time.Time
+	closesAt time.Time
+	charted  bool
+	now      time.Time // database clock, read after the lock was granted
+}
+
+func (r lockedRun) open() bool {
+	return !r.charted && !r.now.Before(r.opensAt) && r.now.Before(r.closesAt)
+}
+
+// change locks the run and calls fn, which reads what it needs and queues its
+// writes. The writes and the run's next revision are then saved in the same
+// transaction. If fn returns no changes, nothing is written.
+//
+// Statements travel in batches because everyone else on this run waits while
+// the lock is held, and each round trip would add to that wait.
+func (s *Store) change(ctx context.Context, runID uuid.UUID, fn func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error)) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		run := lockedRun{id: runID}
+		lock := &pgx.Batch{}
+		lock.Queue(`
+			SELECT train_id, class, leg_count, opens_at, closes_at, charted_at IS NOT NULL
+			FROM runs WHERE id = $1 FOR UPDATE`, runID).QueryRow(func(row pgx.Row) error {
+			return row.Scan(&run.trainID, &run.class, &run.legCount, &run.opensAt, &run.closesAt, &run.charted)
+		})
+		// A separate statement, so it runs once the lock is granted. now() is
+		// fixed when the transaction starts, which may be long before that.
+		lock.Queue(`SELECT clock_timestamp()`).QueryRow(func(row pgx.Row) error { return row.Scan(&run.now) })
+		if err := tx.SendBatch(ctx, lock).Close(); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("lock run: %w", err)
+		}
+
+		writes := &pgx.Batch{}
+		changes, err := fn(tx, run, writes)
+		if err != nil || len(changes) == 0 {
+			return err
+		}
+		payload, err := json.Marshal(changes)
+		if err != nil {
+			return fmt.Errorf("encode changes: %w", err)
+		}
+		writes.Queue(`
+			WITH r AS (UPDATE runs SET revision = revision + 1 WHERE id = $1 RETURNING id, revision)
+			INSERT INTO run_events (run_id, revision, changes) SELECT id, revision, $2 FROM r`, runID, payload)
+		if err := tx.SendBatch(ctx, writes).Close(); err != nil {
+			return fmt.Errorf("save changes: %w", err)
+		}
+		return nil
+	})
+}
+
+const bookingColumns = `
+	k.id, k.run_id, k.user_id, lower(k.legs), upper(k.legs), k.status, k.fare_paise, k.pay_by, k.hold_expires_at,
+	       ARRAY(SELECT b.coach || '-' || b.number FROM allocations a JOIN berths b ON b.id = a.berth_id
+	             WHERE a.booking_id = k.id AND a.active ORDER BY b.coach, b.number)`
+
+const selectBooking = `SELECT ` + bookingColumns + ` FROM bookings k `
+
+func scanBooking(row pgx.Row, extra ...any) (Booking, error) {
+	var b Booking
+	dest := append([]any{&b.ID, &b.RunID, &b.UserID, &b.From, &b.To, &b.Status, &b.FarePaise, &b.PayBy, &b.HoldExpiresAt, &b.Berths}, extra...)
+	err := row.Scan(dest...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Booking{}, ErrNotFound
+	}
+	if err != nil {
+		return Booking{}, fmt.Errorf("read booking: %w", err)
+	}
+	return b, nil
+}
+
+// Get returns a user's own booking. Someone else's booking is ErrNotFound.
+func (s *Store) Get(ctx context.Context, id, userID uuid.UUID) (Booking, error) {
+	return scanBooking(s.db.QueryRow(ctx, selectBooking+`WHERE k.id = $1 AND k.user_id = $2`, id, userID))
+}
