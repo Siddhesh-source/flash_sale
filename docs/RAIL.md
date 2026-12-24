@@ -2,7 +2,7 @@
 
 > **The promise:** no berth is ever sold twice on the same stretch of track, every captured payment ends as a ticket, a waitlist place or a refund, and anyone can watch both hold during the opening rush.
 
-**Status: final scope, version 2, 2026-12-24.** Phases 11 and 12 are built: the engine core (`internal/booking`), and accounts, waiting room, API and page (`cmd/api`). `docs/PROGRESS.md` tracks the rest.
+**Status: final scope, version 2, 2026-12-24.** Phases 11 to 13 are built: the engine core (`internal/booking`), accounts, waiting room, API and page (`cmd/api`), and payments (`internal/cashier`, `cmd/fakepay`). The Razorpay sandbox checklist has not been run (`docs/PAYMENTS.md`). `docs/PROGRESS.md` tracks the rest.
 
 This is the source of truth for phases 11 to 17. It replaces `docs/OVERHAUL.md` §3.1 to §3.4 and §3.6 for the rail engine, plus §5, §7, §9 and the Stripe line in §10. The principles in §8 there still apply. Prompts are in `prompt.md`. Version 2 follows three independent reviews; §19 lists what changed.
 
@@ -262,7 +262,7 @@ One Go client over `net/http` talks to either:
 
 ### 8.2 From order to ticket
 
-1. **Create the order.** One order per booking. The booking ID is the order's receipt. If two requests race, the first saved order wins and both return it. The other is recorded as unused, still watched, and refunded if ever paid.
+1. **Create the order.** One order per booking. The booking ID is the order's receipt, which Razorpay keeps unique. If the reply to an order call is lost, the retry is refused and the first order is found by its receipt. If two requests race, the first saved order wins and both return it. The other is recorded as unused, still watched, and refunded if ever paid.
 2. **Receive the webhook.** Verify HMAC-SHA256 over the raw body, save the event keyed by provider and event ID, and return 200. Razorpay allows [5 seconds, delivers at least once and does not guarantee order](https://razorpay.com/docs/webhooks/best-practices/).
 3. **Settle.** A worker locks the run and applies §5. Settlement is keyed by the provider's **payment ID**, because the event ID header is not covered by the signature.
 4. **Poll as a backup.** Unsettled orders are checked with `GET /orders/{id}/payments`, using the same settle function. This also makes local development work, because Razorpay cannot send webhooks to localhost.
@@ -288,14 +288,15 @@ stateDiagram-v2
 ```
 
 - The refund row is created in the same transaction as the event that causes it. A worker then calls the provider.
-- A timeout is retried with the same [`X-Refund-Idempotency`](https://razorpay.com/docs/api/refunds/create-instant/) key. A definite failure is retried with a new one, after listing the payment's existing refunds.
+- A timeout is retried with the same [`X-Refund-Idempotency`](https://razorpay.com/docs/api/refunds/create-instant/) key. A definite failure is retried with a new one. Before every call the payment's existing refunds are listed, and a matching one is taken as ours.
+- There is at most one refund per payment, so the total can never exceed it.
 - A review ends only when an operator accepts the payment or refunds it. Both are audited.
 
 ### 8.4 Proving no money is lost
 
 Our own tables cannot show a payment we never heard about. So a scheduled job lists payments and refunds **from the provider** and compares them with ours. Two numbers have a target of zero:
 
-- **Unaccounted:** captured at the provider, but not attached here to a ticket, a waitlist place, a cancelled ticket or a refund.
+- **Unaccounted:** captured at the provider, but not attached here to a ticket, a waitlist place, a cancelled ticket, a refund or an open review.
 - **Overdue:** failed refunds, or reviews and pending refunds older than their limit. Creating a refund row does not clear this; the provider confirming it does.
 
 ## 9. Waitlist, cancellation and charting
@@ -348,10 +349,10 @@ erDiagram
 | `payment_orders` | Provider, order ID (unique), amount, one marked current per booking |
 | `payments` | Provider payment ID (unique), amount, status |
 | `payment_events` | Provider and event ID (primary key), raw body, processed time |
-| `refunds` | Payment, amount, reason, status, attempt, key. Total never exceeds the payment. |
+| `refunds` | Payment (unique), amount, status, attempt, provider refund ID. Never more than the payment. |
 | `run_events` | `(run_id, revision)` primary key, public changes |
 | `notifications` | User, booking, kind; unique per cause |
-| `audit_log` | Append-only, without personal data |
+| `operator_actions` | Append-only, without personal data. The old engine owns the name `audit_log`. |
 
 Each phase adds the tables its code uses.
 
@@ -375,6 +376,7 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 | `GET /api/bookings/{id}/cancellation-quote`, `POST .../cancel` | Quote, then cancel with the quoted values |
 | `GET /api/notifications` | Owner only |
 | `POST /webhooks/{provider}` | Signature only |
+| `GET /admin/money`, `POST /admin/money/{id}/resolve`, `POST /admin/money/compare` | Reviews, refunds and the comparison with the provider |
 | `GET /api/runs/{id}/snapshot`, `GET /ws/runs/{id}?after=` | Grid and live changes |
 | `POST /auth/operator`, `/admin/...` | Operators only |
 
@@ -459,7 +461,7 @@ The numbers in this sketch are placeholders.
 
 - **Guest accounts** get a random server-made ID. The name is only a label, so typing someone's name does not open their account. Recovery uses a one-time code.
 - **Operators** sign in with a separate credential.
-- **Startup refuses** default secrets, `rzp_live_` keys and `fakepay` on a visitor run.
+- **Startup refuses** default secrets, `rzp_live_` keys, and `fakepay` on visitor runs unless `DEMO_PROVIDER=fakepay` asks for it.
 - **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Request limits are kept in each process, so they work without Redis; several replicas each allow their own share. Behind a proxy, the real client address must reach the API (phase 17).
 - **Tokens** are never accepted in URLs. WebSockets check the origin and use a short-lived, single-use ticket.
 - **Card and UPI details** go only to the provider's Checkout.

@@ -519,3 +519,15 @@ Two details needed care. A quiet minute must not save up a hundred admissions a 
 Fairness is testable. With 2,000 people joining before opening, the first half and second half ended up with average places 0.8 standard deviations apart. In arrival order it would have been 39.
 
 Diagram idea: people in a row, the line passing them, a latecomer at the end.
+
+## Payments field note (Posts 4 and 5)
+
+The hard part of payments is not paying. It is that four sources tell you about the same payment, in any order, some twice and some never. We stopped trying to order them. Each one ends in the same function, which locks the train, looks at the booking and decides once per payment ID.
+
+The rule for late money fits in one sentence: it buys the ticket if the berth is still held at the moment we process it, and goes back otherwise. The time the provider reports does not matter.
+
+Our own tables cannot show money we never heard about. So the test provider keeps its own ledger, and the test asks it, not us. With 72 passengers and every fault switched on, the money it kept was exactly the fares of the tickets.
+
+Surprise: the fault test passed, and still showed a gap. A berth can be held while its mismatched payment has been refunded. The engine was right, but the page offered a Pay button that could not work.
+
+Diagram idea: four arrows (webhook, poll, browser, comparison) into one box, and three out (ticket, refund, review).

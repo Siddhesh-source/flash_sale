@@ -429,3 +429,35 @@ Options: (A) Redis with an in-process fallback; (B) in-process only.
 Decision: B. Limits that must hold across replicas are elsewhere: unpaid holds in Postgres, code attempts in Redis.
 Why: one simple implementation that works in both cases.
 Consequences: with N replicas a caller gets up to N times the limit.
+
+## D-070: One worker path for all payment news
+Date: 2026-12-24 · Phase: 13 · Status: accepted
+Context: news about a payment comes from webhooks, polling, Checkout's reply and the comparison with the provider, in any order.
+Options: (A) handle each source separately; (B) every source ends in one settle function keyed by payment ID.
+Decision: B. Refund webhooks only make the refund due, and the worker reads its true state.
+Why: event order stops mattering, and there is one place to prove correct.
+Consequences: a refund needs one more call to the provider than strictly necessary.
+
+## D-071: At most one refund per payment
+Date: 2026-12-24 · Phase: 13 · Status: accepted
+Context: refunds must never add up to more than the payment.
+Options: (A) many refund rows and a trigger that adds them up; (B) one row per payment, retried in place.
+Decision: B, enforced by a unique key and a check against a copy of the payment amount.
+Why: every rule we have gives money back once. The database enforces it without a trigger.
+Consequences: a payment cannot be refunded in two parts.
+
+## D-072: fakepay on visitor runs only when asked for
+Date: 2026-12-24 · Phase: 13 · Status: accepted; changes `docs/RAIL.md` §14
+Context: startup was to refuse fakepay on visitor runs, but then nobody can try the project without a Razorpay account.
+Options: (A) always refuse; (B) refuse unless `DEMO_PROVIDER=fakepay` is set.
+Decision: B. The page always names the provider.
+Why: a safe default, and a full demo on a laptop.
+Consequences: a public deployment must leave the variable unset.
+
+## D-073: Comparison repairs before it reports
+Date: 2026-12-24 · Phase: 13 · Status: accepted
+Context: a payment found only by comparison is late news, not lost money.
+Options: (A) only report it; (B) settle it by the normal rules, then report what is still without a place.
+Decision: B. Payments found this way are counted separately as missed.
+Why: the passenger gets the ticket or refund without waiting for a person.
+Consequences: a rising missed count means webhooks and polling are not working.
