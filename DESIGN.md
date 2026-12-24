@@ -57,3 +57,19 @@ shortens the station codes' spacing; nothing scrolls sideways.
   the payment provider.
 - Cancelling takes two steps, and the second states the refund.
 - News about a booking that is not on screen is a strip under the header.
+
+## Rush screen (`/rush`, and the static site)
+
+A stranger should understand the promise in 30 seconds, so the page leads with
+the claim, an example taken from the chart below it, and the counts that must
+stay zero.
+
+- Every zero stands beside its volume: "in 476 attempts", "of 117 payments". A
+  count we could not read says "Unknown", never 0.
+- Two tickets on one berth have a gap between them on the chart. Without it, a
+  shared berth looks like one long ticket.
+- The example berth is outlined on the chart. It changes only when it no longer
+  carries two tickets.
+- The live list can be paused, and screen readers are not told about each line.
+- Switched-on faults are named for everyone, not only for the operator.
+- A recording says so above everything else, with its date and code version.

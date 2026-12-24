@@ -545,3 +545,15 @@ Cancelling hides a trap. While you read "you get your money back, minus 60 rupee
 Surprise: the race test passed, but the cancel almost always won, so it proved half of what it claimed. It now makes each side start late in turn, and fails if it does not see both results.
 
 Diagram idea: two passengers and one berth, with the stale quote bouncing back.
+
+### Field note: showing a zero
+
+"0 double-sold" on a dashboard proves nothing. It may only mean that nobody tried. So each zero on the rush screen stands beside its volume, and one button lets a stranger try to break it. The button skips all our Go code and inserts a second passenger directly. The answer on screen is the text Postgres sent.
+
+We asked the same of our payment count. Our own table can only list payments we know about, so counting from it always gives zero lost. Now the bots write down what they paid, and the page compares the two lists.
+
+Surprise: the first version of the chart hid the whole idea. Two tickets on one berth touched each other and looked like one black bar. A gap of four pixels fixed it.
+
+Another surprise: the last event is the hard one. If any other event is lost, the next one shows a gap. After the last event there is no next one. So a heartbeat names the latest number, and the browser notices that it is behind.
+
+Diagram idea: numbered events 41, 42, 44 with a gap, then a heartbeat that says 45.
