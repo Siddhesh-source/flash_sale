@@ -292,9 +292,9 @@ func TestChartingSurvivesACrash(t *testing.T) {
 	}
 	before := states()
 
-	n, err := s.ChartDue(t.Context())
+	_, err := s.ChartDue(t.Context()) // may chart old runs of other tests
 	require.NoError(t, err)
-	assert.Zero(t, n, "not before its time")
+	assert.Equal(t, before, states(), "not before its time")
 	_, err = db.Exec(t.Context(), `UPDATE runs SET opens_at = now() - interval '2 hours', closes_at = now() - interval '1 hour', chart_at = now() WHERE id = $1`, run)
 	require.NoError(t, err)
 
@@ -397,8 +397,11 @@ func TestRandomLifeOfARun(t *testing.T) {
 	chartNow(t, s, run)
 	assertSound(t, s, run)
 
-	rows, err := db.Query(ctx, `SELECT status || CASE WHEN status = 'booked' AND wl_number IS NOT NULL THEN ' from waitlist' ELSE '' END, count(*)
-		FROM bookings WHERE run_id = $1 GROUP BY 1`, run)
+	rows, err := db.Query(ctx, `SELECT status, count(*) FROM bookings WHERE run_id = $1 GROUP BY 1
+		UNION ALL -- also those cancelled later
+		SELECT 'booked from waitlist', count(DISTINCT k.id) FROM bookings k JOIN run_events e ON e.run_id = k.run_id,
+			jsonb_array_elements(e.changes) c
+		WHERE k.run_id = $1 AND k.wl_number IS NOT NULL AND (c->>'booking_id')::uuid = k.id AND c->>'kind' = 'booked'`, run)
 	require.NoError(t, err)
 	counts := map[string]int{}
 	var kind string
