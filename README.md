@@ -6,7 +6,7 @@ A Go booking engine for a fictional Tatkal train, where many people want few ber
 
 **Its promise:** no berth is sold twice on the same stretch of track, and every captured payment ends as a ticket, a waitlist place or a refund.
 
-> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. Hosted benchmarks and a public deployment are still to come ([progress](docs/PROGRESS.md)).
+> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. A public deployment is still to come ([progress](docs/PROGRESS.md)).
 
 ## The problem
 

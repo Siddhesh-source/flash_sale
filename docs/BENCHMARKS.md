@@ -116,23 +116,73 @@ make bench
 
 A long journey is 4 legs or more. **Best fit does not sell noticeably more.** Its real gain is that groups sit together more often.
 
-### Targets
+### Rated load, hosted
 
-These are the targets in `docs/RAIL.md` §15. The rated load is 10,000 clients over 10 seconds for one run, admitted at 100 per second.
+Measured on 2026-12-24 at commit 6df40e4. Raw results: [`docs/results/2026-12-24`](results/2026-12-24).
+
+10,000 clients go through the real HTTP API for one run of 72 berths: 9,000 people arrive over 10 seconds, booking opens halfway, and 1,000 bots are there from the start. The queue admits 100 per second. Each run had its own GitHub runner with 4 processors. Clients, server, Postgres 18 and Redis 7 shared it.
 
 ```bash
-RUSH_BOTS=0 PROOF_BITS=8 make run   # with fakepay
+# The server, with fakepay running (docs/PAYMENTS.md):
+RUSH_BOTS=0 PROOF_BITS=8 make run
+# The crowd:
 DATABASE_URL='postgres://...' make load
 ```
 
-| Target | Result |
-|---|---|
-| Berths sold twice: 0 | **Not measured at rated load yet.** 0 in every run so far |
-| Payments without a place: 0 | **Not measured at rated load yet.** 0 in every run so far |
-| Requests answered: 99.9% | **Not measured yet** |
-| Hold P99 for admitted users: under 500 ms | **Not measured yet over HTTP.** The engine alone met it, see above |
-| Webhook reply P99: under 1 s | **Not measured yet** |
-| Capture to ticket P99: under 5 s | **Not measured yet** |
-| Deadline to berth free P99: under 5 s | **Not measured yet** |
+| Target | Run 1 | Run 2 | Run 3 | |
+|---|---:|---:|---:|---|
+| Berths sold twice: 0 | 0 | 0 | 0 | **Met** |
+| Payments without a place: 0 | 0 of 93 | 0 of 107 | 0 of 98 | **Met** |
+| Requests answered: 99.9% | 100% of 344,335 | 100% of 337,013 | 100% of 344,529 | **Met** |
+| Hold P99: under 500 ms | 60 ms | 354 ms | 78 ms | **Met** |
+| Webhook reply P99: under 1 s | 10 ms or less | 100 ms or less | 10 ms or less | **Met** |
+| Capture to ticket P99: under 5 s | 45 ms | 208 ms | 52 ms | **Met** |
+| Deadline to berth free P99: under 5 s | 0.99 s | 0.98 s | 0.99 s | **Met** |
 
-The laptop cannot measure these. It has no real Redis, only miniredis, which needs 3.6 ms for one look at a queue of 10,000 and does one at a time. Local trials missed targets: with 10,000 clients 15% of requests failed and the hold P99 was 3.0 s; with 2,000 clients 7% failed and it was 4.6 s. The server log for the larger trial shows timeouts waiting for a Redis connection. Whether a real Redis fixes this is not shown yet. The Benchmarks workflow runs the same command with Redis 7 and Postgres 18.
+| | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|
+| Processor | EPYC 9V45 | EPYC 7763 | Xeon 8370C |
+| Hold P50 | 4.7 ms | 197 ms | 10.8 ms |
+| First refusal after opening | 3.1 s | 3.4 s | 3.1 s |
+| People who got berths, of 9,000 | 41 | 58 | 51 |
+| Bots that got berths, of 1,000 | 50 | 43 | 42 |
+
+What this does not show:
+
+- Three runs on shared machines are a small sample. Run 2 used up its processors while people arrived, and has the least room to spare.
+- 99.9% is a target over 30 days. These runs last two minutes and only show that nothing failed in them.
+- Overdue money is covered by tests, not by this load.
+- The proof of work was easier than in production (8 bits, not 14), because the clients share the server's machine.
+- **Bots do well.** They were a tenth of the crowd and got about half the berths.
+
+### With the queue and without it
+
+The same crowd, with the queue admitting 100 per second (the three runs above) or 10,000 per second.
+
+| | Queue | No queue |
+|---|---:|---:|
+| Hold P99 | 60 to 354 ms | 2.8 s |
+| Capture to ticket P99 | 45 to 208 ms | 16.6 s |
+| Webhook reply P99 | 100 ms or less | over 2.5 s |
+| Berths sold twice, payments without a place | 0 | 0 |
+| People who got berths | 41 to 58 | 2 |
+| Bots that got berths | 42 to 50 | 88 |
+
+Without the queue the engine stays correct but misses three targets, and people get almost nothing. The queue is what keeps the load down, so there is no load shedding.
+
+With ten coaches (720 berths) and the queue, hold P99 was 32 ms and nothing was sold twice.
+
+### What made holds slow
+
+| Version | Hold P99, three runs each |
+|---|---|
+| First (950b312) | 2.96 s, 2.98 s, 2.96 s |
+| The same code, measured again (0dcf0f3) | 4.63 s, 0.10 s, 1.08 s |
+| New accounts do not wait for the disk (0687b26) | 2.38 s, 1.98 s, 0.08 s |
+| Fewer round trips (6df40e4) | 0.06 s, 0.35 s, 0.08 s |
+
+Hosted machines differ, so single runs can mislead. The samples of what connections wait for were the better guide: first the disk, then the run lock.
+
+### Local trials
+
+The laptop has no real Redis, only miniredis, which needs 3.6 ms for one look at a queue of 10,000 and does one at a time. Before the changes above, trials there missed targets: with 10,000 clients 15% of requests failed and hold P99 was 3.0 s. They do not describe the system.

@@ -513,13 +513,13 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
-`make guards` takes away 46 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it on every push. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+`make guards` takes away 46 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
 1. **Phase 11, done:** the engine alone at the rated admission rate, at three times that rate, and with the full crowd. Local results are in `docs/BENCHMARKS.md`.
-2. **Phase 16:** the rush at rated load: time to sell out, latency, refusals by reason, simulated human and bot success.
-3. **Phase 16:** the same crowd with the queue and without it. Load shedding was removed with the old engine, where it gave a **higher** admitted P99 (117 ms against 83 ms). The queue now keeps the load down.
+2. **Phase 16, done:** the rush at rated load. Every target in §15 that a load test can check was met in three of three hosted runs.
+3. **Phase 16, done:** the same crowd with the queue and without it. Without it, three targets are missed. Load shedding was removed with the old engine, where it gave a **higher** admitted P99 (117 ms against 83 ms). The queue now keeps the load down.
 4. **Phase 16, done:** best-fit against first-fit. Seat-legs sold are nearly equal; groups sit together more often.
 
 ## 17. Existing defects

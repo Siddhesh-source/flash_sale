@@ -536,10 +536,10 @@ Decision: keep it, and stop saying that it sells more.
 Why: 84% of groups sit in one bay, against 66%. The choice costs well under a millisecond.
 
 ## D-084: No load shedding in the rail engine
-Date: 2026-12-24 · Phase: 16 · Status: accepted, to be confirmed by the hosted run without a queue
+Date: 2026-12-24 · Phase: 16 · Status: accepted
 Context: the old engine shed load, and its admitted P99 was worse with it (117 ms against 83 ms).
 Decision: the queue is the only thing that keeps load down.
-Why: it already admits at the rate the engine can take. A second mechanism would need evidence that it helps.
+Why: it already admits at the rate the engine can take. A second mechanism would need evidence that it helps. The hosted run without a queue confirmed that the queue is needed: hold P99 was 2.8 s without it and at most 354 ms with it.
 
 ## D-085: Load clients have their own addresses
 Date: 2026-12-24 · Phase: 16 · Status: accepted
@@ -548,3 +548,25 @@ Options: (A) a server setting that turns limits off; (B) trust a header; (C) con
 Decision: C.
 Why: the server runs as it does for visitors, limits included, and has no switch that could be left on.
 Consequences: clients and server share one machine. The proof of work is made easier in these runs, so that solving it does not take the server's share.
+
+## D-086: Opening an account does not wait for the disk
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: 900 new accounts a second kept all 20 database connections waiting for the log, and holds queued behind them.
+Options: (A) more connections; (B) a separate pool for accounts; (C) commit accounts without waiting.
+Decision: C, for that one statement.
+Why: Postgres writes its log in order. A booking on disk always has its account on disk too.
+Consequences: a database crash can lose accounts from the last moment. Their sessions get a 401 when they try to book.
+
+## D-087: A hold reads in the same trip as the lock
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: with the disk wait gone, holds waited for the run lock, often held by a transaction waiting for our own busy server.
+Decision: send the lock and the reads together. Also look up a queue place in one Redis trip, and remember a run for a second while people join.
+Why: every trip under the lock is a wait for everyone behind it. Each statement still sees what was committed before it started, so the reads see all earlier holds.
+Consequences: joining can look open for up to a second after a run closes. Booking checks again under the lock.
+
+## D-088: Load tests start by hand
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: the load tests started with every push to a pull request that touched them, and CI ran twice for each push to a pull request into main.
+Decision: start load tests by hand. CI runs once for a pull request and once on main, and a newer push cancels the older run.
+Why: hosted compute should answer a question, not repeat an answer.
+Consequences: a branch without a pull request gets no CI.

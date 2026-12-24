@@ -569,3 +569,17 @@ Another surprise: a clever way to pick berths sold 89.93% of the train, and the 
 Third: a crowd of bots with two addresses took half the berths in a trial. Our limit counted unpaid holds, and these bots paid.
 
 Diagram idea: a wall of 46 bricks, one pulled out, an alarm next to it.
+
+### Field note: ask what the connections wait for
+
+The first hosted load test sold nothing twice and failed no request, but one hold in a hundred took 3 seconds. The target was half a second.
+
+We guessed the stand-in Redis on the laptop, and were wrong. Then we sampled what each database connection was waiting for, twice a second. All 20 waited for the disk, because every new guest account did. We let accounts skip that wait. Then the samples showed the next line: holds waiting for the lock on the train, held by transactions waiting for our own server. One round trip less under the lock fixed that.
+
+Numbers: hold P99 went from about 3 s to between 60 and 354 ms.
+
+Surprise: the same code measured 4.6 s on one machine and 0.1 s on another. One good run proves nothing.
+
+Second surprise: without the queue nothing broke, but 88 bots and 2 people got berths.
+
+Diagram idea: twenty tills, all waiting for one receipt printer.

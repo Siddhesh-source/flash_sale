@@ -1,0 +1,36 @@
+1 second per test
+O_DIRECT supported on this platform for open_datasync and open_sync.
+
+Compare file sync methods using one 8kB write:
+(in "wal_sync_method" preference order, except fdatasync is Linux's default)
+        open_datasync                     12956.756 ops/sec      77 usecs/op
+        fdatasync                         12671.658 ops/sec      79 usecs/op
+        fsync                             10972.045 ops/sec      91 usecs/op
+        fsync_writethrough                              n/a
+        open_sync                         11167.046 ops/sec      90 usecs/op
+
+Compare file sync methods using two 8kB writes:
+(in "wal_sync_method" preference order, except fdatasync is Linux's default)
+        open_datasync                      6474.553 ops/sec     154 usecs/op
+        fdatasync                          5378.634 ops/sec     186 usecs/op
+        fsync                             10083.435 ops/sec      99 usecs/op
+        fsync_writethrough                              n/a
+        open_sync                          5610.355 ops/sec     178 usecs/op
+
+Compare open_sync with different write sizes:
+(This is designed to compare the cost of writing 16kB in different write
+open_sync sizes.)
+         1 * 16kB open_sync write         10679.455 ops/sec      94 usecs/op
+         2 *  8kB open_sync writes         5574.593 ops/sec     179 usecs/op
+         4 *  4kB open_sync writes         3134.552 ops/sec     319 usecs/op
+         8 *  2kB open_sync writes         1611.828 ops/sec     620 usecs/op
+        16 *  1kB open_sync writes          797.098 ops/sec    1255 usecs/op
+
+Test if fsync on non-write file descriptor is honored:
+(If the times are similar, fsync() can sync data written on a different
+descriptor.)
+        write, fsync, close                9235.372 ops/sec     108 usecs/op
+        write, close, fsync                9351.729 ops/sec     107 usecs/op
+
+Non-sync'ed 8kB writes:
+        write                            944229.892 ops/sec       1 usecs/op
