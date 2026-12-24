@@ -3,6 +3,9 @@ package railapi
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,7 +18,6 @@ import (
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/admission"
-	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
 	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
@@ -202,9 +204,12 @@ func TestANameOpensNoAccount(t *testing.T) {
 	newRun := map[string]any{"class": "3A", "coaches": 1, "opens_in_seconds": 60}
 	assertProblem(t, a.call("POST", "/admin/runs", first.token, newRun), http.StatusForbidden, "forbidden")
 
-	// A token from the old server names any subject, signed with a secret we share.
-	forged, err := auth.New(testConfig.Secret).Issue(first.id)
-	require.NoError(t, err)
+	// Sessions use a key derived from the secret, not the secret itself.
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+first.id+`","exp":4102444800}`))
+	mac := hmac.New(sha256.New, []byte(testConfig.Secret))
+	mac.Write([]byte(claims))
+	forged := claims + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	assertProblem(t, a.call("GET", "/api/bookings", forged, nil), http.StatusUnauthorized, "unauthorized")
 
 	assertProblem(t, a.call("POST", "/auth/operator", "", map[string]string{"password": "wrong"}), http.StatusUnauthorized, "unauthorized")

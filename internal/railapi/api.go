@@ -16,12 +16,23 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
 	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/identity"
-	"github.com/Siddhesh-source/flash-sale/internal/metrics"
 	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
 	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+)
+
+var (
+	requests = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "http_requests_total", Help: "HTTP requests by route and status.",
+	}, []string{"route", "method", "status"})
+	requestTime = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "http_request_duration_seconds", Help: "HTTP request latency by route.",
+		Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5},
+	}, []string{"route", "method"})
 )
 
 //go:embed assets
@@ -205,8 +216,8 @@ func observe(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		metrics.HTTPRequestsTotal.WithLabelValues(route, r.Method, strconv.Itoa(status)).Inc()
-		metrics.HTTPRequestDuration.WithLabelValues(route, r.Method).Observe(time.Since(start).Seconds())
+		requests.WithLabelValues(route, r.Method, strconv.Itoa(status)).Inc()
+		requestTime.WithLabelValues(route, r.Method).Observe(time.Since(start).Seconds())
 		slog.DebugContext(r.Context(), "request", "id", middleware.GetReqID(r.Context()), "method", r.Method,
 			"route", route, "status", status, "duration", time.Since(start))
 	})
