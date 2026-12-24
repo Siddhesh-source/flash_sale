@@ -499,6 +499,7 @@ components:
       properties:
         state: {type: string, enum: [absent, waiting, queued, admitted, lapsed]}
         ahead: {type: integer, description: People ahead of you once the run is open}
+        books_from: {type: string, format: date-time, description: "When you can book, a few seconds into your turn"}
         expires_at: {type: string, format: date-time, description: When your turn ends}
         verified: {type: boolean}
         challenge:

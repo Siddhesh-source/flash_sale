@@ -32,6 +32,7 @@ var (
 	errUnauthorized  = newProblem(http.StatusUnauthorized, "unauthorized", "Sign in first.")
 	errForbidden     = newProblem(http.StatusForbidden, "forbidden", "This needs an operator session.")
 	errRateLimited   = newProblem(http.StatusTooManyRequests, "rate_limited", "Too many requests. Wait a moment.")
+	errTooSoon       = newProblem(http.StatusForbidden, "too_soon", "Booking starts a few seconds into your turn, so that being fast wins nothing.")
 	errNotAdmitted   = newProblem(http.StatusForbidden, "not_admitted", "It is not your turn. Join the queue first.")
 	errOTPRequired   = newProblem(http.StatusForbidden, "otp_required", "Enter the one-time code first.")
 	errProof         = newProblem(http.StatusForbidden, "proof_required", "Solve the challenge from GET queue first.")

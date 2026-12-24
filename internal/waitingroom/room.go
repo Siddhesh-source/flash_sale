@@ -48,6 +48,7 @@ const (
 type Position struct {
 	State     State
 	Ahead     uint64    // when queued
+	BooksFrom time.Time // when admitted
 	ExpiresAt time.Time // when admitted
 	Verified  bool      // has passed the one-time code check
 }
@@ -66,6 +67,7 @@ var queueScript = redis.NewScript(queueSource)
 type Rules struct {
 	Rate            float64       // people admitted per second
 	Turn            time.Duration // time to book once admitted
+	Pause           time.Duration // start of a turn in which nobody can book, so that speed wins nothing
 	FrontPerAddress int           // tickets of one address in the front lane
 }
 
@@ -191,6 +193,7 @@ func (r *Room) Turn(ctx context.Context, run, user uuid.UUID) (Position, error) 
 		return Position{}, fmt.Errorf("waiting room: unexpected turn %q", turn)
 	}
 	p.State, p.ExpiresAt = Admitted, time.UnixMilli(ms)
+	p.BooksFrom = p.ExpiresAt.Add(r.rules.Pause - r.rules.Turn)
 	if !time.Now().Before(p.ExpiresAt) {
 		p.State = Lapsed
 	}

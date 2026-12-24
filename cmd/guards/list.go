@@ -114,6 +114,8 @@ var guards = []guard{
 		"internal/railapi", "TestNobodyBooksWithoutATurn", "not_admitted"},
 	{"a checked code is needed", one("internal/railapi/handlers.go", "if !p.Verified {", "if false {"),
 		"internal/railapi", "TestNobodyBooksWithoutATurn", "otp_required"},
+	{"being fast wins nothing", one("internal/railapi/handlers.go", "if time.Now().Before(p.BooksFrom) {", "if false {"),
+		"internal/railapi", "TestBeingFastWinsNothing", "TestBeingFastWinsNothing"},
 	{"joining costs work", one("internal/railapi/handlers.go", "if !admission.ValidProof(", "if false && !admission.ValidProof("),
 		"internal/railapi", "TestNobodyBooksWithoutATurn", "proof_required"},
 	{"operator routes are for operators", one("internal/railapi/api.go", "func(s identity.Session) bool { return s.Operator }", "func(identity.Session) bool { return true }"),

@@ -160,6 +160,7 @@ func (a *API) availability(w http.ResponseWriter, r *http.Request) error {
 type queueResponse struct {
 	State     waitingroom.State `json:"state"`
 	Ahead     uint64            `json:"ahead"`
+	BooksFrom *time.Time        `json:"books_from,omitempty"`
 	ExpiresAt *time.Time        `json:"expires_at,omitempty"`
 	Verified  bool              `json:"verified"`
 	Challenge *challenge        `json:"challenge,omitempty"` // when the caller may join
@@ -181,7 +182,7 @@ func (a *API) challengeFor(run, user uuid.UUID) challenge {
 func (a *API) writePosition(w http.ResponseWriter, r *http.Request, run uuid.UUID, p waitingroom.Position, ticket string) error {
 	body := queueResponse{State: p.State, Ahead: p.Ahead, Verified: p.Verified, Ticket: ticket}
 	if p.State == waitingroom.Admitted {
-		body.ExpiresAt = &p.ExpiresAt
+		body.BooksFrom, body.ExpiresAt = &p.BooksFrom, &p.ExpiresAt
 	}
 	if p.State == waitingroom.Absent || p.State == waitingroom.Lapsed {
 		c := a.challengeFor(run, userID(r))
@@ -373,6 +374,9 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error 
 	}
 	if !p.Verified {
 		return errOTPRequired
+	}
+	if time.Now().Before(p.BooksFrom) {
+		return errTooSoon
 	}
 	b, err = a.bookings.Hold(r.Context(), req)
 	if err != nil {

@@ -53,7 +53,7 @@ func newCrowd(o options, run uuid.UUID, start, opens time.Time) *crowd {
 	c := &crowd{options: o, run: run, start: start, opens: opens, edges: make([]edge, o.edges), joined: make(chan *visitor, 10_000),
 		ends: map[string]int{}, problems: map[string]int{}, paid: map[string]time.Time{},
 		http: &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
-			MaxConnsPerHost: 1000, MaxIdleConnsPerHost: 1000, IdleConnTimeout: 30 * time.Second}}}
+			MaxConnsPerHost: 256, MaxIdleConnsPerHost: 256, IdleConnTimeout: 30 * time.Second}}}
 	return c
 }
 
@@ -294,6 +294,8 @@ func (v *visitor) delay(s status, ahead uint64) time.Duration {
 		return 500 * time.Millisecond
 	case s.Queue.PerSecond == 0:
 		return 2500 * time.Millisecond
+	case time.Duration(ahead)*time.Second < 3*time.Second*time.Duration(s.Queue.PerSecond):
+		return time.Second*time.Duration(ahead)/time.Duration(s.Queue.PerSecond) + 300*time.Millisecond + rand.N(300*time.Millisecond)
 	default:
 		return min(max(100*time.Millisecond*time.Duration(ahead)/time.Duration(s.Queue.PerSecond), 2500*time.Millisecond), 30*time.Second)
 	}
@@ -478,7 +480,8 @@ func (v *visitor) arrive(ctx context.Context) (string, error) {
 func (v *visitor) book(ctx context.Context) (string, error) {
 	run := v.server + "/api/runs/" + v.run.String()
 	var at struct {
-		State string `json:"state"`
+		State     string    `json:"state"`
+		BooksFrom time.Time `json:"books_from"`
 	}
 	for at.State != "admitted" {
 		if at.State != "" {
@@ -506,8 +509,17 @@ func (v *visitor) book(ctx context.Context) (string, error) {
 		}
 		checked = err == nil
 	}
+	// People read the page, then press the button a moment after it works.
 	if !v.bot {
 		if err := pause(ctx, between(time.Second, 5*time.Second)); err != nil {
+			return "", err
+		}
+	}
+	if soon := time.Until(at.BooksFrom); soon > 0 {
+		if !v.bot {
+			soon += between(200*time.Millisecond, 1500*time.Millisecond)
+		}
+		if err := pause(ctx, soon); err != nil {
 			return "", err
 		}
 	}

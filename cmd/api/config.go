@@ -56,6 +56,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		room: waitingroom.Rules{
 			Rate:            number("ADMISSION_RATE", 100, 0.1, 10_000),
 			Turn:            5 * time.Minute,
+			Pause:           time.Duration(number("TURN_PAUSE_SECONDS", 10, 0, 60)) * time.Second,
 			FrontPerAddress: int(number("FRONT_PLACES_PER_ADDRESS", 4, 1, 1_000_000)),
 		},
 		api: railapi.Config{

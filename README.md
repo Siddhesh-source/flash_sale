@@ -79,6 +79,7 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 | `DATABASE_CONNS` [`20`] | Warm database connections |
 | `ADMISSION_RATE` [`100`] | People admitted from the queue each second |
 | `FRONT_PLACES_PER_ADDRESS` [`4`] | Queue tickets of one address that go in front; more wait behind |
+| `TURN_PAUSE_SECONDS` [`10`] | Start of a turn in which nobody can book, so that bots win nothing by being fast |
 | `TRUSTED_PROXIES` | Networks of your own proxies or CDN, such as `10.0.0.0/8`. Only they may name the client in `X-Forwarded-For` |
 | `PROOF_BITS` [`14`] | Work needed to join the queue |
 | `RUSH_BOTS` [`600`] | Bots in each rush; 0 switches rushes off. Needs fakepay |

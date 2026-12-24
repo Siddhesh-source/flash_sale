@@ -273,9 +273,17 @@ function nextLook() {
   if (["plan", "waiting"].includes(view.name) && early()) {
     return Math.min(spread(20_000), Date.parse(run.opens_at) - now() + 1000 + Math.random() * 2000);
   }
-  if (view.name === "queued") return spread(Math.min(Math.max(100 * view.place.ahead / status.queue.per_second, 2500), 30_000));
+  if (view.name === "queued") {
+    const due = 1000 * view.place.ahead / status.queue.per_second;
+    if (due < 3000) return 300 + due + Math.random() * 300; // look again just as the turn starts
+    return spread(Math.min(Math.max(due / 10, 2500), 30_000));
+  }
+  if (tooSoon()) return Math.min(spread(2500), Date.parse(view.place.books_from) - now() + 50);
   return spread(["plan", "closed"].includes(view.name) ? 10_000 : 2500);
 }
+
+// Nobody can book in the first seconds of a turn, so that being fast wins nothing.
+const tooSoon = () => view.name === "admitted" && Date.parse(view.place.books_from) > now();
 
 let looking = 0;
 let reading = 0;
@@ -299,7 +307,7 @@ async function look() {
   }
   if (turn !== reading || busy) return; // a newer read or an action took over
   view = next;
-  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, view.terms, quote, tooLate(), view.place?.verified, view.place?.checked, early(), hopeless(), view.message, notice, saved.get(`code:${run.id}`, "")]);
+  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, view.terms, quote, tooLate(), view.place?.verified, view.place?.checked, early(), hopeless(), tooSoon(), view.message, notice, saved.get(`code:${run.id}`, "")]);
   if (id !== shown) {
     shown = id;
     drawPanel();
@@ -346,16 +354,18 @@ const screens = {
   ],
   admitted: () => {
     const full = isFull();
+    const wait = !view.place.verified ? "Check your one-time code first."
+      : tooSoon() ? `Everyone can book from ${time(view.place.books_from)}, a few seconds into their turn. You lose nothing by reading this.` : "";
     return [
       full ? "No berths for this journey" : "Your turn",
       h("p", { className: "clock", id: "clock" }),
       h("p", { className: "quiet" }, full ? "left in your turn. A shorter journey or a smaller party may still fit." : "left to book."),
       ...codeStep(),
       full && complete() ? waitlistOffer() : null,
-      full || !complete() ? journeyForm("Book", () => book(), !view.place.verified) : [
+      full || !complete() ? journeyForm("Book", () => book(), wait) : [
         h("p", {}, `${trip()}, ${journey.passengers.map((p) => p.name).join(", ")}`),
-        main("Book", () => book(), !view.place.verified),
-        view.place.verified ? null : h("p", { className: "quiet" }, "Check your one-time code first."),
+        main("Book", () => book(), Boolean(wait)),
+        wait ? h("p", { className: "quiet" }, wait) : null,
       ],
     ];
   },
@@ -524,7 +534,7 @@ function codeStep() {
 
 const complete = () => journey.passengers.every((p) => p.name.trim() && p.age !== "" && p.gender);
 
-function journeyForm(label, submit, disabled = false) {
+function journeyForm(label, submit, wait = "") {
   const keep = () => { saved.set("journey", journey); saved.drop(`attempt:${run.id}`); };
   const redraw = () => { keep(); shown = ""; drawPanel(); showFare(); };
   const stops = (name, title) => h("label", {}, title,
@@ -550,8 +560,8 @@ function journeyForm(label, submit, disabled = false) {
       journey.passengers.length < 4 ? plain("Add a passenger", () => { journey.passengers.push({ name: "", age: "", gender: "" }); redraw(); }) : null,
       journey.passengers.length > 1 ? plain("Remove the last one", () => { journey.passengers.pop(); redraw(); }) : null),
     h("p", { id: "fare", className: "quiet" }),
-    h("button", { className: "main", disabled }, label),
-    disabled ? h("p", { className: "quiet" }, "Check your one-time code first.") : null);
+    h("button", { className: "main", disabled: Boolean(wait) }, label),
+    wait ? h("p", { className: "quiet" }, wait) : null);
 }
 
 function showFare() {

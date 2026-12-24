@@ -61,10 +61,12 @@ func newApp(t *testing.T) app {
 	t.Cleanup(db.Close)
 	opts, err := redis.ParseURL(redisURL)
 	require.NoError(t, err)
-	return appWith(t, db, redis.NewClient(opts))
+	return appWith(t, db, redis.NewClient(opts), testRules)
 }
 
-func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client) app {
+var testRules = waitingroom.Rules{Rate: 1000, Turn: time.Minute, FrontPerAddress: 4}
+
+func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client, rules waitingroom.Rules) app {
 	t.Cleanup(func() { _ = rdb.Close() })
 	store := booking.New(db, booking.DefaultRules())
 	bank := fakepay.New(fakepay.Config{KeySecret: "key secret", WebhookSecret: "hook secret"})
@@ -74,14 +76,14 @@ func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client) app {
 	client, err := razorpay.New(razorpay.Config{Name: "fakepay", URL: front.URL, KeyID: fakepay.KeyID, KeySecret: "key secret",
 		WebhookSecrets: []string{"hook secret"}, CheckoutScript: front.URL + "/checkout.js"})
 	require.NoError(t, err)
-	api := New(store, identity.NewUsers(db, testConfig.Secret), waitingroom.New(rdb, waitingroom.Rules{Rate: 1000, Turn: time.Minute, FrontPerAddress: 4}, testConfig.Secret), db.Ping,
+	api := New(store, identity.NewUsers(db, testConfig.Secret), waitingroom.New(rdb, rules, testConfig.Secret), db.Ping,
 		cashier.New(store, client), []*razorpay.Client{client}, testConfig)
 	return app{t: t, db: db, store: store, bank: bank, Handler: api.Router()}
 }
 
 // withoutRedis is the same app after Redis has gone away.
 func (a app) withoutRedis() app {
-	return appWith(a.t, a.db, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1}))
+	return appWith(a.t, a.db, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1}), testRules)
 }
 
 func (a app) openRun() string {
@@ -259,6 +261,23 @@ func TestNobodyBooksWithoutATurn(t *testing.T) {
 
 	// A turn on one run is no turn on another.
 	assertProblem(t, a.book(a.openRun(), g, "k"), http.StatusForbidden, "not_admitted")
+}
+
+// Bots book the moment their turn starts. People need a few seconds.
+func TestBeingFastWinsNothing(t *testing.T) {
+	a := newApp(t)
+	opts, err := redis.ParseURL(os.Getenv("TEST_REDIS_URL"))
+	require.NoError(t, err)
+	rules := testRules
+	rules.Pause = 1500 * time.Millisecond
+	a = appWith(t, a.db, redis.NewClient(opts), rules)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	assertProblem(t, a.book(run, g, "k"), http.StatusForbidden, "too_soon")
+	from, err := time.Parse(time.RFC3339Nano, a.call("GET", "/api/runs/"+run+"/queue", g.token, nil).str("books_from"))
+	require.NoError(t, err)
+	time.Sleep(time.Until(from) + 5*time.Millisecond)
+	assert.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
 }
 
 func TestQueueBeforeOpeningAdmitsNobody(t *testing.T) {
