@@ -83,17 +83,18 @@ func (s *Store) Hold(ctx context.Context, req HoldRequest) (Booking, error) {
 
 func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byte) (Booking, error) {
 	var booking Booking
-	err := changeIn(ctx, tx, req.RunID, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
-		now, err := s.readForHold(ctx, tx, run, req)
-		if err != nil {
-			return nil, err
-		}
+	reads := &pgx.Batch{}
+	now := s.queueReads(reads, req)
+	err := changeIn(ctx, tx, req.RunID, reads, func(_ pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
 		if now.first != nil {
 			if !bytes.Equal(now.firstHash, hash) {
 				return nil, ErrKeyReused
 			}
 			booking = *now.first
 			return nil, nil
+		}
+		if !now.account {
+			return nil, ErrNoAccount
 		}
 		if !run.open() || req.Simulated != (run.kind == Rush) {
 			return nil, ErrNotOpen
@@ -152,6 +153,7 @@ type holdState struct {
 	first     *Booking // an earlier booking with the same key, if any
 	firstHash []byte
 	active    bool // the user already has a live booking on this run
+	account   bool // the user exists
 	agent     bool
 	unpaid    int // holds this client has now
 	expired   int // holds this client let expire recently
@@ -160,11 +162,12 @@ type holdState struct {
 	km        int
 }
 
-func (s *Store) readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req HoldRequest) (holdState, error) {
-	var st holdState
-	reads := &pgx.Batch{}
+// queueReads queues what a hold needs to know. The state is filled in when the
+// batch runs.
+func (s *Store) queueReads(reads *pgx.Batch, req HoldRequest) *holdState {
+	st := &holdState{}
 	reads.Queue(`SELECT `+bookingColumns+`, k.request_hash FROM bookings k
-		WHERE k.run_id = $1 AND k.user_id = $2 AND k.idempotency_key = $3`, run.id, req.UserID, req.IdempotencyKey).
+		WHERE k.run_id = $1 AND k.user_id = $2 AND k.idempotency_key = $3`, req.RunID, req.UserID, req.IdempotencyKey).
 		QueryRow(func(row pgx.Row) error {
 			b, err := scanBooking(row, &st.firstHash)
 			if errors.Is(err, ErrNotFound) {
@@ -176,13 +179,16 @@ func (s *Store) readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req H
 	reads.Queue(`SELECT
 		EXISTS (SELECT 1 FROM bookings WHERE run_id = $1 AND user_id = $2
 			AND status IN ('held', 'wl_offered', 'waitlisted', 'booked')),
+		EXISTS (SELECT 1 FROM users WHERE id = $2),
 		EXISTS (SELECT 1 FROM users WHERE id = $2 AND account_type = 'agent'),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status IN ('held', 'wl_offered')),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'expired'
-			AND hold_expires_at > $4),
-		(SELECT count(*) FROM bookings WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted'))`, run.id, req.UserID, req.Client, run.now.Add(-s.rules.ExpiredWindow)).
-		QueryRow(func(row pgx.Row) error { return row.Scan(&st.active, &st.agent, &st.unpaid, &st.expired, &st.waitlist) })
-	reads.Queue(selectBerths, run.id).Query(func(rows pgx.Rows) error {
+			AND hold_expires_at > clock_timestamp() - make_interval(secs => $4)),
+		(SELECT count(*) FROM bookings WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted'))`, req.RunID, req.UserID, req.Client, s.rules.ExpiredWindow.Seconds()).
+		QueryRow(func(row pgx.Row) error {
+			return row.Scan(&st.active, &st.account, &st.agent, &st.unpaid, &st.expired, &st.waitlist)
+		})
+	reads.Queue(selectBerths, req.RunID).Query(func(rows pgx.Rows) error {
 		var err error
 		st.berths, err = collectBerths(rows)
 		return err
@@ -190,12 +196,9 @@ func (s *Store) readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req H
 	// Zero when a station is not on the route; Hold rejects that journey.
 	reads.Queue(`SELECT coalesce((
 		SELECT b.distance_km - a.distance_km FROM stations a JOIN stations b USING (train_id)
-		WHERE a.train_id = $1 AND a.position = $2 AND b.position = $3), 0)`, run.trainID, req.From, req.To).
+		WHERE a.train_id = (SELECT train_id FROM runs WHERE id = $1) AND a.position = $2 AND b.position = $3), 0)`, req.RunID, req.From, req.To).
 		QueryRow(func(row pgx.Row) error { return row.Scan(&st.km) })
-	if err := tx.SendBatch(ctx, reads).Close(); err != nil {
-		return holdState{}, fmt.Errorf("read run: %w", err)
-	}
-	return st, nil
+	return st
 }
 
 func queueHold(writes *pgx.Batch, run lockedRun, req HoldRequest, hash []byte, b Booking, chosen []berth) {

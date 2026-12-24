@@ -48,6 +48,7 @@ var known = []struct {
 }{
 	{booking.ErrNotFound, http.StatusNotFound, "not_found", "Nothing here belongs to you."},
 	{booking.ErrInvalid, http.StatusBadRequest, "invalid_request", ""},
+	{booking.ErrNoAccount, http.StatusUnauthorized, "unauthorized", "This account no longer exists. Open a new one."},
 	{booking.ErrNotOpen, http.StatusConflict, "not_open", "Booking is not open for this run."},
 	{booking.ErrAlreadyBooked, http.StatusConflict, "already_booked", "You already have a booking on this run."},
 	{booking.ErrKeyReused, http.StatusUnprocessableEntity, "idempotency_key_reused", "This key was used for a different request."},

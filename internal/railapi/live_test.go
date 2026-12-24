@@ -53,6 +53,20 @@ func (a app) churn(run string, n int) {
 	wg.Wait()
 }
 
+// firstWrite is a buffer that tells when something was first written to it.
+type firstWrite struct {
+	text bytes.Buffer
+	seen chan struct{}
+	once sync.Once
+}
+
+func (f *firstWrite) Write(p []byte) (int, error) {
+	defer f.once.Do(func() { close(f.seen) })
+	return f.text.Write(p)
+}
+
+func (f *firstWrite) String() string { return f.text.String() }
+
 // The page's own code must end with the grid that is in the database, also
 // when events are lost or repeated, connections break, and the very last event
 // never arrives.
@@ -76,9 +90,10 @@ func TestLiveGridMatchesTheDatabase(t *testing.T) {
 
 	const viewers = 3
 	type viewer struct {
-		in       io.WriteCloser
-		out, log bytes.Buffer
-		cmd      *exec.Cmd
+		in  io.WriteCloser
+		out bytes.Buffer
+		log firstWrite
+		cmd *exec.Cmd
 	}
 	var watching [viewers]viewer
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
@@ -86,12 +101,21 @@ func TestLiveGridMatchesTheDatabase(t *testing.T) {
 	for i := range watching {
 		v := &watching[i]
 		v.cmd = exec.CommandContext(ctx, node, "testdata/follow.mjs", server.URL, run, fmt.Sprint(i*7919+17))
+		v.log.seen = make(chan struct{})
 		v.cmd.Stdout, v.cmd.Stderr = &v.out, &v.log
 		v.in, err = v.cmd.StdinPipe()
 		require.NoError(t, err)
 		require.NoError(t, v.cmd.Start())
 	}
-	time.Sleep(time.Second)
+	// Each writes to its log once it has the grid. Changes made before that
+	// would arrive with the grid and could not get lost.
+	for i := range watching {
+		select {
+		case <-watching[i].log.seen:
+		case <-ctx.Done():
+			t.Fatal("a viewer never got the grid")
+		}
+	}
 	a.churn(run, 300)
 	final, err := a.store.Snapshot(t.Context(), uuid.MustParse(run))
 	require.NoError(t, err)

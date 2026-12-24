@@ -202,7 +202,7 @@ func (s *Store) ChartDue(ctx context.Context) (int, error) {
 // it is interrupted, nothing has happened and it runs again.
 func (s *Store) chart(ctx context.Context, tx pgx.Tx, runID uuid.UUID) (bool, error) {
 	due := false
-	err := changeIn(ctx, tx, runID, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
+	err := changeIn(ctx, tx, runID, &pgx.Batch{}, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
 		if due = !run.charted && !run.now.Before(run.chartAt); !due {
 			return nil, nil
 		}
@@ -213,7 +213,7 @@ func (s *Store) chart(ctx context.Context, tx pgx.Tx, runID uuid.UUID) (bool, er
 		return false, err
 	}
 	// Promotion has run by now, so whoever still waits did not get a berth.
-	err = changeIn(ctx, tx, runID, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
+	err = changeIn(ctx, tx, runID, &pgx.Batch{}, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
 		changes, err := endBookings(ctx, tx, writes, ChartCancelled, `WHERE k.run_id = $1 AND k.status = 'waitlisted'`, runID)
 		if err != nil || len(changes) == 0 {
 			return nil, err

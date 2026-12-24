@@ -4,7 +4,7 @@ GO := go
 -include .env
 export
 
-.PHONY: run run-fakepay rush record site test verify lint fmt tidy infra-up infra-down psql help
+.PHONY: run run-fakepay rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
 
 ## run: run the booking server and its page (see docs/PAYMENTS.md for its settings)
 run:
@@ -35,7 +35,8 @@ site:
 test:
 	$(GO) test -race -count=1 ./...
 
-## verify: run the complete quality gate
+## verify: run the complete quality gate; a missing database, Redis or Node fails it
+verify: export CI = true
 verify:
 	$(GO) mod verify
 	$(GO) build ./...
@@ -46,6 +47,18 @@ verify:
 	else \
 		echo "golangci-lint not installed; CI lint job runs it separately"; \
 	fi
+
+## guards: remove each guard in a copy of the code; a test must notice every time
+guards:
+	$(GO) run ./cmd/guards
+
+## load: send 10,000 clients through a running server (needs fakepay and RUSH_BOTS=0)
+load:
+	$(GO) run ./cmd/load
+
+## bench: compare best fit with first fit
+bench:
+	$(GO) test -run '^$$' -bench BerthChoice -benchtime 3000x ./internal/booking
 
 ## lint: run golangci-lint
 lint:

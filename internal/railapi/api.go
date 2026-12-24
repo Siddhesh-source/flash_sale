@@ -58,6 +58,7 @@ type API struct {
 	clientKey []byte
 	ready     func(context.Context) error
 	feed      *feed
+	recent    recentRuns
 }
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,

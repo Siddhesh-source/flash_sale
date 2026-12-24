@@ -557,3 +557,15 @@ Surprise: the first version of the chart hid the whole idea. Two tickets on one 
 Another surprise: the last event is the hard one. If any other event is lost, the next one shows a gap. After the last event there is no next one. So a heartbeat names the latest number, and the browser notices that it is behind.
 
 Diagram idea: numbered events 41, 42, 44 with a gap, then a heartbeat that says 45.
+
+### Field note: can your tests fail?
+
+We wrote a command that takes one guard out of the code and expects a red test. It does this 46 times.
+
+Surprise: one test passed without its guard. The queue has a rule that a quiet spell must not save up turns. Without the rule nobody got in at all, and the test only checked that not too many people did. A test for "not too many" also needs "but some".
+
+Another surprise: a clever way to pick berths sold 89.93% of the train, and the simple way 89.79%. We had been about to write that it sells more. What it does do is keep families in one bay: 84% against 66%.
+
+Third: a crowd of bots with two addresses took half the berths in a trial. Our limit counted unpaid holds, and these bots paid.
+
+Diagram idea: a wall of 46 bricks, one pulled out, an alarm next to it.

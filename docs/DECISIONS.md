@@ -520,3 +520,31 @@ Context: "0 payments lost", counted from our own payment records, cannot see a p
 Decision: each bot notes the payment ID it got from the provider in a separate table, and the screen compares.
 Why: a zero is worth showing only if it could be something else.
 Consequences: for a moment a payment may show as "being confirmed". After two minutes without a place it counts as lost.
+
+## D-082: A command removes each guard, in a copy of the code
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: a green test proves little unless it can go red.
+Options: (A) remove guards by hand once; (B) a mutation-testing tool; (C) a short list of guards and a command that removes them.
+Decision: C, run by CI.
+Why: general tools change random operators in Go only. Our guards are also in SQL, Lua and JavaScript, and we want to name them.
+Consequences: whoever changes a guarded line must update the list, because a guard that is no longer found counts as a failure.
+
+## D-083: Keep best fit, for groups and not for sales
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: best fit was chosen to keep long stretches free. In 3,000 simulated trains it sold 89.93% of seat-legs, against 89.79% for first fit.
+Decision: keep it, and stop saying that it sells more.
+Why: 84% of groups sit in one bay, against 66%. The choice costs well under a millisecond.
+
+## D-084: No load shedding in the rail engine
+Date: 2026-12-24 · Phase: 16 · Status: accepted, to be confirmed by the hosted run without a queue
+Context: the old engine shed load, and its admitted P99 was worse with it (117 ms against 83 ms).
+Decision: the queue is the only thing that keeps load down.
+Why: it already admits at the rate the engine can take. A second mechanism would need evidence that it helps.
+
+## D-085: Load clients have their own addresses
+Date: 2026-12-24 · Phase: 16 · Status: accepted
+Context: limits are per address, and a load test usually comes from one.
+Options: (A) a server setting that turns limits off; (B) trust a header; (C) connect from many loopback addresses.
+Decision: C.
+Why: the server runs as it does for visitors, limits included, and has no switch that could be left on.
+Consequences: clients and server share one machine. The proof of work is made easier in these runs, so that solving it does not take the server's share.

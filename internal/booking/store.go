@@ -20,6 +20,7 @@ import (
 var (
 	ErrNotFound      = errors.New("not found")
 	ErrInvalid       = errors.New("invalid booking request")
+	ErrNoAccount     = errors.New("the account does not exist")
 	ErrNotOpen       = errors.New("booking is not open for this run")
 	ErrAlreadyBooked = errors.New("user already has an active booking on this run")
 	ErrKeyReused     = errors.New("idempotency key was used for a different request")
@@ -111,14 +112,18 @@ func (r lockedRun) open() bool {
 
 // change runs changeIn in a transaction of its own.
 func (s *Store) change(ctx context.Context, runID uuid.UUID, fn changeFunc) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error { return changeIn(ctx, tx, runID, fn) })
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error { return changeIn(ctx, tx, runID, &pgx.Batch{}, fn) })
 }
 
 type changeFunc func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error)
 
-// changeIn locks the run and calls fn, which reads what it needs and queues its
+// changeIn locks the run, runs reads and calls fn, which decides and queues its
 // writes. The writes are then saved in the same transaction. If fn returns
 // changes, the run's next revision is saved with them.
+//
+// The reads travel with the lock but start only once it is granted. Each
+// statement sees what was committed before it started, so they see everything
+// that earlier holders of the lock did.
 //
 // If berths were freed or someone joined the waitlist, promotion follows in
 // the same transaction. It is done here so that no caller can forget it: after
@@ -126,7 +131,7 @@ type changeFunc func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, err
 //
 // Statements travel in batches because everyone else on this run waits while
 // the lock is held, and each round trip would add to that wait.
-func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, fn changeFunc) error {
+func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, reads *pgx.Batch, fn changeFunc) error {
 	run := lockedRun{id: runID}
 	lock := &pgx.Batch{}
 	lock.Queue(`
@@ -138,6 +143,7 @@ func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, fn changeFunc) er
 	// fixed when the transaction starts, which may be long before that.
 	lock.Queue(`SELECT clock_timestamp(), EXISTS (SELECT 1 FROM bookings WHERE run_id = $1 AND status = 'waitlisted')`, runID).
 		QueryRow(func(row pgx.Row) error { return row.Scan(&run.now, &run.waiting) })
+	lock.QueuedQueries = append(lock.QueuedQueries, reads.QueuedQueries...)
 	if err := tx.SendBatch(ctx, lock).Close(); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
