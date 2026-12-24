@@ -2,7 +2,7 @@
 
 > **The promise:** no berth is ever sold twice on the same stretch of track, every captured payment ends as a ticket, a waitlist place or a refund, and anyone can watch both hold during the opening rush.
 
-**Status: final scope, version 2, 2026-12-24. Nothing here is built yet.**
+**Status: final scope, version 2, 2026-12-24.** Phase 11 (the engine core, `internal/booking`) is built. `docs/PROGRESS.md` tracks the rest.
 
 This is the source of truth for phases 11 to 17. It replaces `docs/OVERHAUL.md` §3.1 to §3.4 and §3.6 for the rail engine, plus §5, §7, §9 and the Stripe line in §10. The principles in §8 there still apply. Prompts are in `prompt.md`. Version 2 follows three independent reviews; §19 lists what changed.
 
@@ -206,7 +206,7 @@ Every transaction that changes a run starts by locking its `runs` row. Bookings 
 | Run lock with berth choice, booking, revision and event row | About 980 operations/s, no deadlocks, no overlaps |
 | Same, almost every request refused | About 1,050 operations/s |
 
-Successful bookings per run number in the hundreds, so one writer is enough. Refusals number in the thousands, so they need a cheaper path (§6.4).
+Successful bookings per run number in the hundreds, so one writer is enough. The built engine meets the hold target at the rated admission rate (`docs/BENCHMARKS.md`).
 
 ### 6.3 The database refuses, whatever the code does
 
@@ -220,16 +220,13 @@ Successful bookings per run number in the hundreds, so one writer is enough. Ref
 
 The fourth rule matters as much as the first. Without it, a bug could deactivate a ticket's berth and sell it again while the overlap constraint stays satisfied.
 
-### 6.4 The fast "no"
+### 6.4 Keeping the lock short
 
-After each commit, the run's free-berth map and revision are copied to Redis, only if the revision is newer. A booking request that clearly cannot fit is refused from that copy without touching the run lock.
+- **Batches.** Each hold sends three batches: lock and clock, reads, writes. Berths are chosen in Go in between.
+- **Warm connections.** A new connection spends several milliseconds planning its first queries. If it does that while holding the lock, everyone waits. Servers must run the engine's queries on every connection before they report ready.
+- **No cache in front.** The plan allowed a read-only copy in Redis to refuse hopeless requests quickly. Phase 11 measured the engine without it and the target was met with room to spare, so it was not built (D-064).
 
-- Redis **never reserves anything**. It holds a copy and has no say in who gets a berth.
-- A stale copy can cause a wrong "full" for a moment, never a double sale. If the copy is missing or older than 2 seconds, the request goes to Postgres.
-- A repeated request is matched to its earlier booking before the fast "no" applies.
-- A refresher rewrites the copy every second, which also repairs a lost update.
-
-Phase 11 measures this path against Postgres alone. **If it does not help at the rated load, it is dropped.**
+The waiting room is what keeps the load at the rated level. The full crowd sent straight at one run overloads it: nothing is oversold, but answers take seconds.
 
 ### 6.5 Choosing berths
 
@@ -341,7 +338,7 @@ erDiagram
 |---|---|
 | `users` | Random ID, display name, recovery code hash, role, account type |
 | `trains`, `stations` | Order, distance, times |
-| `runs` | Train, date, class, provider, `opens_at`, `closes_at`, `chart_at`, status, `revision`, waitlist limit |
+| `runs` | Train, date, class, provider, `opens_at`, `closes_at`, `chart_at`, `charted_at`, `revision`, waitlist limit. Its status follows from the times, so no job has to open or close a run. |
 | `berths` | Run, coach, number, bay, type |
 | `bookings` | User, run, `legs`, status, fare in paise, `pay_by`, `hold_expires_at`, `wl_number`, `pnr`, terms version and time, idempotency key and request hash. One per user per run while `HELD`, `WL_OFFERED`, `WAITLISTED` or `BOOKED`. |
 | `passengers` | Name, age, gender |
@@ -353,6 +350,8 @@ erDiagram
 | `run_events` | `(run_id, revision)` primary key, public changes |
 | `notifications` | User, booking, kind; unique per cause |
 | `audit_log` | Append-only, without personal data |
+
+Each phase adds the tables its code uses.
 
 Fares are computed on the server and fixed at hold time. Times are stored in UTC and shown in IST with a fixed +05:30 offset. PNRs look like `DEMO-7F21K9`, so nobody mistakes them for real ones.
 
@@ -421,7 +420,7 @@ A visitor should see everything at any hour, so there are two kinds of run:
 The numbers in this sketch are placeholders.
 
 - **Try to double-sell** is public. It attempts an overlapping insert in a transaction that always rolls back, on a rate-limited endpoint, and shows Postgres refusing it.
-- **Operator faults:** lose, duplicate, delay or reorder webhooks, fail payments, and turn off the fast "no". Killing real processes is for the local demo only.
+- **Operator faults:** lose, duplicate, delay or reorder webhooks, fail payments, and pause expiry. Killing real processes is for the local demo only.
 - Each zero is shown with the volume behind it. An unavailable value says so and never shows as zero.
 - The static site plays back a recorded real run, labelled with date and commit.
 - The football, concert, merchandise and bag content is removed.
@@ -476,7 +475,7 @@ The numbers in this sketch are placeholders.
 | Provider capture to ticket, P99 | under 5 s |
 | Hold deadline to berth back on sale, P99 | under 5 s |
 
-- **Alerts:** any zero target broken, webhook failures, stuck events, failed refunds, items in review, copy older than 2 seconds.
+- **Alerts:** any zero target broken, webhook failures, stuck events, failed refunds, items in review.
 - **Logs and traces:** structured `log/slog` with request, run and booking IDs, traced from hold to ticket. Metric labels never contain users or IPs.
 - **Migrations** are a separate, locked deploy step, not run by every replica at startup. Old tables are dropped only after nothing reads them.
 - **Restore:** close bookings, restore, compare with the provider, repair, reopen. Rehearsed from a backup taken before both a capture and a refund. Data-loss and recovery-time limits are set once hosting is chosen.
@@ -502,7 +501,7 @@ In CI, a missing service **fails** the suite instead of skipping it. Tests also 
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
-1. **Phase 11:** full bookings with and without the fast "no", at rated load. Decides whether it stays.
+1. **Phase 11, done:** the engine alone at the rated admission rate, at three times that rate, and with the full crowd. Local results are in `docs/BENCHMARKS.md`.
 2. **Phase 16:** the rush at rated load: time to sell out, latency, refusals by reason, simulated human and bot success.
 3. **Phase 16:** load shedding on and off. The last result showed shedding with a **higher** admitted P99 (117 ms against 83 ms), so retune or remove it.
 4. **Phase 16:** best-fit against first-fit, by seat-legs sold.
@@ -532,7 +531,7 @@ Every phase ends with green tests, updated docs and something to show in under t
 
 | # | Phase | You can show |
 |---|---|---|
-| 11 | Engine core: schema, constraints, run lock, allocation, fast-"no" decision | A command-line rush that sells a train with no overlaps |
+| 11 | Engine core: schema, constraints, run lock, allocation | A command-line rush that sells a train with no overlaps |
 | 12 | Identity, waiting room, booking API, read-only grid | Holding and releasing berths in a browser |
 | 13 | Payments and the passenger path | **First full demo:** book, pay, ticket, late-payment refund |
 | 14 | Waitlist, cancellation, charting, notifications; old engine removed | A cancelled berth going to the next person waiting |
@@ -551,7 +550,7 @@ Three independent reviews on 2026-12-24: product and design (Claude), engineerin
 
 | Finding | Change |
 |---|---|
-| Redis berth map had races in undo, free, reload and repair | Redis no longer reserves; it holds a copy (§6.4) |
+| Redis berth map had races in undo, free, reload and repair | Redis no longer takes part in booking (§6) |
 | The constraint alone deadlocks, and ordered inserts do not fix it (confirmed by probe) | Run lock (§6.2) |
 | A ticket could lose its berth without breaking the constraint | Commit-time check (§6.3) |
 | New buyers could pass the waitlist | Free and promote in one transaction |

@@ -501,3 +501,11 @@ The first design put a berth map in Redis in front of Postgres. Reviewers broke 
 A correction worth including: we first read our old benchmark as "Postgres beats Redis" (5,711 against 2,270 ops/s). It was not a fair test. The Postgres version only updated a counter, while the Redis version created full reservations.
 
 Diagram ideas: one berth as a timeline with two passengers; expiry and payment racing, with the refund branch.
+
+## Engine core field note (Posts 2 and 5)
+
+The first full rush was correct and too slow: at 100 holds a second, P99 was about 600 ms, although one hold took 6 ms. The obvious guess was round trips. Batching them made each trip about 3.5 times cheaper in isolation, and the rush got slower anyway. The real cause was in the query plan: 0.7 ms to run, 6.9 ms to plan. Every pooled connection was new, and each planned its queries while holding the lock that everyone else needed. Warming the connections brought P99 to about 8 ms.
+
+That also removed the reason for a Redis cache. The lesson: a lock multiplies the cost of whatever happens inside it, so look there before adding a layer.
+
+Diagram ideas: a queue at one lock, with a cold connection at the front; the same queue warm.

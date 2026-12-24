@@ -604,7 +604,8 @@ Do
 5. Test each §6.3 rule with direct SQL. Test concurrent parties, repeated transitions and
    the exact expiry boundary.
 6. Add a command-line rush that prints attempts, refusals and overlaps.
-7. Build the fast "no" (§6.4), measure it at rated load, and keep or drop it. Record why.
+7. Measure the engine at rated load. Add a read-only copy of free berths only if it misses
+   the target. Record why.
 
 Done when
 - Bad rows are refused by SQL alone, and concurrent runs show no deadlocks.
@@ -623,7 +624,8 @@ Do
 2. Build the waiting room (§7). There is no booking path without admission.
 3. Add the run, queue, booking and PNR endpoints and error codes (§11). Update OpenAPI.
 4. Enforce opening, agent window and party size using the database clock.
-5. Let the API start and serve recovery routes without Redis (§13).
+5. Let the API start and serve recovery routes without Redis (§13). Warm every database
+   connection before reporting ready (§6.4).
 6. Add a read-only grid and the hold screens. Update DESIGN.md before the first screen.
 7. Test R1, R2 and R6 to R10 against the new code.
 

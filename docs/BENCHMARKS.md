@@ -70,3 +70,23 @@ The overload comparison used the same sale shape and 4,000 arrivals/s in both ru
 ## Fairness run
 
 The fairness workload is reproducible with `mode=fairness`, `runs=1`, `vus=20`, and a 25-second duration in the hosted Benchmarks workflow. Run `50008533371` completed with 10/20 successful human reserve attempts (50%), 0/21,760 successful bot attempts (0%), and 21,782/21,782 bounded-response checks passing. Humans solve the admission proof; the benchmark also records the existing direct-reserve compatibility path when a legitimate user has already been promoted. Earlier runs `49895031984`, `49895167232`, and `49895504072` stopped before execution because Docker Hub returned HTTP `429` while pulling service images.
+
+## Rail engine (local, preliminary)
+
+Measured on 2026-12-24 on a laptop (AMD Ryzen 7 7435HS, 24 GB, Windows 11) with Go 1.27.1 and PostgreSQL 18, both on the same machine. These guide the design. Hosted numbers come later and should be used for any public claim.
+
+```bash
+DATABASE_URL='postgres://...' go run ./cmd/rush -clients 1000 -over 10s
+```
+
+One run of 72 berths and 6 legs, random journeys, parties of 1 to 4, one hold per client, 10% released at once, 20 warm connections. Latency counts from the intended arrival, so waiting for a connection is included. There is no waiting room in front.
+
+| Arrivals | Repeats | Held | Hold P50 | Hold P99 | Refused | Refusal P99 | Failed | Double-sold |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100/s (rated admission rate) | 3 | 105 to 113 | 4.7 to 8.4 ms | 7.9 to 13.4 ms | 887 to 895 | 2.9 to 8.7 ms | 0 | 0 |
+| 300/s | 1 | 114 | 98 ms | 239 ms | 2,886 | 156 ms | 0 | 0 |
+| 1,000/s (no admission control) | 1 | 123 | 285 ms | 1.73 s | 9,877 | 5.77 s | 0 | 0 |
+
+At 1,000/s the engine answered 632 requests/s and fell behind. The waiting room exists to prevent that load.
+
+With cold connections, two runs at 100/s had a hold P99 of about 840 ms.

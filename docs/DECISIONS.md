@@ -381,3 +381,27 @@ Options: (A) finish the backend first; (B) ship a thin screen with each capabili
 Decision: B, with the first full demo in phase 13 and the old engine removed in phase 14.
 Why: the project can stop after any phase from 13 and still be shown.
 Consequences: two engines sit side by side for three phases.
+
+## D-064: No Redis copy of free berths
+Date: 2026-12-24 · Phase: 11 · Status: accepted; refines D-058
+Context: D-058 kept a read-only copy in Redis to refuse requests quickly, if measurement showed it helped.
+Options: (A) build the copy; (B) send every admitted request to Postgres.
+Decision: B.
+Why: at the rated 100 admissions/s, hold P99 was 8 to 13 ms on a laptop against a 500 ms target. At 300/s it was 239 ms. A cache would add stale answers and solve no problem we have.
+Consequences: the waiting room must be impossible to bypass, because 1,000 requests/s at one run overloads it.
+
+## D-065: Warm every connection before serving
+Date: 2026-12-24 · Phase: 11 · Status: accepted
+Context: the first rush missed the target although single holds took about 6 ms.
+Options: (A) fewer connections; (B) run the engine's queries on each connection first; (C) cache.
+Decision: B.
+Why: a cold connection spent about 7 ms planning one query, while holding the run lock. Warming cut hold P99 from 837 ms to about 8 ms. Using 4 connections instead of 20 made no clear difference.
+Consequences: `cmd/rush` warms its pool now. The API must do the same before it reports ready, including for connections opened later.
+
+## D-066: Runs open and close by the clock
+Date: 2026-12-24 · Phase: 11 · Status: accepted
+Context: the scope listed a stored run status.
+Options: (A) a job that updates a status column; (B) work it out from the run's times and `charted_at`.
+Decision: B, using the database clock read after the lock is granted.
+Why: a late job cannot open a sale late, and a request that waited past closing time is refused.
+Consequences: only charting is stored, because it is an action and not a time.
