@@ -1,6 +1,7 @@
 package railapi
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/admission"
@@ -237,13 +239,46 @@ func (a *API) joinQueue(w http.ResponseWriter, r *http.Request) error {
 	return a.writePosition(w, r, run.ID, p)
 }
 
+// recentRuns remembers runs for a second. A crowd asks for the same one several
+// times each, and it hardly changes. Whether booking is open is checked again
+// under the run lock.
+type recentRuns struct {
+	mu   sync.Mutex
+	runs map[uuid.UUID]recentRun
+}
+
+type recentRun struct {
+	booking.Run
+	read time.Time
+}
+
+func (c *recentRuns) get(ctx context.Context, store *booking.Store, id uuid.UUID) (booking.Run, error) {
+	c.mu.Lock()
+	r, ok := c.runs[id]
+	c.mu.Unlock()
+	if ok && time.Since(r.read) < time.Second {
+		return r.Run, nil
+	}
+	run, err := store.GetRun(ctx, id)
+	if err != nil {
+		return booking.Run{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.runs == nil || len(c.runs) >= 1000 {
+		c.runs = map[uuid.UUID]recentRun{}
+	}
+	c.runs[id] = recentRun{Run: run, read: time.Now()}
+	return run, nil
+}
+
 // bookableRun returns the run in the path unless it has closed.
 func (a *API) bookableRun(r *http.Request) (booking.Run, error) {
 	id, err := pathID(r)
 	if err != nil {
 		return booking.Run{}, err
 	}
-	run, err := a.bookings.GetRun(r.Context(), id)
+	run, err := a.recent.get(r.Context(), a.bookings, id)
 	if err != nil {
 		return booking.Run{}, err
 	}
