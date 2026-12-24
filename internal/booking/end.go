@@ -24,7 +24,7 @@ func (s *Store) Release(ctx context.Context, id, userID uuid.UUID) (Booking, err
 }
 
 func (s *Store) release(ctx context.Context, tx pgx.Tx, runID, id uuid.UUID) error {
-	return changeIn(ctx, tx, runID, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
+	return changeIn(ctx, tx, runID, &pgx.Batch{}, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
 		return endBookings(ctx, tx, writes, Released, `WHERE k.id = $1 AND k.status IN ('held', 'wl_offered')`, id)
 	})
 }
