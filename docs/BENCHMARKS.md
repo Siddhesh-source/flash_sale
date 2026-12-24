@@ -53,6 +53,8 @@ Run each implementation three times with the same machine and database settings.
 | 2x overload, shedding on | 1 | 119,316 requests; 3,406/s | — | — | 116.71 ms admitted | 0 | Ubuntu hosted runner; 4,000/s offered |
 | 2x overload, shedding off | 1 | 120,326 requests; 3,428/s | — | — | 82.57 ms admitted | 0 | Ubuntu hosted runner; 4,000/s offered |
 
+> **The three reserve baselines are not like for like.** Both Postgres baselines only update a stock counter. The Redis gate + Postgres path also creates a reservation, checks idempotency and writes an event. The gap between them does not measure the cost of Redis.
+
 The stampede target was 50,000 arrivals/s. The hosted runner completed a median 5,889.50 iterations/s and dropped 441,537 iterations because the API saturated; this is a capacity observation, not a claim of 50,000 served requests/s. All three runs reported zero failed checks and zero oversold stock. The raw JSON and baseline text are retained in artifact `benchmark-results-49873978801`.
 
 The sustained run used 80% reserve requests and 20% sale reads for ten minutes. It completed 1,200,001 iterations at 1,983.44 iterations/s. The final stock check passed with zero oversold stock, and all 959,977 reserve-path checks reported no server errors. Process telemetry sampled every 30 seconds: goroutines rose from 27 during startup to a stable 1,027–1,030 under load; resident memory rose from 29.3 MiB during startup and then remained between 79.9 and 88.9 MiB. The raw results and telemetry are retained in artifact `benchmark-results-49883955028`.
