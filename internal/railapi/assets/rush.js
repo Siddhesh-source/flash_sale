@@ -281,7 +281,7 @@ async function play() {
   doubleSell = async () => ({ ...tape.double_sell, recorded: true });
   $("operator").hidden = $("to-booking").hidden = true;
   const made = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(tape.started_at_ms);
-  document.querySelector("header").after(h("p", { id: "tape" }, h("b", {}, "Recording, not live."),
+  document.querySelector("header").after(h("section", { id: "tape", ariaLabel: "About this recording" }, h("b", {}, "Recording, not live."),
     ` A real run on ${made} IST, code version ${tape.commit.slice(0, 7)}. `, h("button", { type: "button", className: "plain", onclick: begin }, "Play it again")));
   begin();
 }

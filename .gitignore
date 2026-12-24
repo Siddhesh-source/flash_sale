@@ -58,3 +58,4 @@ appendonly.aof
 .air.toml
 tmp/
 .vercel
+_site/
