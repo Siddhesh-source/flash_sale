@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Demo Express berth booking</title>
+    <meta name="description" content="Book berths on a fictional train and watch the chart fill in." />
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#panel">Skip to booking</a>
+    <header>
+      <p class="train">Demo Express</p>
+      <nav id="runs" aria-label="Class"></nav>
+      <p class="sandbox">Fictional train. No real tickets. Please do not enter real details.</p>
+    </header>
+    <main>
+      <section id="panel" aria-label="Your booking" tabindex="-1">
+        <noscript>This page needs JavaScript.</noscript>
+      </section>
+      <section id="chart" aria-labelledby="chart-title">
+        <h2 id="chart-title">Reservation chart</h2>
+        <p class="promise">One berth can carry two passengers, but never on the same stretch.</p>
+        <ul class="key">
+          <li><i class="swatch booked"></i>Booked</li>
+          <li><i class="swatch held"></i>Held</li>
+          <li><i class="swatch"></i>Free</li>
+          <li><i class="swatch yours"></i>Yours</li>
+        </ul>
+        <div id="grid"></div>
+      </section>
+    </main>
+    <footer id="account"></footer>
+    <p id="announce" class="unseen" role="status"></p>
+    <script src="/assets/app.js" type="module"></script>
+  </body>
+</html>

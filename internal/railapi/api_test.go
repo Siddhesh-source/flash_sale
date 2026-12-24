@@ -1,0 +1,412 @@
+package railapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Siddhesh-source/flash-sale/internal/admission"
+	"github.com/Siddhesh-source/flash-sale/internal/auth"
+	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/identity"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/Siddhesh-source/flash-sale/migrations"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var testConfig = Config{Secret: strings.Repeat("test secret ", 4), OperatorPassword: "operator password", ProofBits: 4}
+
+// app is the real router over a real Postgres and Redis.
+type app struct {
+	t     *testing.T
+	db    *pgxpool.Pool
+	store *booking.Store
+	http.Handler
+}
+
+func newApp(t *testing.T) app {
+	t.Helper()
+	dbURL, redisURL := os.Getenv("TEST_DATABASE_URL"), os.Getenv("TEST_REDIS_URL")
+	if dbURL == "" || redisURL == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_DATABASE_URL and TEST_REDIS_URL must be set in CI")
+		}
+		t.Skip("TEST_DATABASE_URL and TEST_REDIS_URL not set")
+	}
+	require.NoError(t, migrations.UpURL(t.Context(), dbURL))
+	db, err := pgxpool.New(t.Context(), dbURL)
+	require.NoError(t, err)
+	t.Cleanup(db.Close)
+	opts, err := redis.ParseURL(redisURL)
+	require.NoError(t, err)
+	return appWith(t, db, redis.NewClient(opts))
+}
+
+func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client) app {
+	t.Cleanup(func() { _ = rdb.Close() })
+	store := booking.New(db, booking.DefaultRules())
+	api := New(store, identity.NewUsers(db), waitingroom.New(rdb, 1000, time.Minute), db.Ping, testConfig)
+	return app{t: t, db: db, store: store, Handler: api.Router()}
+}
+
+// withoutRedis is the same app after Redis has gone away.
+func (a app) withoutRedis() app {
+	return appWith(a.t, a.db, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1}))
+}
+
+func (a app) openRun() string {
+	a.t.Helper()
+	id, err := a.store.CreateRun(a.t.Context(), booking.NewRun{
+		OriginDate: time.Now(), Class: booking.ThreeAC, Coaches: 1,
+		OpensAt: time.Now().Add(-time.Hour), ChartAt: time.Now().Add(6 * time.Hour),
+	})
+	require.NoError(a.t, err)
+	return id.String()
+}
+
+type reply struct {
+	status int
+	body   string
+	json   map[string]any
+}
+
+func (r reply) str(key string) string { s, _ := r.json[key].(string); return s }
+
+func (a app) call(method, path, token string, body any, headers ...string) reply {
+	a.t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		require.NoError(a.t, json.NewEncoder(&buf).Encode(body))
+	}
+	req := httptest.NewRequestWithContext(a.t.Context(), method, path, &buf)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, req)
+	r := reply{status: rec.Code, body: rec.Body.String()}
+	_ = json.Unmarshal(rec.Body.Bytes(), &r.json)
+	return r
+}
+
+type guest struct{ token, id, recovery string }
+
+func (a app) guest(name string) guest {
+	a.t.Helper()
+	r := a.call("POST", "/auth/guest", "", map[string]string{"display_name": name})
+	require.Equal(a.t, http.StatusCreated, r.status, r.body)
+	return guest{r.str("token"), r.str("user_id"), r.str("recovery_code")}
+}
+
+func (a app) join(run string, g guest) reply {
+	a.t.Helper()
+	q := a.call("GET", "/api/runs/"+run+"/queue", g.token, nil)
+	c, ok := q.json["challenge"].(map[string]any)
+	require.True(a.t, ok, q.body)
+	proof := admission.Solve(c["text"].(string), int(c["bits"].(float64)))
+	return a.call("POST", "/api/runs/"+run+"/queue", g.token, map[string]string{"proof": proof})
+}
+
+func (a app) verify(run string, g guest) {
+	a.t.Helper()
+	code := a.call("POST", "/api/runs/"+run+"/otp", g.token, nil)
+	require.Equal(a.t, true, code.json["simulated"], code.body)
+	r := a.call("POST", "/api/runs/"+run+"/otp/verify", g.token, map[string]string{"code": code.str("code")})
+	require.Equal(a.t, http.StatusNoContent, r.status, r.body)
+}
+
+func (a app) waitForTurn(run string, g guest) {
+	a.t.Helper()
+	require.Eventually(a.t, func() bool {
+		return a.call("GET", "/api/runs/"+run+"/queue", g.token, nil).str("state") == "admitted"
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
+func (a app) book(run string, g guest, key string) reply {
+	return a.call("POST", "/api/runs/"+run+"/bookings", g.token, map[string]any{
+		"from": 0, "to": 3, "passengers": []map[string]any{{"name": "Asha Secret", "age": 31, "gender": "F"}},
+	}, "Idempotency-Key", key)
+}
+
+func (a app) admittedGuest(run string) guest {
+	a.t.Helper()
+	g := a.guest("Asha")
+	require.Equal(a.t, http.StatusOK, a.join(run, g).status)
+	a.verify(run, g)
+	a.waitForTurn(run, g)
+	return g
+}
+
+func assertProblem(t *testing.T, r reply, status int, code string) {
+	t.Helper()
+	assert.Equal(t, status, r.status, r.body)
+	assert.Equal(t, code, r.str("code"))
+}
+
+func TestHoldAndReleaseThroughTheAPI(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+
+	free := a.call("GET", "/api/runs/"+run+"/availability?from=0&to=3", "", nil)
+	assert.EqualValues(t, 72, free.json["free_berths"])
+	b := a.book(run, g, "one")
+	require.Equal(t, http.StatusCreated, b.status, b.body)
+	assert.Equal(t, "held", b.str("status"))
+	assert.Equal(t, free.json["fare_paise"], b.json["fare_paise"])
+	assert.NotContains(t, b.body, "hold_expires", "the settling allowance is not advertised")
+	assertProblem(t, a.book(run, g, "two"), http.StatusConflict, "already_booked")
+
+	released := a.call("POST", "/api/bookings/"+b.str("id")+"/release", g.token, nil)
+	assert.Equal(t, "released", released.str("status"))
+	assert.Contains(t, a.call("GET", "/api/bookings", g.token, nil).body, b.str("id"))
+	free = a.call("GET", "/api/runs/"+run+"/availability?from=0&to=3", "", nil)
+	assert.EqualValues(t, 72, free.json["free_berths"])
+}
+
+// R1: a typed name used to sign in as that person, and "admin" as an operator.
+func TestANameOpensNoAccount(t *testing.T) {
+	a := newApp(t)
+	first, second := a.guest("admin"), a.guest("admin")
+	assert.NotEqual(t, first.id, second.id)
+	newRun := map[string]any{"class": "3A", "coaches": 1, "opens_in_seconds": 60}
+	assertProblem(t, a.call("POST", "/admin/runs", first.token, newRun), http.StatusForbidden, "forbidden")
+
+	// A token from the old server names any subject, signed with a secret we share.
+	forged, err := auth.New(testConfig.Secret).Issue(first.id)
+	require.NoError(t, err)
+	assertProblem(t, a.call("GET", "/api/bookings", forged, nil), http.StatusUnauthorized, "unauthorized")
+
+	assertProblem(t, a.call("POST", "/auth/operator", "", map[string]string{"password": "wrong"}), http.StatusUnauthorized, "unauthorized")
+	operator := a.call("POST", "/auth/operator", "", map[string]string{"password": testConfig.OperatorPassword}).str("token")
+	created := a.call("POST", "/admin/runs", operator, newRun)
+	assert.Equal(t, http.StatusCreated, created.status, created.body)
+	assert.Equal(t, "scheduled", created.str("status"))
+	assertProblem(t, a.call("GET", "/api/bookings", operator, nil), http.StatusUnauthorized, "unauthorized")
+}
+
+func TestRecoveryCodeWorksOnce(t *testing.T) {
+	a := newApp(t)
+	g := a.guest("Asha")
+	r := a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": strings.ToLower(g.recovery)})
+	require.Equal(t, http.StatusOK, r.status, r.body)
+	assert.Equal(t, g.id, r.str("user_id"))
+	assert.NotEqual(t, g.recovery, r.str("recovery_code"))
+	r = a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": g.recovery})
+	assertProblem(t, r, http.StatusUnauthorized, "bad_recovery_code")
+}
+
+// R2: never joining the queue used to skip it.
+func TestNobodyBooksWithoutATurn(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.guest("Asha")
+	assertProblem(t, a.book(run, g, "k"), http.StatusForbidden, "not_admitted")
+	c := a.call("GET", "/api/runs/"+run+"/queue", g.token, nil).json["challenge"].(map[string]any)
+	wrong := "x"
+	for admission.ValidProof(c["text"].(string), wrong, testConfig.ProofBits) {
+		wrong += "x"
+	}
+	r := a.call("POST", "/api/runs/"+run+"/queue", g.token, map[string]string{"proof": wrong})
+	assertProblem(t, r, http.StatusForbidden, "proof_required")
+
+	a.join(run, g)
+	a.waitForTurn(run, g)
+	assertProblem(t, a.book(run, g, "k"), http.StatusForbidden, "otp_required")
+	a.verify(run, g)
+	assert.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
+
+	// A turn on one run is no turn on another.
+	assertProblem(t, a.book(a.openRun(), g, "k"), http.StatusForbidden, "not_admitted")
+}
+
+func TestQueueBeforeOpeningAdmitsNobody(t *testing.T) {
+	a := newApp(t)
+	id, err := a.store.CreateRun(t.Context(), booking.NewRun{OriginDate: time.Now(), Class: booking.Sleeper, Coaches: 1,
+		OpensAt: time.Now().Add(time.Hour), ChartAt: time.Now().Add(6 * time.Hour)})
+	require.NoError(t, err)
+	g := a.guest("Asha")
+	assert.Equal(t, "waiting", a.join(id.String(), g).str("state"))
+	a.verify(id.String(), g)
+	assertProblem(t, a.book(id.String(), g, "k"), http.StatusForbidden, "not_admitted")
+}
+
+// R6: public events used to carry other people's IDs.
+func TestPublicViewsNameNobody(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	b := a.book(run, g, "k")
+	require.Equal(t, http.StatusCreated, b.status, b.body)
+	snap := a.call("GET", "/api/runs/"+run+"/snapshot", "", nil)
+	assert.Contains(t, snap.body, `"held"`)
+	for _, private := range []string{g.id, b.str("id"), "Asha"} {
+		assert.NotContains(t, snap.body, private)
+	}
+	stranger := a.guest("Ravi")
+	for _, path := range []string{"/api/bookings/" + b.str("id"), "/api/pnr/DEMO-000000"} {
+		assertProblem(t, a.call("GET", path, stranger.token, nil), http.StatusNotFound, "not_found")
+	}
+	assertProblem(t, a.call("POST", "/api/bookings/"+b.str("id")+"/release", stranger.token, nil), http.StatusNotFound, "not_found")
+}
+
+func TestPNRIsForItsOwner(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	b := a.book(run, g, "k")
+	pnr := "DEMO-" + strings.ToUpper(uuid.NewString()[:6])
+	_, err := a.db.Exec(t.Context(), `UPDATE bookings SET status = 'booked', pnr = $2 WHERE id = $1`, b.str("id"), pnr)
+	require.NoError(t, err)
+	assert.Equal(t, b.str("id"), a.call("GET", "/api/pnr/"+pnr, g.token, nil).str("id"))
+	assertProblem(t, a.call("GET", "/api/pnr/"+pnr, a.guest("Ravi").token, nil), http.StatusNotFound, "not_found")
+}
+
+// R7: tokens used to work in URLs, where they end up in logs.
+func TestTokenInURLIsIgnored(t *testing.T) {
+	a := newApp(t)
+	g := a.guest("Asha")
+	for _, name := range []string{"access_token", "token"} {
+		assertProblem(t, a.call("GET", "/api/bookings?"+name+"="+g.token, "", nil), http.StatusUnauthorized, "unauthorized")
+	}
+}
+
+// R8: a retry after a lost reply used to answer "not found".
+func TestRetryAfterALostReply(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	first := a.book(run, g, "k") // imagine this reply never arrives
+	require.Equal(t, http.StatusCreated, first.status, first.body)
+
+	// The turn is gone and so is Redis. The retry still gets its booking.
+	gone := a.withoutRedis()
+	again := gone.book(run, g, "k")
+	assert.Equal(t, http.StatusOK, again.status, again.body)
+	assert.Equal(t, first.str("id"), again.str("id"))
+
+	changed := gone.call("POST", "/api/runs/"+run+"/bookings", g.token, map[string]any{
+		"from": 0, "to": 2, "passengers": []map[string]any{{"name": "Asha Secret", "age": 31, "gender": "F"}},
+	}, "Idempotency-Key", "k")
+	assertProblem(t, changed, http.StatusUnprocessableEntity, "idempotency_key_reused")
+
+	a.call("POST", "/api/bookings/"+first.str("id")+"/release", g.token, nil)
+	assert.Equal(t, "released", a.book(run, g, "k").str("status"), "a late retry reports what happened")
+}
+
+// R9: metrics used to be public, with names and addresses in the labels.
+func TestMetricsArePrivateAndAnonymous(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	assert.Equal(t, http.StatusNotFound, a.call("GET", "/metrics", "", nil).status)
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	text := fmt.Sprint(families)
+	assert.Contains(t, text, "/api/runs/{id}/queue")
+	for _, private := range []string{g.id, run, "192.0.2.1"} { // httptest's client address
+		assert.NotContains(t, text, private)
+	}
+}
+
+// R10: a Redis error used to fail every route.
+func TestWithoutRedisOnlyNewBookingsPause(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	b := a.book(run, g, "k")
+	require.Equal(t, http.StatusCreated, b.status, b.body)
+
+	gone := a.withoutRedis()
+	other := gone.guest("Ravi")
+	for _, r := range []reply{
+		gone.book(run, other, "k"),
+		gone.call("GET", "/api/runs/"+run+"/queue", other.token, nil),
+		gone.call("POST", "/api/runs/"+run+"/otp", other.token, nil),
+	} {
+		assertProblem(t, r, http.StatusServiceUnavailable, "booking_paused")
+	}
+	for _, path := range []string{"/readyz", "/api/runs", "/api/runs/" + run + "/snapshot", "/api/bookings/" + b.str("id")} {
+		assert.Less(t, gone.call("GET", path, g.token, nil).status, 300, path)
+	}
+	assert.Equal(t, "released", gone.call("POST", "/api/bookings/"+b.str("id")+"/release", g.token, nil).str("status"))
+}
+
+func TestFlushedRedisMeansJoiningAgain(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	opts, err := redis.ParseURL(os.Getenv("TEST_REDIS_URL"))
+	require.NoError(t, err)
+	rdb := redis.NewClient(opts)
+	defer rdb.Close()
+	// Delete this run's keys only, because other tests share the server.
+	keys, err := rdb.Keys(t.Context(), "{run:"+run+"}:*").Result()
+	require.NoError(t, err)
+	require.NotEmpty(t, keys)
+	require.NoError(t, rdb.Del(t.Context(), keys...).Err())
+
+	assertProblem(t, a.book(run, g, "k"), http.StatusForbidden, "not_admitted")
+	a.join(run, g)
+	a.verify(run, g)
+	a.waitForTurn(run, g)
+	assert.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
+}
+
+func TestLimiter(t *testing.T) {
+	l := newLimiter(2, 1)
+	now := time.Now()
+	assert.True(t, l.allow("a", now))
+	assert.True(t, l.allow("a", now))
+	assert.False(t, l.allow("a", now))
+	assert.True(t, l.allow("b", now), "callers do not share")
+	assert.True(t, l.allow("a", now.Add(time.Second)))
+	for i := range maxBuckets + 10 {
+		l.allow(fmt.Sprint(i), now)
+	}
+	assert.LessOrEqual(t, len(l.buckets), maxBuckets)
+}
+
+func TestContractListsEveryRoute(t *testing.T) {
+	spec, err := os.ReadFile("../../api/rail.yaml")
+	require.NoError(t, err)
+	var want []string
+	path := ""
+	line := regexp.MustCompile(`(?m)^(?:  (/\S*)|    (get|post)):`)
+	for _, m := range line.FindAllStringSubmatch(string(spec), -1) {
+		if m[1] != "" {
+			path = m[1]
+		} else {
+			want = append(want, strings.ToUpper(m[2])+" "+path)
+		}
+	}
+	api := New(nil, nil, nil, func(context.Context) error { return nil }, testConfig)
+	var got []string
+	require.NoError(t, chi.Walk(api.Router().(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if route != "/assets/*" && route != "/" {
+			got = append(got, method+" "+route)
+		}
+		return nil
+	}))
+	slices.Sort(want)
+	slices.Sort(got)
+	assert.Equal(t, got, want)
+}

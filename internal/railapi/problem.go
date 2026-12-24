@@ -1,0 +1,93 @@
+package railapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/identity"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+)
+
+// problem is an RFC 9457 error. Clients branch on Code, which never changes.
+type problem struct {
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Status int    `json:"status"`
+	Code   string `json:"code"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (p problem) Error() string { return p.Code }
+
+func newProblem(status int, code, detail string) problem {
+	return problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Code: code, Detail: detail}
+}
+
+var (
+	errUnauthorized  = newProblem(http.StatusUnauthorized, "unauthorized", "Sign in first.")
+	errForbidden     = newProblem(http.StatusForbidden, "forbidden", "This needs an operator session.")
+	errRateLimited   = newProblem(http.StatusTooManyRequests, "rate_limited", "Too many requests. Wait a moment.")
+	errNotAdmitted   = newProblem(http.StatusForbidden, "not_admitted", "It is not your turn. Join the queue first.")
+	errOTPRequired   = newProblem(http.StatusForbidden, "otp_required", "Enter the one-time code first.")
+	errProof         = newProblem(http.StatusForbidden, "proof_required", "Solve the challenge from GET queue first.")
+	errBookingPaused = newProblem(http.StatusServiceUnavailable, "booking_paused", "New bookings are paused. Existing bookings are safe.")
+)
+
+// known maps errors from the engine to answers. Order matters only for
+// ErrFragmented, which wraps ErrNoBerths and shares its answer.
+var known = []struct {
+	err    error
+	status int
+	code   string
+	detail string // empty means the error's own text
+}{
+	{booking.ErrNotFound, http.StatusNotFound, "not_found", "Nothing here belongs to you."},
+	{booking.ErrInvalid, http.StatusBadRequest, "invalid_request", ""},
+	{booking.ErrNotOpen, http.StatusConflict, "not_open", "Booking is not open for this run."},
+	{booking.ErrAlreadyBooked, http.StatusConflict, "already_booked", "You already have a booking on this run."},
+	{booking.ErrKeyReused, http.StatusUnprocessableEntity, "idempotency_key_reused", "This key was used for a different request."},
+	{booking.ErrNoBerths, http.StatusConflict, "no_berths", "No berths are left for this journey."},
+	{booking.ErrAgentWindow, http.StatusForbidden, "agent_window", "Agents can book 30 minutes after opening."},
+	{booking.ErrTooManyHolds, http.StatusTooManyRequests, "hold_limit", "Too many unpaid holds from your network. Try again later."},
+	{identity.ErrInvalid, http.StatusBadRequest, "invalid_request", ""},
+	{identity.ErrBadCode, http.StatusUnauthorized, "bad_recovery_code", "That code is wrong or was already used."},
+	{waitingroom.ErrWrongCode, http.StatusUnprocessableEntity, "wrong_code", "That code is wrong."},
+	{waitingroom.ErrNoCode, http.StatusConflict, "code_expired", "Ask for a new code."},
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var p problem
+	switch {
+	case errors.As(err, &p):
+	case errors.Is(err, waitingroom.ErrUnavailable):
+		slog.WarnContext(r.Context(), "waiting room unavailable", "error", err)
+		p = errBookingPaused
+	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
+		return // the client went away
+	default:
+		p = newProblem(http.StatusInternalServerError, "internal", "Something went wrong on our side.")
+		for _, k := range known {
+			if errors.Is(err, k.err) {
+				detail := k.detail
+				if detail == "" {
+					detail = err.Error()
+				}
+				p = newProblem(k.status, k.code, detail)
+				break
+			}
+		}
+		if p.Status == http.StatusInternalServerError {
+			slog.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err)
+		}
+	}
+	if p.Status == http.StatusTooManyRequests || p.Status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "2")
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(p.Status)
+	_ = json.NewEncoder(w).Encode(p) // a write error means the client went away
+}

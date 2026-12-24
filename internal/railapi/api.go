@@ -1,0 +1,214 @@
+// Package railapi is the HTTP API and web page for booking berths.
+package railapi
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/identity"
+	"github.com/Siddhesh-source/flash-sale/internal/metrics"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+)
+
+//go:embed assets
+var assets embed.FS
+
+type Config struct {
+	Secret           string // signs sessions, challenges and address hashes
+	OperatorPassword string // empty turns operator sign-in off
+	ProofBits        int    // work needed to join a queue; one more doubles it
+}
+
+type API struct {
+	bookings  *booking.Store
+	users     *identity.Users
+	sessions  identity.Sessions
+	room      *waitingroom.Room
+	cfg       Config
+	challenge []byte
+	clientKey []byte
+	ready     func(context.Context) error
+}
+
+func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error, cfg Config) *API {
+	return &API{
+		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg,
+		sessions:  identity.NewSessions(cfg.Secret),
+		challenge: identity.DeriveKey(cfg.Secret, "queue challenge"),
+		clientKey: identity.DeriveKey(cfg.Secret, "client address"),
+	}
+}
+
+func (a *API) Router() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, observe, recoverPanics, secureHeaders)
+
+	files, err := fs.Sub(assets, "assets")
+	if err != nil {
+		panic(err) // the directory is compiled in
+	}
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "index.html") })
+	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	r.Get("/readyz", handle(a.readiness))
+
+	// Guests on one shared network count as one address here.
+	r.With(limit(newLimiter(30, 1))).Post("/auth/guest", handle(a.createGuest))
+	secrets := limit(newLimiter(5, 0.1))
+	r.With(secrets).Post("/auth/recover", handle(a.recoverGuest))
+	r.With(secrets).Post("/auth/operator", handle(a.signInOperator))
+	r.With(a.operator).Post("/admin/runs", handle(a.createRun))
+
+	r.Route("/api", func(r chi.Router) {
+		r.Group(func(r chi.Router) {
+			r.Use(limit(newLimiter(120, 30)))
+			r.Get("/runs", handle(a.listRuns))
+			r.Get("/runs/{id}", handle(a.getRun))
+			r.Get("/runs/{id}/availability", handle(a.availability))
+			r.Get("/runs/{id}/snapshot", handle(a.snapshot))
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(a.passenger, limit(newLimiter(30, 5)))
+			r.Get("/runs/{id}/queue", handle(a.queuePosition))
+			r.Post("/runs/{id}/queue", handle(a.joinQueue))
+			r.Post("/runs/{id}/otp/verify", handle(a.checkCode))
+			r.With(limit(newLimiter(5, 0.1))).Post("/runs/{id}/otp", handle(a.sendCode))
+			r.Post("/runs/{id}/bookings", handle(a.hold))
+			r.Get("/bookings", handle(a.listBookings))
+			r.Get("/bookings/{id}", handle(a.getBooking))
+			r.Post("/bookings/{id}/release", handle(a.release))
+			r.Get("/pnr/{pnr}", handle(a.byPNR))
+		})
+	})
+	return r
+}
+
+// handle turns a handler that returns an error into an http.HandlerFunc.
+func handle(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := fn(w, r); err != nil {
+			writeError(w, r, err)
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body) // a write error means the client went away
+	return nil
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, into any) error {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		return newProblem(http.StatusBadRequest, "invalid_request", "The request body is not valid.")
+	}
+	return nil
+}
+
+func pathID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return uuid.Nil, booking.ErrNotFound
+	}
+	return id, nil
+}
+
+type sessionKey struct{}
+
+func sessionFrom(ctx context.Context) (identity.Session, bool) {
+	s, ok := ctx.Value(sessionKey{}).(identity.Session)
+	return s, ok
+}
+
+// userID is safe only behind the passenger middleware.
+func userID(r *http.Request) uuid.UUID {
+	s, _ := sessionFrom(r.Context())
+	return s.UserID
+}
+
+// signedIn reads the Authorization header only. A token in a URL would end up
+// in logs and browser history.
+func (a *API) signedIn(allowed func(identity.Session) bool, refusal error) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			s, err := a.sessions.Parse(token)
+			if err != nil {
+				writeError(w, r, errUnauthorized)
+				return
+			}
+			if !allowed(s) {
+				writeError(w, r, refusal)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, s)))
+		})
+	}
+}
+
+func (a *API) passenger(next http.Handler) http.Handler {
+	return a.signedIn(func(s identity.Session) bool { return !s.Operator }, errUnauthorized)(next)
+}
+
+func (a *API) operator(next http.Handler) http.Handler {
+	return a.signedIn(func(s identity.Session) bool { return s.Operator }, errForbidden)(next)
+}
+
+// observe logs and counts each request by route pattern. Neither the log nor
+// the labels contain a user or an address.
+func observe(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		if route == "" {
+			route = "unmatched"
+		}
+		status := ww.Status()
+		if status == 0 {
+			status = http.StatusOK
+		}
+		metrics.HTTPRequestsTotal.WithLabelValues(route, r.Method, strconv.Itoa(status)).Inc()
+		metrics.HTTPRequestDuration.WithLabelValues(route, r.Method).Observe(time.Since(start).Seconds())
+		slog.DebugContext(r.Context(), "request", "id", middleware.GetReqID(r.Context()), "method", r.Method,
+			"route", route, "status", status, "duration", time.Since(start))
+	})
+}
+
+func recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				writeError(w, r, fmt.Errorf("panic: %v", v))
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}
