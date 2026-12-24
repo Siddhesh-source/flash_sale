@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -56,18 +57,22 @@ type API struct {
 	challenge []byte
 	clientKey []byte
 	ready     func(context.Context) error
+	feed      *feed
 }
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
 	cash *cashier.Cashier, providers []*razorpay.Client, cfg Config) *API {
 	return &API{
-		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg,
+		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg, feed: newFeed(bookings),
 		cashier: cash, origins: scriptOrigins(providers),
 		sessions:  identity.NewSessions(cfg.Secret),
 		challenge: identity.DeriveKey(cfg.Secret, "queue challenge"),
 		clientKey: identity.DeriveKey(cfg.Secret, "client address"),
 	}
 }
+
+// Close ends every live stream, so the server can shut down.
+func (a *API) Close() { a.feed.close() }
 
 func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
@@ -78,6 +83,7 @@ func (a *API) Router() http.Handler {
 		panic(err) // the directory is compiled in
 	}
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "index.html") })
+	r.Get("/rush", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "rush.html") })
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	r.Get("/readyz", handle(a.readiness))
@@ -94,6 +100,8 @@ func (a *API) Router() http.Handler {
 		r.Get("/money", handle(a.moneyToWatch))
 		r.Post("/money/{id}/resolve", handle(a.resolveReview))
 		r.Post("/money/compare", handle(a.compareMoney))
+		r.Put("/rush/faults", handle(a.setFaults))
+		r.Post("/rush/restart", handle(a.restartRush))
 	})
 
 	r.Route("/api", func(r chi.Router) {
@@ -103,6 +111,9 @@ func (a *API) Router() http.Handler {
 			r.Get("/runs/{id}", handle(a.getRun))
 			r.Get("/runs/{id}/availability", handle(a.availability))
 			r.Get("/runs/{id}/snapshot", handle(a.snapshot))
+			r.Get("/rush", handle(a.currentRush))
+			r.With(limit(newLimiter(10, 1))).Get("/runs/{id}/stream", handle(a.stream))
+			r.With(limit(newLimiter(5, 0.5))).Post("/runs/{id}/double-sell", handle(a.doubleSell))
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(a.passenger, limit(newLimiter(30, 5)))
@@ -227,6 +238,9 @@ func recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if v := recover(); v != nil {
+				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(v) // on purpose: cut the connection
+				}
 				writeError(w, r, fmt.Errorf("panic: %v", v))
 			}
 		}()

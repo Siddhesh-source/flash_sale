@@ -20,6 +20,7 @@ type config struct {
 	api                   railapi.Config
 	providers             []*razorpay.Client
 	demoProvider          string
+	rushBots              int
 }
 
 // loadConfig refuses secrets that are missing, short or copied from an
@@ -89,6 +90,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 			Name: "fakepay", URL: url, KeyID: fakepay.KeyID, KeySecret: key,
 			WebhookSecrets: []string{hook}, CheckoutScript: url + "/checkout.js",
 		})
+	}
+	// Without fakepay there is nobody to take the bots' money, so no rush.
+	if getenv("FAKEPAY_URL") != "" {
+		cfg.rushBots = int(number("RUSH_BOTS", 600, 0, 5000))
 	}
 	// Visitors pay with Razorpay unless someone asks for the pretend provider.
 	cfg.demoProvider = text("DEMO_PROVIDER", "razorpay")

@@ -16,6 +16,7 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/identity"
 	"github.com/Siddhesh-source/flash-sale/internal/railapi"
+	"github.com/Siddhesh-source/flash-sale/internal/rush"
 	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 	"github.com/Siddhesh-source/flash-sale/migrations"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -68,14 +69,14 @@ func run() error {
 		_, err := store.ExpireDue(ctx)
 		return err
 	})
-	go every(ctx, 5*time.Second, "prepare charts", func(ctx context.Context) error {
+	go every(ctx, time.Second, "prepare charts", func(ctx context.Context) error {
 		n, err := store.ChartDue(ctx)
 		if n > 0 {
 			slog.Info("prepared charts", "runs", n)
 		}
 		return err
 	})
-	go every(ctx, time.Minute, "keep demo runs open", func(ctx context.Context) error {
+	go every(ctx, 10*time.Second, "keep demo runs open", func(ctx context.Context) error {
 		return store.EnsureDemoRuns(ctx, cfg.demoProvider)
 	})
 
@@ -93,12 +94,21 @@ func run() error {
 	go func() { defer close(worked); cash.Run(ctx) }()
 	defer func() { <-worked }()
 
+	for _, bank := range cfg.providers {
+		if bank.Name == "fakepay" && cfg.rushBots > 0 {
+			rushStore := booking.New(db, booking.RushRules())
+			go rush.Crowd{Store: rushStore, Cashier: cashier.New(rushStore, bank), Bank: bank, Bots: cfg.rushBots}.Run(ctx)
+		}
+	}
+
 	api := railapi.New(store, identity.NewUsers(db), waitingroom.New(rdb, cfg.admissionRate, 5*time.Minute), db.Ping,
 		cash, cfg.providers, cfg.api)
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.Handler())
+	public := &http.Server{Addr: cfg.addr, Handler: api.Router()}
+	public.RegisterOnShutdown(api.Close)
 	return serve(ctx,
-		&http.Server{Addr: cfg.addr, Handler: api.Router()},
+		public,
 		&http.Server{Addr: cfg.metricsAddr, Handler: metricsMux},
 	)
 }

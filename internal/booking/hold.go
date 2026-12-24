@@ -21,6 +21,7 @@ type HoldRequest struct {
 	Passengers     []Passenger
 	IdempotencyKey string
 	Client         []byte // identifies the caller's address for hold limits; nil means no limit
+	Simulated      bool   // a bot; bots and people never share a run
 	Waitlist       bool   // ask for a place on the waitlist instead of berths
 }
 
@@ -94,7 +95,7 @@ func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byt
 			booking = *now.first
 			return nil, nil
 		}
-		if !run.open() {
+		if !run.open() || req.Simulated != (run.kind == Rush) {
 			return nil, ErrNotOpen
 		}
 		if now.agent && run.now.Before(run.opensAt.Add(s.rules.AgentDelay)) {

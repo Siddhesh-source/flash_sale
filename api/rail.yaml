@@ -141,6 +141,36 @@ paths:
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
         '503': {$ref: '#/components/responses/Problem'}
+  /admin/rush/faults:
+    put:
+      summary: Replace the faults of the rush that is on; visitor runs are never affected
+      security: [{operator: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lose_webhooks: {type: boolean}
+                repeat_webhooks: {type: boolean}
+                delay_webhooks: {type: boolean}
+                fail_payments: {type: boolean}
+                pause_expiry: {type: boolean}
+      responses:
+        '200': {description: Success}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /admin/rush/restart:
+    post:
+      summary: End the rush that is on and announce the next
+      security: [{operator: []}]
+      responses:
+        '204': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
   /api/runs:
     get:
       summary: List runs that are open or will open
@@ -173,6 +203,39 @@ paths:
       summary: Public berth grid with its revision
       responses:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Snapshot'}}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/stream:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: The grid and then every change to it, as server-sent events
+      description: >
+        Events are snapshot, change, beat and, on a rush run, proof. The ID of a
+        snapshot or change is its revision. Send the last one back as after, or as
+        Last-Event-ID, to get only what you missed. A beat names the latest
+        revision; if yours is lower, connect again.
+      responses:
+        '200': {description: A stream that stays open, content: {text/event-stream: {schema: {type: string}}}}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/double-sell:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Try to sell a berth on a rush run twice; always undone
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [coach, number], properties: {coach: {type: string}, number: {type: integer}}}}}
+      responses:
+        '200': {description: The answer Postgres gave}
+        '400': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/rush:
+    get:
+      summary: The latest rush run, booked by bots, and when the next is announced
+      responses:
+        '200': {description: Success}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/runs/{id}/queue:
@@ -366,7 +429,7 @@ components:
                  bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
                  agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused,
                  consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature,
-                 waitlist_full, berths_available, chart_prepared]
+                 waitlist_full, berths_available, chart_prepared, no_rush, nothing_booked, too_many_viewers]
     Account:
       type: object
       properties:

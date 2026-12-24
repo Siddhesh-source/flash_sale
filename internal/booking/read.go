@@ -15,6 +15,7 @@ import (
 // Run is the public view of a run. Its status follows from the database clock.
 type Run struct {
 	ID         uuid.UUID `json:"id"`
+	Kind       Kind      `json:"kind"`
 	Train      string    `json:"train"`
 	Class      Class     `json:"class"`
 	Provider   string    `json:"provider"` // who takes the payment
@@ -35,7 +36,7 @@ type Station struct {
 }
 
 const selectRun = `
-	SELECT r.id, t.name, r.class, r.provider, to_char(r.origin_date, 'YYYY-MM-DD'),
+	SELECT r.id, r.kind, t.name, r.class, r.provider, to_char(r.origin_date, 'YYYY-MM-DD'),
 	       CASE WHEN r.charted_at IS NOT NULL THEN 'charted'
 	            WHEN clock_timestamp() >= r.closes_at THEN 'closed'
 	            WHEN clock_timestamp() >= r.opens_at THEN 'open'
@@ -48,13 +49,13 @@ const selectRun = `
 
 func scanRun(row pgx.CollectableRow) (Run, error) {
 	var r Run
-	err := row.Scan(&r.ID, &r.Train, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
+	err := row.Scan(&r.ID, &r.Kind, &r.Train, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
 	return r, err
 }
 
-// Runs lists runs that are open or will open, soonest first.
+// Runs lists visitor runs that are open or will open, soonest first.
 func (s *Store) Runs(ctx context.Context) ([]Run, error) {
-	rows, err := s.db.Query(ctx, selectRun+`WHERE r.charted_at IS NULL AND r.closes_at > clock_timestamp()
+	rows, err := s.db.Query(ctx, selectRun+`WHERE r.kind = 'visitor' AND r.charted_at IS NULL AND r.closes_at > clock_timestamp()
 		ORDER BY r.opens_at, r.id LIMIT 20`)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)

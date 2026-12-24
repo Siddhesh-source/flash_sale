@@ -523,7 +523,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 	require.NoError(t, err)
 	var want []string
 	path := ""
-	line := regexp.MustCompile(`(?m)^(?:  (/\S*)|    (get|post)):`)
+	line := regexp.MustCompile(`(?m)^(?:  (/\S*)|    (get|post|put)):`)
 	for _, m := range line.FindAllStringSubmatch(string(spec), -1) {
 		if m[1] != "" {
 			path = m[1]
@@ -534,7 +534,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 	api := New(nil, nil, nil, func(context.Context) error { return nil }, nil, nil, testConfig)
 	var got []string
 	require.NoError(t, chi.Walk(api.Router().(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if route != "/assets/*" && route != "/" {
+		if route != "/assets/*" && route != "/" && route != "/rush" {
 			got = append(got, method+" "+route)
 		}
 		return nil
