@@ -596,7 +596,7 @@ Three independent reviews on 2026-12-24: product and design (Claude), engineerin
 | Decision | Needed by | Default |
 |---|---|---|
 | Razorpay test keys and webhook secret, in `.env` only | End of phase 13 | Build and demo with `fakepay` |
-| Hosting for the API, Postgres and Redis | Phase 18 | Local demo plus recorded replay |
+| Hosting for the API, Postgres and Redis | AWS chosen 2026-12-25; layout proposed in `docs/AWS.md` | Local demo plus recorded replay |
 | Official confirmation of rows marked "confirm" | Phase 15 | "Demo rule" label |
 | Product name | Phase 15 | Repo name stays `flash-sale` |
 

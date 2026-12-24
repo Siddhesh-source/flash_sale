@@ -623,3 +623,9 @@ Nothing is stored about people who wait, so nothing says that they have left. Th
 So the line watches how many turns are used. Below half, it doubles its speed every ten seconds.
 
 Diagram idea: an airport queue with ropes and nobody in it, and one person walking the whole zigzag.
+
+### Field note, 2026-12-25: what $120 of AWS buys
+For the build and launch post.
+- The usual production layout in Mumbai is about $113 a month. The NAT gateway alone is $41, about as much as the load balancer and both servers together ($39).
+- Surprise: CloudFront's private link wants a private subnet, a private subnet has no way out, and the payment provider has no IPv6. Three sensible choices that do not fit together.
+- Two price blogs disagreed about Mumbai. AWS publishes the full price list without an account.
