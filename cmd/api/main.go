@@ -101,7 +101,7 @@ func run() error {
 		}
 	}
 
-	api := railapi.New(store, identity.NewUsers(db), waitingroom.New(rdb, cfg.admissionRate, 5*time.Minute), db.Ping,
+	api := railapi.New(store, identity.NewUsers(db, cfg.api.Secret), waitingroom.New(rdb, cfg.room, cfg.api.Secret), db.Ping,
 		cash, cfg.providers, cfg.api)
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.Handler())

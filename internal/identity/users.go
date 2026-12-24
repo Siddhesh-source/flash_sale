@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,45 +24,56 @@ var (
 type User struct {
 	ID           uuid.UUID
 	DisplayName  string
+	Kind         string // person or agent
 	RecoveryCode string
 }
 
-type Users struct{ db *pgxpool.Pool }
+type Users struct {
+	db  *pgxpool.Pool
+	key []byte
+}
 
-func NewUsers(db *pgxpool.Pool) *Users { return &Users{db: db} }
+func NewUsers(db *pgxpool.Pool, secret string) *Users {
+	return &Users{db: db, key: DeriveKey(secret, "first recovery code")}
+}
 
-// Create makes a guest account. accountType is "person" or "agent".
-//
-// It does not wait until the account is on disk, because a crowd opening
-// accounts would then keep every connection busy waiting. Postgres writes its
-// log in order, so a booking that is on disk has its account there too. A
-// crash of the database can lose accounts from the last moment, never ones
-// that hold anything.
-func (u *Users) Create(ctx context.Context, displayName, accountType string) (User, error) {
+// New makes a guest account and stores nothing. All of it travels in the
+// session, so a crowd that only waits costs no writes. Kind is "person" or
+// "agent".
+func (u *Users) New(displayName, kind string) (User, error) {
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" || len(displayName) > 80 {
 		return User{}, fmt.Errorf("%w: a name of 1 to 80 characters is required", ErrInvalid)
 	}
-	if accountType != "person" && accountType != "agent" {
+	if kind != "person" && kind != "agent" {
 		return User{}, fmt.Errorf("%w: account type must be person or agent", ErrInvalid)
 	}
-	user := User{ID: uuid.New(), DisplayName: displayName, RecoveryCode: rand.Text()}
-	_, err := u.db.Exec(ctx, `
-		WITH quick AS (SELECT set_config('synchronous_commit', 'off', true)) -- for this statement only
-		INSERT INTO users (id, display_name, account_type, recovery_hash) SELECT $1, $2, $3, $4 FROM quick`,
-		user.ID, displayName, accountType, hashCode(user.RecoveryCode))
+	id := uuid.New()
+	return User{ID: id, DisplayName: displayName, Kind: kind, RecoveryCode: u.firstCode(id)}, nil
+}
+
+// firstCode can be worked out again when the account is saved.
+func (u *Users) firstCode(id uuid.UUID) string {
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(mac(u.key, id.String()))[:26]
+}
+
+// Save stores the account of a session, if it is not stored yet. It is called
+// once the one-time code is checked, before anything can be booked.
+func (u *Users) Save(ctx context.Context, s Session) error {
+	_, err := u.db.Exec(ctx, `INSERT INTO users (id, display_name, account_type, recovery_hash) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (id) DO NOTHING`, s.UserID, s.Name, s.Kind, hashCode(u.firstCode(s.UserID)))
 	if err != nil {
-		return User{}, fmt.Errorf("create user: %w", err)
+		return fmt.Errorf("save user: %w", err)
 	}
-	return user, nil
+	return nil
 }
 
 // Recover opens the account a code belongs to and replaces the code, so each
 // code works once.
 func (u *Users) Recover(ctx context.Context, code string) (User, error) {
 	user := User{RecoveryCode: rand.Text()}
-	err := u.db.QueryRow(ctx, `UPDATE users SET recovery_hash = $2 WHERE recovery_hash = $1 RETURNING id, display_name`,
-		hashCode(code), hashCode(user.RecoveryCode)).Scan(&user.ID, &user.DisplayName)
+	err := u.db.QueryRow(ctx, `UPDATE users SET recovery_hash = $2 WHERE recovery_hash = $1 RETURNING id, display_name, account_type`,
+		hashCode(code), hashCode(user.RecoveryCode)).Scan(&user.ID, &user.DisplayName, &user.Kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrBadCode
 	}

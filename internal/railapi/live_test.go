@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/draw"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -198,4 +201,58 @@ func TestStreamResumesAndTellsNoSecrets(t *testing.T) {
 	assert.Contains(t, readStream(t, at+"?after=2", 1)[0], `beat: {"revision":2}`)
 	assert.Contains(t, readStream(t, at+"?after=99", 1)[0], "snapshot", "a revision from the future is not believed")
 	assertProblem(t, a.call("GET", "/api/runs/"+uuid.NewString()+"/stream", "", nil), http.StatusNotFound, "not_found")
+}
+
+// The page works out places by itself, so it must agree with the server.
+func TestPageAndServerAgreeOnPlaces(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("node must be installed in CI")
+		}
+		t.Skip("node is not installed")
+	}
+	seed := []byte("a seed of any length")
+	print := draw.Fingerprint(seed)
+	run := uuid.New()
+	queue := waitingroom.Line{Epoch: 5, Seed: hex.EncodeToString(seed), Fingerprint: hex.EncodeToString(print[:]),
+		Lanes: [2]waitingroom.Lane{{Drawn: 900_000, Late: 100, Line: 1000}, {Drawn: 50_000, Late: 10}}}
+	type place struct {
+		State string `json:"state"`
+		Ahead uint64 `json:"ahead"`
+	}
+	var tickets []string
+	var want []place
+	for i := range 400 {
+		ticket := draw.Ticket{Run: run, User: uuid.New(), Epoch: 5, Lane: draw.Lane(i % 2)}
+		if i%5 == 0 {
+			ticket.Late = uint32(i/40 + 1)
+		}
+		tickets = append(tickets, ticket.Sign([]byte("key")))
+		lane := queue.Lanes[ticket.Lane]
+		at := ticket.Place(seed, lane.Drawn)
+		p := place{State: "due"}
+		if at >= lane.Line {
+			p = place{State: "queued", Ahead: at - lane.Line}
+			if ticket.Lane == draw.Back {
+				p.Ahead += 900_000 + 100 - 1000
+			}
+		}
+		want = append(want, p)
+	}
+	tickets = append(tickets, draw.Ticket{Run: run, User: uuid.New(), Epoch: 4}.Sign([]byte("key")))
+	want = append(want, place{State: "due"}) // from a queue that was lost
+	in, err := json.Marshal(map[string]any{"tickets": tickets, "queue": queue})
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), node, "testdata/locate.mjs")
+	cmd.Stdin = bytes.NewReader(in)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	var got struct {
+		Places []place
+		Fits   bool
+	}
+	require.NoError(t, json.Unmarshal(out, &got), string(out))
+	assert.Equal(t, want, got.Places)
+	assert.True(t, got.Fits)
 }

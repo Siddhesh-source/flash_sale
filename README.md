@@ -78,6 +78,8 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 | `API_ADDR` [`:8080`], `METRICS_ADDR` [`127.0.0.1:9091`] | Where to listen |
 | `DATABASE_CONNS` [`20`] | Warm database connections |
 | `ADMISSION_RATE` [`100`] | People admitted from the queue each second |
+| `FRONT_PLACES_PER_ADDRESS` [`4`] | Queue tickets of one address that go in front; more wait behind |
+| `TRUSTED_PROXIES` | Networks of your own proxies or CDN, such as `10.0.0.0/8`. Only they may name the client in `X-Forwarded-For` |
 | `PROOF_BITS` [`14`] | Work needed to join the queue |
 | `RUSH_BOTS` [`600`] | Bots in each rush; 0 switches rushes off. Needs fakepay |
 | `DEMO_PROVIDER` [`razorpay`], `RAZORPAY_*`, `FAKEPAY_*` | Payments, see [`docs/PAYMENTS.md`](docs/PAYMENTS.md) |
@@ -100,7 +102,8 @@ internal/booking     berths, waitlist, charting and money rules
 internal/cashier     webhooks, polling, refunds, comparison with the provider
 internal/railapi     HTTP API, live events and pages
 internal/rush        the bots on the rush screen
-internal/waitingroom queue in Redis
+internal/waitingroom the queue: counts in Redis, turns
+internal/draw        signed tickets and the draw for places
 internal/identity    guest accounts and sessions
 migrations           schema, applied on startup
 ```

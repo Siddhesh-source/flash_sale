@@ -197,6 +197,15 @@ paths:
         '400': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/status:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: The queue and what is left; the same for everyone and cacheable for a second
+      responses:
+        '200': {description: Success}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
   /api/runs/{id}/snapshot:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
     get:

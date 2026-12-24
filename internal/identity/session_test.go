@@ -17,7 +17,7 @@ const secret = "a test secret that is long enough"
 func TestSessionRoundTrip(t *testing.T) {
 	s := NewSessions(secret)
 	id := uuid.New()
-	token, err := s.ForUser(id)
+	token, err := s.ForUser(User{ID: id})
 	require.NoError(t, err)
 	session, err := s.Parse(token)
 	require.NoError(t, err)
@@ -33,7 +33,7 @@ func TestSessionRoundTrip(t *testing.T) {
 
 func TestSessionRefusesForgeries(t *testing.T) {
 	s := NewSessions(secret)
-	token, err := s.ForUser(uuid.New())
+	token, err := s.ForUser(User{ID: uuid.New()})
 	require.NoError(t, err)
 	_, signature, _ := strings.Cut(token, ".")
 	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"operator":true,"exp":99999999999}`))

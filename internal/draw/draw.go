@@ -21,8 +21,8 @@ import (
 
 var ErrBadTicket = errors.New("the ticket is not valid")
 
-// Lane is which part of the crowd a ticket is in. Everyone in the front lane
-// comes before everyone in the back lane.
+// Lane is which part of the crowd a ticket is in. The back lane moves only when
+// nobody is left in the front lane.
 type Lane byte
 
 const (
@@ -39,53 +39,70 @@ func LaneFor(nth, perAddress int64) Lane {
 	return Front
 }
 
-// Ticket is a visitor's part in the draw for one run.
+// Ticket is a visitor's part in the queue for one run.
 type Ticket struct {
 	Run, User uuid.UUID
+	Epoch     uint32 // which queue; a queue that was lost starts again with a new one
 	Lane      Lane
+	Late      uint32 // counts arrivals after opening from 1; 0 means the place is drawn
 }
 
 const (
-	ticketSize = 16 + 16 + 1
+	ticketSize = 16 + 16 + 4 + 1 + 4
 	macSize    = 16
 )
 
 // Sign returns the ticket as text that only the holder of the key can make.
+// The holder of the ticket can read it: the browser works out its own place.
 func (t Ticket) Sign(key []byte) string {
 	b := make([]byte, 0, ticketSize+sha256.Size)
 	b = append(b, t.Run[:]...)
 	b = append(b, t.User[:]...)
+	b = binary.BigEndian.AppendUint32(b, t.Epoch)
 	b = append(b, byte(t.Lane))
+	b = binary.BigEndian.AppendUint32(b, t.Late)
 	b = append(b, mac(key, b)[:macSize]...)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Open reads a signed ticket.
+// Read reads a ticket without checking who made it, as its holder does.
+func Read(text string) (Ticket, error) {
+	t, _, _, err := split(text)
+	return t, err
+}
+
+// Open reads a ticket that was signed with the key.
 func Open(key []byte, text string) (Ticket, error) {
-	b, err := base64.RawURLEncoding.DecodeString(text)
-	if err != nil || len(b) != ticketSize+macSize || !hmac.Equal(b[ticketSize:], mac(key, b[:ticketSize])[:macSize]) {
+	t, signed, signature, err := split(text)
+	if err != nil || !hmac.Equal(signature, mac(key, signed)[:macSize]) {
 		return Ticket{}, ErrBadTicket
 	}
-	return Ticket{Run: uuid.UUID(b[:16]), User: uuid.UUID(b[16:32]), Lane: Lane(b[32])}, nil
+	return t, nil
+}
+
+func split(text string) (t Ticket, signed, signature []byte, err error) {
+	b, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil || len(b) != ticketSize+macSize {
+		return Ticket{}, nil, nil, ErrBadTicket
+	}
+	t = Ticket{Run: uuid.UUID(b[:16]), User: uuid.UUID(b[16:32]), Epoch: binary.BigEndian.Uint32(b[32:]),
+		Lane: Lane(b[36]), Late: binary.BigEndian.Uint32(b[37:])}
+	return t, b[:ticketSize], b[ticketSize:], nil
 }
 
 // Fingerprint is published before anyone joins.
 func Fingerprint(seed []byte) [sha256.Size]byte { return sha256.Sum256(seed) }
 
-// Crowd is how many tickets each lane had at opening.
-type Crowd struct{ Front, Back uint64 }
-
-// Place returns how many places are ahead of a ticket, from 0. Two tickets can
+// Place returns how many places in its lane are ahead of a ticket. drawn is how
+// many tickets of that lane were given out before opening. Two tickets can
 // share a place, because nobody compares them; on average there is one each.
-func (c Crowd) Place(seed []byte, t Ticket) uint64 {
-	h := mac(seed, append(t.Run[:], t.User[:]...))
-	drawn := binary.BigEndian.Uint64(h)
-	size, before := c.Front, uint64(0)
-	if t.Lane == Back {
-		size, before = c.Back, c.Front
+func (t Ticket) Place(seed []byte, drawn uint64) uint64 {
+	if t.Late > 0 {
+		return drawn + uint64(t.Late) - 1
 	}
-	place, _ := bits.Mul64(drawn, size) // drawn as a fraction of 2^64, times size
-	return before + place
+	h := mac(seed, append(t.Run[:], t.User[:]...))
+	place, _ := bits.Mul64(binary.BigEndian.Uint64(h), drawn) // a fraction of 2^64, times drawn
+	return place
 }
 
 func mac(key, data []byte) []byte {

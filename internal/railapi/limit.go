@@ -1,8 +1,10 @@
 package railapi
 
 import (
-	"net"
 	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -77,12 +79,46 @@ func limit(l *limiter) func(http.Handler) http.Handler {
 	}
 }
 
-// clientIP is the address of the direct peer. Behind a proxy that is the
-// proxy, so a deployment must put the real address there first.
+// realAddress finds who is calling behind the proxies we trust. Each proxy adds
+// the address it was called from at the end of X-Forwarded-For, so the first
+// address from the right that is not one of ours is the client. Anything
+// further left was written by the client.
+func (a *API) realAddress(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		client := peer.Addr().Unmap()
+		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for i := len(hops) - 1; i >= 0 && a.trusts(client); i-- {
+			hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+			if err != nil {
+				break
+			}
+			client = hop.Unmap()
+		}
+		r.RemoteAddr = netip.AddrPortFrom(client, peer.Port()).String()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) trusts(address netip.Addr) bool {
+	return slices.ContainsFunc(a.cfg.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(address) })
+}
+
+// clientIP is what limits count by. One IPv6 customer usually has a whole /64,
+// so that counts as one address.
 func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	from, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	if from.Addr().Is6() {
+		if p, err := from.Addr().WithZone("").Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return from.Addr().String()
 }

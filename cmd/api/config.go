@@ -3,20 +3,23 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
 	"github.com/Siddhesh-source/flash-sale/internal/railapi"
 	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
+	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
 )
 
 type config struct {
 	addr, metricsAddr     string
 	databaseURL, redisURL string
 	databaseConns         int
-	admissionRate         float64
+	room                  waitingroom.Rules
 	api                   railapi.Config
 	providers             []*razorpay.Client
 	demoProvider          string
@@ -50,12 +53,24 @@ func loadConfig(getenv func(string) string) (config, error) {
 		databaseURL:   getenv("DATABASE_URL"),
 		redisURL:      text("REDIS_URL", "redis://localhost:6379"),
 		databaseConns: int(number("DATABASE_CONNS", 20, 2, 500)),
-		admissionRate: number("ADMISSION_RATE", 100, 0.1, 10_000),
+		room: waitingroom.Rules{
+			Rate:            number("ADMISSION_RATE", 100, 0.1, 10_000),
+			Turn:            5 * time.Minute,
+			FrontPerAddress: int(number("FRONT_PLACES_PER_ADDRESS", 4, 1, 1_000_000)),
+		},
 		api: railapi.Config{
 			Secret:           getenv("SESSION_SECRET"),
 			OperatorPassword: getenv("OPERATOR_PASSWORD"),
 			ProofBits:        int(number("PROOF_BITS", 14, 1, 24)),
 		},
+	}
+	for _, text := range strings.FieldsFunc(getenv("TRUSTED_PROXIES"), func(c rune) bool { return c == ',' || c == ' ' }) {
+		p, err := netip.ParsePrefix(text)
+		if err != nil || p.Bits() == 0 {
+			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES must list networks such as 10.0.0.0/8, not everyone: %q", text))
+			continue
+		}
+		cfg.api.TrustedProxies = append(cfg.api.TrustedProxies, p.Masked())
 	}
 	if cfg.databaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL must be set"))

@@ -21,7 +21,7 @@ func seedOf(n int) []byte {
 
 func TestTicketsCannotBeForged(t *testing.T) {
 	key := []byte("key")
-	ticket := Ticket{Run: uuid.New(), User: uuid.New(), Lane: Back}
+	ticket := Ticket{Run: uuid.New(), User: uuid.New(), Lane: Back, Epoch: 7, Late: 9}
 	text := ticket.Sign(key)
 	got, err := Open(key, text)
 	require.NoError(t, err)
@@ -37,13 +37,13 @@ func TestTicketsCannotBeForged(t *testing.T) {
 	}
 }
 
-func TestBackLaneIsBehindTheFront(t *testing.T) {
-	c, run := Crowd{Front: 1000, Back: 50}, uuid.New()
+func TestLateArrivalsComeAfterTheDraw(t *testing.T) {
+	run := uuid.New()
 	for range 10_000 {
-		assert.Less(t, c.Place(seedOf(1), Ticket{Run: run, User: uuid.New()}), uint64(1000))
-		back := c.Place(seedOf(1), Ticket{Run: run, User: uuid.New(), Lane: Back})
-		assert.True(t, back >= 1000 && back < 1050, back)
+		assert.Less(t, Ticket{Run: run, User: uuid.New()}.Place(seedOf(1), 1000), uint64(1000))
 	}
+	assert.EqualValues(t, 1000, Ticket{Run: run, User: uuid.New(), Late: 1}.Place(seedOf(1), 1000))
+	assert.EqualValues(t, 1001, Ticket{Run: run, User: uuid.New(), Late: 2}.Place(seedOf(1), 1000))
 }
 
 // crowd makes visitors: a tenth are bots. A twentieth of the people
@@ -53,11 +53,10 @@ type visitor struct {
 	bot, shared bool
 }
 
-func crowd(run uuid.UUID, visitors, botAddresses int, perAddress int64) ([]visitor, Crowd) {
+func crowd(run uuid.UUID, visitors, botAddresses int, perAddress int64) (all []visitor, front uint64) {
 	bots := visitors / 10
 	sharing := (visitors - bots) / 20
-	all := make([]visitor, visitors)
-	var c Crowd
+	all = make([]visitor, visitors)
 	for i := range all {
 		v := &all[i]
 		nth := int64(1)
@@ -70,12 +69,10 @@ func crowd(run uuid.UUID, visitors, botAddresses int, perAddress int64) ([]visit
 		id := sha256.Sum256(binary.BigEndian.AppendUint64([]byte("visitor"), uint64(i)))
 		v.ticket = Ticket{Run: run, User: uuid.UUID(id[:16]), Lane: LaneFor(nth, perAddress)}
 		if v.ticket.Lane == Front {
-			c.Front++
-		} else {
-			c.Back++
+			front++
 		}
 	}
-	return all, c
+	return all, front
 }
 
 // parallel calls fn for parts of n items on every processor.
@@ -91,11 +88,11 @@ func parallel(n int, fn func(from, to int)) {
 // The places of a million tickets must be spread evenly.
 func TestAMillionPlacesAreEven(t *testing.T) {
 	const visitors, bins = 1_000_000, 1000
-	all, c := crowd(uuid.New(), visitors, visitors, math.MaxInt64)
+	all, front := crowd(uuid.New(), visitors, visitors, math.MaxInt64)
 	places := make([]uint64, visitors)
 	parallel(visitors, func(from, to int) {
 		for i := from; i < to; i++ {
-			places[i] = c.Place(seedOf(7), all[i].ticket)
+			places[i] = all[i].ticket.Place(seedOf(7), front)
 		}
 	})
 	var count [bins]float64
@@ -128,7 +125,7 @@ func TestBotsNeedAddresses(t *testing.T) {
 	} {
 		name := fmt.Sprintf("%d addresses, limit %d", tc.addresses, tc.limit)
 		run := uuid.New()
-		all, c := crowd(run, visitors, tc.addresses, tc.limit)
+		all, front := crowd(run, visitors, tc.addresses, tc.limit)
 		var mu sync.Mutex
 		won, bots, shared := 0, 0, 0
 		for d := range draws {
@@ -136,7 +133,7 @@ func TestBotsNeedAddresses(t *testing.T) {
 			parallel(visitors, func(from, to int) {
 				w, b, s := 0, 0, 0
 				for _, v := range all[from:to] {
-					if c.Place(seed, v.ticket) < winners {
+					if v.ticket.Lane == Front && v.ticket.Place(seed, front) < winners {
 						w++
 						if v.bot {
 							b++
@@ -168,7 +165,7 @@ func BenchmarkSign(b *testing.B) {
 }
 
 func BenchmarkOpenAndPlace(b *testing.B) {
-	key, c := []byte("key"), Crowd{Front: 1_000_000}
+	key := []byte("key")
 	text := Ticket{Run: uuid.New(), User: uuid.New()}.Sign(key)
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
@@ -176,7 +173,7 @@ func BenchmarkOpenAndPlace(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			c.Place(key, t)
+			t.Place(key, 1_000_000)
 		}
 	})
 }
