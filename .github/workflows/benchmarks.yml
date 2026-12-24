@@ -1,0 +1,86 @@
+name: Benchmarks
+
+# Runs the rated load against a real server, Postgres 18 and Redis 7 on one
+# hosted machine, and keeps the results. Also runs when the load test changes.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "cmd/load/**"
+      - ".github/workflows/benchmarks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: Load (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: rated-1, rate: 100, args: "" }
+          - { name: rated-2, rate: 100, args: "" }
+          - { name: rated-3, rate: 100, args: "" }
+          - { name: rated-10-coaches, rate: 100, args: "-coaches 10" }
+          - { name: no-queue, rate: 10000, args: "" }
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: load
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/load?sslmode=disable
+      REDIS_URL: redis://localhost:6379
+      DEMO_PROVIDER: fakepay
+      FAKEPAY_URL: http://127.0.0.1:8090
+      FAKEPAY_ADDR: 127.0.0.1:8090
+      FAKEPAY_WEBHOOK_URL: http://127.0.0.1:8080/webhooks/fakepay
+      RUSH_BOTS: "0"
+      # The clients share this machine, so their proofs must not use it up.
+      PROOF_BITS: "8"
+      ADMISSION_RATE: ${{ matrix.rate }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: go build -o bin/ ./cmd/api ./cmd/fakepay ./cmd/load
+
+      - name: Start the server
+        run: |
+          ulimit -n 65536
+          export SESSION_SECRET=$(openssl rand -hex 32) FAKEPAY_KEY_SECRET=$(openssl rand -hex 16) FAKEPAY_WEBHOOK_SECRET=$(openssl rand -hex 16)
+          ./bin/fakepay > fakepay.log 2>&1 &
+          ./bin/api > api.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:8080/readyz; do sleep 0.5; done'
+
+      - name: Send the crowd
+        run: |
+          ulimit -n 65536
+          lscpu | grep -E '^(Model name|CPU\(s\))'
+          ./bin/load ${{ matrix.args }} -out result.json -note "${{ matrix.name }}, admission ${{ matrix.rate }}/s, commit ${{ github.event.pull_request.head.sha || github.sha }}"
+
+      - name: Show errors
+        if: always()
+        run: grep -v INFO api.log | cut -c1-300 | sort | uniq -c | sort -rn | head -20; tail -5 fakepay.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: result.json
