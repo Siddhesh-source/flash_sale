@@ -59,6 +59,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	faults   Faults
+	byOrder  map[string]Faults // replaces faults for one order
 	orders   []*razorpay.Order
 	payments []*razorpay.Payment
 	refunds  []*razorpay.Refund
@@ -66,7 +67,7 @@ type Server struct {
 }
 
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), client: http.Client{Timeout: 5 * time.Second}, byKey: map[string]*razorpay.Refund{}}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), client: http.Client{Timeout: 5 * time.Second}, byKey: map[string]*razorpay.Refund{}, byOrder: map[string]Faults{}}
 	s.stop, s.cancel = context.WithCancel(context.Background())
 	s.mux.HandleFunc("POST /v1/orders", s.private(s.createOrder))
 	s.mux.HandleFunc("GET /v1/orders", s.private(s.findOrders))
@@ -76,6 +77,7 @@ func New(cfg Config) *Server {
 	s.mux.HandleFunc("POST /v1/payments/{id}/refund", s.private(s.createRefund))
 	s.mux.HandleFunc("GET /v1/payments/{id}/refunds", s.private(s.paymentRefunds))
 	s.mux.HandleFunc("PUT /control/faults", s.private(s.putFaults))
+	s.mux.HandleFunc("PUT /control/orders/{id}/faults", s.private(s.putFaults))
 	s.mux.HandleFunc("GET /checkout.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write(checkoutScript)
@@ -102,6 +104,14 @@ func (s *Server) SetFaults(f Faults) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.faults = f
+}
+
+// faultsFor finds the faults for one order. The caller holds the lock.
+func (s *Server) faultsFor(orderID string) Faults {
+	if f, ok := s.byOrder[orderID]; ok {
+		return f
+	}
+	return s.faults
 }
 
 // Ledger copies every payment and refund this provider made.
@@ -277,7 +287,7 @@ func (s *Server) Pay(orderID string, succeed bool) (Receipt, string) {
 		s.notify("payment.failed", p, nil)
 		return Receipt{}, "The bank declined this simulated payment."
 	}
-	if happens(s.faults.WrongAmounts) {
+	if happens(s.faultsFor(orderID).WrongAmounts) {
 		p.Amount -= 100
 	}
 	o.Status, p.Status = "paid", "captured"
@@ -297,22 +307,22 @@ func (s *Server) createRefund(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lose := happens(s.faults.LoseReplies)
-	if first := s.byKey[key]; key != "" && first != nil {
-		s.reply(w, *first, lose)
-		return
-	}
 	i := slices.IndexFunc(s.payments, func(p *razorpay.Payment) bool { return p.ID == r.PathValue("id") })
 	if i < 0 || !s.payments[i].Captured() {
 		refuse(w, http.StatusBadRequest, "The payment status should be captured for action to be taken.")
 		return
 	}
 	p := s.payments[i]
+	lose := happens(s.faultsFor(p.OrderID).LoseReplies)
+	if first := s.byKey[key]; key != "" && first != nil {
+		s.reply(w, *first, lose)
+		return
+	}
 	if p.AmountRefunded+body.Amount > p.Amount {
 		refuse(w, http.StatusBadRequest, "The refund amount provided is greater than amount captured.")
 		return
 	}
-	fails := happens(s.faults.FailRefunds)
+	fails := happens(s.faultsFor(p.OrderID).FailRefunds)
 	if fails && happens(0.5) {
 		refuse(w, http.StatusBadRequest, "Simulated refusal of this refund.")
 		return
@@ -352,7 +362,13 @@ func (s *Server) putFaults(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "The faults are not valid")
 		return
 	}
-	s.SetFaults(f)
+	if id := r.PathValue("id"); id != "" {
+		s.mu.Lock()
+		s.byOrder[id] = f
+		s.mu.Unlock()
+	} else {
+		s.SetFaults(f)
+	}
 	answer(w, http.StatusOK, f)
 }
 
@@ -368,7 +384,8 @@ func (s *Server) after(d time.Duration, fn func()) {
 
 // notify queues a webhook. The caller holds the lock.
 func (s *Server) notify(event string, p *razorpay.Payment, r *razorpay.Refund) {
-	if s.cfg.WebhookURL == "" || happens(s.faults.LoseWebhooks) {
+	faults := s.faultsFor(p.OrderID)
+	if s.cfg.WebhookURL == "" || happens(faults.LoseWebhooks) {
 		return
 	}
 	payload := map[string]any{"payment": map[string]any{"entity": *p}}
@@ -381,13 +398,13 @@ func (s *Server) notify(event string, p *razorpay.Payment, r *razorpay.Refund) {
 		return
 	}
 	copies := 1
-	if happens(s.faults.DuplicateWebhooks) {
+	if happens(faults.DuplicateWebhooks) {
 		copies = 2
 	}
 	id := newID("evt")
 	for range copies {
 		wait := time.Duration(0)
-		if ms := s.faults.DelayWebhooksMs; ms > 0 {
+		if ms := faults.DelayWebhooksMs; ms > 0 {
 			wait = time.Duration(mathrand.IntN(ms)) * time.Millisecond
 		}
 		s.after(wait, func() { s.deliver(id, body) })

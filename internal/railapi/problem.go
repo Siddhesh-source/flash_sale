@@ -58,6 +58,8 @@ var known = []struct {
 	{booking.ErrCharted, http.StatusConflict, "chart_prepared", "The chart is prepared, so this ticket cannot be cancelled any more."},
 	{booking.ErrAgentWindow, http.StatusForbidden, "agent_window", "Agents can book 30 minutes after opening."},
 	{booking.ErrTooManyHolds, http.StatusTooManyRequests, "hold_limit", "Too many unpaid holds from your network. Try again later."},
+	{booking.ErrNoRush, http.StatusNotFound, "no_rush", "No rush is on right now."},
+	{booking.ErrNothingBooked, http.StatusConflict, "nothing_booked", "That berth has no ticket on it any more. Try another."},
 	{booking.ErrTerms, http.StatusUnprocessableEntity, "consent_required", "Accept the current refund terms first."},
 	{booking.ErrPaymentClosed, http.StatusConflict, "payment_window_closed", "The time to pay for this booking has passed."},
 	{booking.ErrAlreadyPaid, http.StatusConflict, "booking_changed", "This booking is already paid for."},

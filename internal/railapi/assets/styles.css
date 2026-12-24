@@ -12,6 +12,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.5 var(--text); }
 h1, h2, p, ul { margin: 0; }
 :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
@@ -77,6 +78,8 @@ button.plain { min-height: 2.75rem; padding: 0; border: 0; background: none; col
 .track { position: relative; height: .875rem; border-inline: 1px solid var(--rule); }
 .stops .track { min-height: .75rem; }
 .part { position: absolute; inset-block: 0; border: 1px solid var(--ink); }
+/* A gap where one passenger leaves and the next gets on. */
+.part + .part::before { content: ""; position: absolute; inset-block: -1px; left: -2px; width: 4px; background: var(--paper); }
 .booked { background: var(--ink); }
 .held { background: repeating-linear-gradient(115deg, var(--ink) 0 2px, transparent 2px 5px); }
 .yours { z-index: 1; outline: 2px solid var(--go); outline-offset: -1px; }
@@ -88,8 +91,37 @@ footer code { color: var(--ink); font: 1rem var(--mono); overflow-wrap: anywhere
   .sandbox { margin-left: 0; }
   .line { grid-template-columns: 3.75rem 1.5rem minmax(0, 1fr); }
   h1 { font-size: 1.875rem; }
+  .stops .track span:nth-last-child(2) { display: none; } /* no room beside the last one */
 }
 
 label.consent { grid-template-columns: 1.5rem minmax(0, 1fr); align-items: start; gap: .75rem; margin-top: 1.25rem; font-size: 1rem; cursor: pointer; }
 .consent input { width: 1.5rem; min-height: 1.5rem; margin: 0; accent-color: var(--go); }
 .pnr { font: 600 1.25rem var(--mono); }
+
+header a { color: var(--go); }
+.marked { outline: 2px solid var(--go); }
+#tape { padding: .75rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--rule); background: var(--band); }
+
+.rush main { gap: 2rem; }
+.claim p { max-width: 62ch; margin-top: .75rem; font-size: 1.125rem; }
+#proof { display: grid; gap: 1.5rem; }
+#proof:focus { outline: none; }
+#proof p + p { margin-top: .25rem; color: var(--ink-soft); }
+.count { font: 600 1.25rem/1.2 var(--sign); }
+.count strong { font: 600 2.75rem/1 var(--mono); }
+.bad { color: var(--signal); }
+#answer { margin-top: .75rem; min-height: 3rem; }
+#answer code { font: .875rem var(--mono); overflow-wrap: anywhere; }
+#lines { margin: .75rem 0 0; padding: 0; list-style: none; font-size: .9375rem; }
+#lines li { padding: .375rem 0; border-bottom: 1px solid var(--rule); }
+#lines .quiet { color: var(--ink-soft); }
+#pause[aria-pressed="true"]::after { content: " (paused)"; }
+#operator { margin-top: 1rem; }
+#operator summary { min-height: 2.75rem; padding-block: .625rem; color: var(--go); cursor: pointer; }
+#switches { display: block; }
+@media (min-width: 900px) {
+  .rush main { grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem); gap: 2.5rem 4rem; }
+  .claim, #proof, #faults { grid-column: 1 / -1; }
+  #proof { grid-template-columns: repeat(3, 1fr); padding-block: 1.25rem; border-block: 1px solid var(--ink); }
+  #live { position: sticky; top: 2rem; }
+}

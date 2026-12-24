@@ -34,7 +34,8 @@ func (s *Store) release(ctx context.Context, tx pgx.Tx, runID, id uuid.UUID) err
 // let each hold expire once. A failure on one run does not stop the others.
 func (s *Store) ExpireDue(ctx context.Context) (int, error) {
 	rows, err := s.db.Query(ctx, `SELECT DISTINCT run_id FROM bookings
-		WHERE status IN ('held', 'wl_offered') AND hold_expires_at <= clock_timestamp()`)
+		WHERE status IN ('held', 'wl_offered') AND hold_expires_at <= clock_timestamp()
+		AND NOT EXISTS (SELECT 1 FROM rushes x WHERE x.run_id = bookings.run_id AND x.pause_expiry)`)
 	if err != nil {
 		return 0, fmt.Errorf("find expired holds: %w", err)
 	}

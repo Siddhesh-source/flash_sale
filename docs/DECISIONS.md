@@ -491,3 +491,32 @@ Options: (A) keep the old engine for comparison; (B) remove it and everything th
 Decision: B. Its benchmark results stay in `docs/BENCHMARKS.md`, marked as old.
 Why: two engines in one repository confuse readers, and one of its tests failed now and then because of a real race.
 Consequences: migration 6 drops its tables and cannot be undone. The code stays in Git history.
+
+## D-078: Servers poll Postgres for live events, without Redis
+Date: 2026-12-24 · Phase: 15 · Status: accepted
+Context: the scope had Redis pub/sub wake the servers, with polling as the fallback.
+Options: (A) pub/sub and polling; (B) Postgres LISTEN/NOTIFY; (C) polling only, once per watched run and server.
+Decision: C, four times a second.
+Why: the fallback has to work anyway, and it is fast enough to watch. One path is easier to test than two.
+Consequences: a change shows up to a quarter of a second late. Load grows with watched runs, not with viewers.
+
+## D-079: Server-sent events, resumed by revision
+Date: 2026-12-24 · Phase: 15 · Status: accepted
+Context: the browser only listens, and must never show a wrong grid.
+Decision: server-sent events whose ID is the run's revision. The client applies each revision once and connects again on a gap, a silence, or a heartbeat that names a newer revision.
+Why: it is plain HTTP, and one number says exactly what a viewer has.
+Consequences: each open page holds a connection. A hidden tab lets go of it.
+
+## D-080: Bots and people never share a run, and the schema says so
+Date: 2026-12-24 · Phase: 15 · Status: accepted
+Context: faults must never reach a visitor, even through a bug.
+Decision: runs have a kind. Faults live in a table that only a rush run can be in, and the provider applies them per order, so a visitor's order at the same provider is untouched.
+Why: a rule in the schema holds even if the code is wrong.
+Consequences: bots use the same engine with shorter deadlines, set by a second set of rules.
+
+## D-081: Count lost payments from what the bots paid
+Date: 2026-12-24 · Phase: 15 · Status: accepted
+Context: "0 payments lost", counted from our own payment records, cannot see a payment we never heard of.
+Decision: each bot notes the payment ID it got from the provider in a separate table, and the screen compares.
+Why: a zero is worth showing only if it could be something else.
+Consequences: for a moment a payment may show as "being confirmed". After two minutes without a place it counts as lost.

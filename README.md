@@ -6,7 +6,7 @@ A Go booking engine for a fictional Tatkal train, where many people want few ber
 
 **Its promise:** no berth is sold twice on the same stretch of track, and every captured payment ends as a ticket, a waitlist place or a refund.
 
-> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel and see the chart prepared. Live updates, hosted benchmarks and a public deployment are still to come ([progress](docs/PROGRESS.md)).
+> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. Hosted benchmarks and a public deployment are still to come ([progress](docs/PROGRESS.md)).
 
 ## The problem
 
@@ -25,6 +25,7 @@ Meera                  ███████████████████
 - **One function settles money.** Webhooks, polling, the browser's reply and a comparison with the provider all end there. It decides once per payment, so the order of the news does not matter.
 - **Freed berths go to the waitlist first.** The transaction that frees a berth also gives it to the next party that fits. Nobody can get in between.
 - **Nobody is cancelled on terms they did not see.** Cancelling sends back the quoted refund. If anything has changed, nothing is cancelled.
+- **Every change is live and in order.** Each transaction on a train writes one numbered event. The browser applies each number once, and asks for what it missed.
 - **Redis only runs the queue.** If it fails, new bookings pause. Tickets, payments and refunds go on.
 
 ```mermaid
@@ -60,7 +61,9 @@ make run                 # page and API on http://localhost:8080
 make rush                # 1,000 simulated clients; fails if a berth is sold twice
 ```
 
-Open the page, join the queue, enter the simulated code, hold a berth and pay. No real money moves. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) shows how to make payments go wrong and how to use Razorpay Test Mode.
+Open <http://localhost:8080/rush> to watch 600 bots rush a train of their own every few minutes. Press "Try to sell a berth twice" to see Postgres refuse. With `OPERATOR_PASSWORD` set, you can also lose payment messages, fail payments and stop holds from expiring.
+
+To book yourself, open the main page, join the queue, enter the simulated code, hold a berth and pay. No real money moves. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) shows how to make payments go wrong and how to use Razorpay Test Mode.
 
 The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.0.1:9091`, not on the public port.
 
@@ -76,6 +79,7 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 | `DATABASE_CONNS` [`20`] | Warm database connections |
 | `ADMISSION_RATE` [`100`] | People admitted from the queue each second |
 | `PROOF_BITS` [`14`] | Work needed to join the queue |
+| `RUSH_BOTS` [`600`] | Bots in each rush; 0 switches rushes off. Needs fakepay |
 | `DEMO_PROVIDER` [`razorpay`], `RAZORPAY_*`, `FAKEPAY_*` | Payments, see [`docs/PAYMENTS.md`](docs/PAYMENTS.md) |
 
 ## Development
@@ -89,9 +93,11 @@ make verify    # build, vet, tests and lint
 cmd/api          server, page and background jobs
 cmd/fakepay      pretend payment provider with its own ledger
 cmd/rush         command-line rush against the engine
+cmd/record       saves one rush for the static site
 internal/booking     berths, waitlist, charting and money rules
 internal/cashier     webhooks, polling, refunds, comparison with the provider
-internal/railapi     HTTP API and page
+internal/railapi     HTTP API, live events and pages
+internal/rush        the bots on the rush screen
 internal/waitingroom queue in Redis
 internal/identity    guest accounts and sessions
 migrations           schema, applied on startup

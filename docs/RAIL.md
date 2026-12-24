@@ -2,7 +2,7 @@
 
 > **The promise:** no berth is ever sold twice on the same stretch of track, every captured payment ends as a ticket, a waitlist place or a refund, and anyone can watch both hold during the opening rush.
 
-**Status: final scope, version 2, 2026-12-24.** Phases 11 to 14 are built: the engine core with waitlist, cancellation and charting (`internal/booking`), accounts, waiting room, API and page (`cmd/api`), and payments (`internal/cashier`, `cmd/fakepay`). The Razorpay sandbox checklist is partly run (`docs/PAYMENTS.md`). `docs/PROGRESS.md` tracks the rest.
+**Status: final scope, version 2, 2026-12-24.** Phases 11 to 15 are built: live events and the rush screen (`internal/rush`, `/rush`), the engine core with waitlist, cancellation and charting (`internal/booking`), accounts, waiting room, API and page (`cmd/api`), and payments (`internal/cashier`, `cmd/fakepay`). The Razorpay sandbox checklist is partly run (`docs/PAYMENTS.md`). `docs/PROGRESS.md` tracks the rest.
 
 This is the source of truth for phases 11 to 17. It replaces `docs/OVERHAUL.md` §3.1 to §3.4 and §3.6 for the rail engine, plus §5, §7, §9 and the Stripe line in §10. The principles in §8 there still apply. Prompts are in `prompt.md`. Version 2 follows three independent reviews; §19 lists what changed.
 
@@ -399,7 +399,8 @@ Each transaction on a run writes one `run_events` row with that run's new revisi
 - A snapshot reads the grid and revision together, from one consistent database view.
 - The browser applies each revision once. On a gap it asks for the missing rows from Postgres.
 - A heartbeat carries the latest revision, so a lost final update is noticed too.
-- Redis pub/sub only wakes the servers up. If it fails, they poll Postgres.
+- Each server polls Postgres four times a second for every run someone watches, and shares the answer among its viewers. Redis is not involved.
+- A viewer more than 500 revisions behind gets a new snapshot.
 - Public events carry berth, legs and state, never a user, name or PNR.
 
 ### 12.2 Demo runs
@@ -407,7 +408,9 @@ Each transaction on a run writes one `run_events` row with that run's new revisi
 A visitor should see everything at any hour, so there are two kinds of run:
 
 - **Visitor run:** always open, with new inventory added as runs fill. People book here with Razorpay Test Mode.
-- **Rush run:** opens every few minutes on a shortened timeline marked "Demo clock". Bots book here with `fakepay`. Anyone can watch. Faults and resets touch only this run.
+- **Rush run:** opens every two to three minutes on a shortened timeline marked "demo clock". Bots book here with `fakepay`. Anyone can watch. Faults and resets touch only this run, and the schema refuses faults on a visitor run.
+- Bots skip the queue but use the same booking and payment code as people. The page says so.
+- Bots note each payment the provider accepted in a table of their own. "Payments lost" is counted from that table, so it includes payments we never heard of.
 
 ### 12.3 Rush screen
 
@@ -428,7 +431,7 @@ A visitor should see everything at any hour, so there are two kinds of run:
 └────────────────────────────────────────────────────────────────┘
 ```
 
-The numbers in this sketch are placeholders.
+The numbers in this sketch are placeholders, and the built page is arranged a little differently (`DESIGN.md`).
 
 - **Try to double-sell** is public. It attempts an overlapping insert in a transaction that always rolls back, on a rate-limited endpoint, and shows Postgres refusing it.
 - **Operator faults:** lose, duplicate, delay or reorder webhooks, fail payments, and pause expiry. Killing real processes is for the local demo only.
@@ -439,7 +442,7 @@ The numbers in this sketch are placeholders.
 ### 12.4 Quality bar
 
 - WCAG 2.2 AA, with no serious axe findings.
-- Works at 320px, where the grid becomes a list by berth, and by keyboard alone.
+- Works at 320px, where the grid keeps one line per berth, and by keyboard alone.
 - Countdowns are announced at 5 min, 2 min and 30 s only. The live list is silent to screen readers and can be paused.
 - State is never shown by colour alone.
 - **Comprehension test:** after 30 seconds, 4 of 5 people new to the project can say what can never happen, and why two people can both have berth 12.

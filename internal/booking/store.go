@@ -94,6 +94,7 @@ type lockedRun struct {
 	id            uuid.UUID
 	trainID       uuid.UUID
 	class         Class
+	kind          Kind
 	legCount      int
 	opensAt       time.Time
 	closesAt      time.Time
@@ -129,9 +130,9 @@ func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, fn changeFunc) er
 	run := lockedRun{id: runID}
 	lock := &pgx.Batch{}
 	lock.Queue(`
-			SELECT train_id, class, leg_count, opens_at, closes_at, chart_at, charted_at IS NOT NULL, waitlist_limit
+			SELECT train_id, class, kind, leg_count, opens_at, closes_at, chart_at, charted_at IS NOT NULL, waitlist_limit
 			FROM runs WHERE id = $1 FOR UPDATE`, runID).QueryRow(func(row pgx.Row) error {
-		return row.Scan(&run.trainID, &run.class, &run.legCount, &run.opensAt, &run.closesAt, &run.chartAt, &run.charted, &run.waitlistLimit)
+		return row.Scan(&run.trainID, &run.class, &run.kind, &run.legCount, &run.opensAt, &run.closesAt, &run.chartAt, &run.charted, &run.waitlistLimit)
 	})
 	// A separate statement, so it runs once the lock is granted. now() is
 	// fixed when the transaction starts, which may be long before that.

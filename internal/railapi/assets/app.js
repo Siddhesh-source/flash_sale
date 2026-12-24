@@ -1,19 +1,11 @@
 // The page shows one state at a time, always taken from the server. Only the
 // session, the journey form and an unanswered booking attempt are kept here.
 
-const $ = (id) => document.getElementById(id);
-const panel = $("panel");
+import { $, h } from "./dom.js";
+import { drawChart } from "./chart.js";
+import { follow } from "./live.js";
 
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
-    else if (name in el && name !== "list") el[name] = value;
-    else el.setAttribute(name, value);
-  }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined));
-  return el;
-}
+const panel = $("panel");
 
 const saved = {
   get: (key, fallback) => JSON.parse(localStorage.getItem(`rail:${key}`) ?? "null") ?? fallback,
@@ -242,7 +234,7 @@ async function refresh() {
     drawPanel();
   }
   tick();
-  drawChart();
+  drawSoon();
   drawNews();
 }
 
@@ -532,37 +524,29 @@ function announce(text) {
 
 // --- Chart ---
 
-let revision = "";
-async function drawChart() {
-  const id = run.id;
-  let snap;
-  try {
-    snap = await call(`/api/runs/${id}/snapshot`);
-  } catch {
-    return; // the panel reports trouble; the last chart stays
-  }
-  const mine = new Set(view.booking && ["held", "booked"].includes(view.booking.status) ? view.booking.berths : []);
-  const next = `${id}:${snap.revision}:${[...mine]}`;
-  if (id !== run.id || next === revision) return;
-  revision = next;
-  const legs = run.stations.length - 1;
-  const stops = h("div", { className: "line stops", ariaHidden: "true" }, h("span"), h("span"),
-    h("div", { className: "track" }, run.stations.map((s) => h("span", { className: `at${s.position}` }, s.code))));
-  stops.querySelectorAll(".track span").forEach((el, i) => { el.style.left = `${(i / legs) * 100}%`; });
-  $("grid").replaceChildren(stops, ...snap.berths.map((b) => {
-    const parts = b.taken.map((t) => {
-      const own = mine.has(b.berth) && t.from === view.booking.from && t.to === view.booking.to;
-      const el = h("i", { className: `part ${t.status}${own ? " yours" : ""}` });
-      el.style.left = `${(t.from / legs) * 100}%`;
-      el.style.width = `${((t.to - t.from) / legs) * 100}%`;
-      return el;
-    });
-    const words = b.taken.map((t) => `${t.status} ${station(t.from)} to ${station(t.to)}`).join(", ") || "free";
-    const bay = Math.floor((Number(b.berth.split("-")[1]) - 1) / 8);
-    return h("div", { className: bay % 2 ? "line band" : "line" },
-      h("span", {}, b.berth), h("span", { className: "kind", ariaHidden: "true" }, b.kind),
-      h("div", { className: "track", role: "img", ariaLabel: words }, parts));
-  }));
+let grid = null;
+let feed = null;
+let due = 0;
+
+function watchChart() {
+  feed?.close();
+  grid = null;
+  $("grid").replaceChildren();
+  feed = follow(run.id, {
+    grid: (g) => { grid = g; drawSoon(); },
+    live: (on) => { $("chart-state").textContent = on ? "" : "Connecting to the chart. It may be a few seconds old."; },
+  });
+}
+
+// Many changes a second need only one drawing.
+function drawSoon() {
+  due ||= setTimeout(() => {
+    due = 0;
+    if (!grid) return;
+    const b = view.booking;
+    const mine = new Set(["held", "booked"].includes(b?.status) ? b.berths : []);
+    drawChart($("grid"), run, grid, { outline: (berth, t) => mine.has(berth) && t.from === b.from && t.to === b.to });
+  }, 120);
 }
 
 // --- News ---
@@ -607,6 +591,7 @@ function choose(r) {
   lastLeft = Infinity;
   history.replaceState(null, "", `?run=${r.id}`);
   drawRuns();
+  watchChart();
   refresh();
 }
 
@@ -655,6 +640,7 @@ async function start() {
   }
 }
 
+document.addEventListener("visibilitychange", () => (document.hidden ? feed?.pause() : feed?.resume()));
 setInterval(tick, 1000);
 setInterval(refresh, 2500);
 start();
