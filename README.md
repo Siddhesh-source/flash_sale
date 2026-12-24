@@ -26,6 +26,7 @@ Meera                  ███████████████████
 - **Freed berths go to the waitlist first.** The transaction that frees a berth also gives it to the next party that fits. Nobody can get in between.
 - **Nobody is cancelled on terms they did not see.** Cancelling sends back the quoted refund. If anything has changed, nothing is cancelled.
 - **Every change is live and in order.** Each transaction on a train writes one numbered event. The browser applies each number once, and asks for what it missed.
+- **Waiting costs the server nothing extra.** Places come from a draw that every browser can work out and check, so a waiting page only reads one public status that a cache can answer.
 - **Redis only runs the queue.** If it fails, new bookings pause. Tickets, payments and refunds go on.
 
 ```mermaid
@@ -45,6 +46,19 @@ stateDiagram-v2
 ```
 
 The full design is in [`docs/RAIL.md`](docs/RAIL.md).
+
+## A crowd of a million
+
+A load test sent 1,000,000 simulated visitors at one train with 72 berths, a tenth of them bots, through the real HTTP API on one laptop.
+
+| | 10,000 visitors | 1,000,000 visitors |
+|---|---:|---:|
+| Berths sold twice | 0 | 0 |
+| Captured payments lost | 0 | 0 |
+| Hold P99 | 23 ms | 47 ms |
+| Server requests each second caused by waiting | about 20 | about 20 |
+
+The visitors arrive over eight minutes, and the load tool stands in for the CDN and miniredis for Redis. Bots on 20 addresses won nothing; bots with an address each still win about twice their share. [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the method and the limits.
 
 ## Try it
 

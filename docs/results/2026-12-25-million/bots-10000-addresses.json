@@ -1,0 +1,78 @@
+{
+  "at": "2026-12-24T23:46:40.5245722+05:30",
+  "note": "laptop, bots on 10000 addresses",
+  "people": 90000,
+  "bots": 10000,
+  "coaches": 1,
+  "seconds": 86.021799,
+  "requests": 207157,
+  "failed": 0,
+  "sold_out_after_seconds": 12.627210999999999,
+  "ends": {
+    "bot: left when the status said full": 9866,
+    "bot: no berth": 112,
+    "bot: paid, booked": 15,
+    "bot: paid, then closed the page": 7,
+    "left when the status said full": 88881,
+    "never paid": 8,
+    "no berth": 790,
+    "paid, booked": 31,
+    "paid, then closed the page": 42,
+    "paid, waitlisted": 5,
+    "waitlist_full": 243
+  },
+  "people_with_berths": 76,
+  "bots_with_berths": 22,
+  "tickets": 100000,
+  "bot_tickets": 10000,
+  "early_tickets": 90999,
+  "looks": 636397,
+  "status_fetches": 1641,
+  "join": {
+    "n": 100000,
+    "p50_ms": 0.5,
+    "p99_ms": 1551.5,
+    "max_ms": 1697.5
+  },
+  "hold": {
+    "n": 98,
+    "p50_ms": 12.9,
+    "p99_ms": 193.1,
+    "max_ms": 193.1
+  },
+  "refusal": {
+    "n": 1155,
+    "p50_ms": 7.7,
+    "p99_ms": 144.3,
+    "max_ms": 252.5
+  },
+  "status": {
+    "n": 1641,
+    "p50_ms": 0,
+    "p99_ms": 778.8,
+    "max_ms": 791
+  },
+  "capture_to_ticket": {
+    "n": 100,
+    "p50_ms": 5.5,
+    "p99_ms": 171.8,
+    "max_ms": 187.6
+  },
+  "deadline_to_free": {
+    "n": 300,
+    "p50_ms": 468.4,
+    "p99_ms": 994.7,
+    "max_ms": 1006.2
+  },
+  "webhook_p99_at_most_ms": 100,
+  "webhooks": 100,
+  "paid": 100,
+  "payments_without_a_place": 0,
+  "audit": {
+    "DoubleSold": 0,
+    "WithoutBerths": 0,
+    "Unpaid": 0,
+    "Overlooked": 0,
+    "Unfinished": 0
+  }
+}

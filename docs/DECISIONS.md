@@ -578,3 +578,45 @@ Options: (A) more Redis and more servers; (B) longer polling; (C) a signed ticke
 Decision: C.
 Why: the cost of waiting no longer grows with the crowd, and people can check that the draw was fair.
 Consequences: two tickets can share a place, which is harmless. People who share an address pay for the limit of 4. In the simulation, people behind addresses of 20 were 4.5% of the crowd and won about 1% of the first places.
+
+## D-090: The waiting page asks a cache, not the server
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: D-089 makes places computable. The page still needs to know how far the line has moved.
+Options: (A) a stream per person; (B) one public status, the same for everyone, that a CDN may keep for a second.
+Decision: B. The page makes no request of its own until its place comes up. In a crowd of 1,000 or more, the chart comes from a cached snapshot too.
+Why: load from waiting depends on the number of cache locations, not on the number of people.
+Consequences: what people see is up to two seconds old. The server decides again when a turn is taken. The CDN needs a rule to cache this JSON.
+
+## D-091: Accounts are saved at the first turn
+Date: 2026-12-24 · Phase: 17 · Status: accepted, replaces the asynchronous insert
+Context: every visitor cost a row, and almost none of them booked.
+Decision: the session holds the account until the one-time code is checked. The first recovery code is derived from the secret, so it need not be stored earlier.
+Consequences: codes are sent at the turn and not while waiting. Whoever knows the secret could work out first recovery codes; they could already sign sessions.
+
+## D-092: The line speeds up when turns are not taken
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: people who leave keep their place in the line, because nothing is stored about them.
+Options: (A) ask people to say when they leave; (B) double the speed every ten seconds while fewer than half of the turns are used.
+Decision: B. Turns given out are still capped at one and a half times the rate.
+Why: closed browsers tell us nothing.
+Consequences: for a few seconds more people can be due than there are turns. They retry, so order among them is not exact.
+
+## D-093: Count paid bookings in the limit per address
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: bots that paid at once were never limited (the rated load, phase 16).
+Decision: at most 6 live bookings per address and run, paid or not. An IPv6 address counts by its /64. Only trusted proxies may name the client.
+Consequences: customers of a mobile network that share an IPv4 address share the limit. Cloudflare reports that such addresses can stand for hundreds or thousands of users. Raise the limits if real users meet them.
+
+## D-094: Nobody books in the first ten seconds of a turn
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: at 100,000 visitors, bots with an address each were 10% of the crowd and got 45% of the holds. They were faster once a turn began.
+Options: (A) admit only as many as there are berths; (B) harder proofs; (C) a pause at the start of each turn.
+Decision: C, ten seconds.
+Why: people need that time for the code anyway. A lets one idle person block a berth for minutes, and B hurts slow phones most.
+Consequences: bots got 22% in the next run. The first refusal comes about 13 seconds after opening, not 5. People who need longer than ten seconds still lose to bots.
+
+## D-095: Upgrade go-redis and scan for known vulnerabilities
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: under load, one caller got the turn of another. go-redis 9.5.1 can answer out of order after a slow connection (CVE-2025-29923).
+Decision: go-redis 9.24.1, Go 1.27.5, and govulncheck in CI. A test with a slow fake Redis fails on the old version.
+Why: more retries or longer timeouts would only have made it rarer.
