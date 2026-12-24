@@ -2,7 +2,7 @@
 
 > **The promise:** no berth is ever sold twice on the same stretch of track, every captured payment ends as a ticket, a waitlist place or a refund, and anyone can watch both hold during the opening rush.
 
-**Status: final scope, version 2, 2026-12-24.** Phase 11 (the engine core, `internal/booking`) is built. `docs/PROGRESS.md` tracks the rest.
+**Status: final scope, version 2, 2026-12-24.** Phases 11 and 12 are built: the engine core (`internal/booking`), and accounts, waiting room, API and page (`cmd/api`). `docs/PROGRESS.md` tracks the rest.
 
 This is the source of truth for phases 11 to 17. It replaces `docs/OVERHAUL.md` §3.1 to §3.4 and §3.6 for the rail engine, plus §5, §7, §9 and the Stripe line in §10. The principles in §8 there still apply. Prompts are in `prompt.md`. Version 2 follows three independent reviews; §19 lists what changed.
 
@@ -243,7 +243,9 @@ Berths do not change after booking, so a long journey can be refused although ea
 - Admission moves a line forward at a fixed rate. Being admitted means your place is behind the line; nobody is removed from the queue to be admitted, so a crash loses nobody.
 - Booking always requires admission. There is no path around it.
 - One queue place per user per run, shared by all their devices.
-- Proof of work and per-IP limits stay from the current engine. Unpaid holds are capped per IP, with a wait after repeated expiries, so free guest identities cannot lock up a train.
+- The line never moves past the last person waiting, so a quiet spell cannot save up admissions for a burst.
+- An unused turn ends after 5 minutes. Joining again means a new place at the back.
+- Joining costs a small proof of work, fixed per account and run. Unpaid holds are capped at 6 per IP address and run, and 6 expired holds within 30 minutes mean a wait. Postgres checks both under the run lock. People behind one shared address share these limits.
 - If Redis is lost, the queue is lost. New bookings pause and people rejoin. Existing bookings are not affected.
 
 Bot results describe our own simulated bots and are labelled that way.
@@ -336,11 +338,11 @@ erDiagram
 
 | Table | Key columns and constraints |
 |---|---|
-| `users` | Random ID, display name, recovery code hash, role, account type |
+| `users` | Random ID, display name, recovery code hash, account type. Operators are not users. |
 | `trains`, `stations` | Order, distance, times |
 | `runs` | Train, date, class, provider, `opens_at`, `closes_at`, `chart_at`, `charted_at`, `revision`, waitlist limit. Its status follows from the times, so no job has to open or close a run. |
 | `berths` | Run, coach, number, bay, type |
-| `bookings` | User, run, `legs`, status, fare in paise, `pay_by`, `hold_expires_at`, `wl_number`, `pnr`, terms version and time, idempotency key and request hash. One per user per run while `HELD`, `WL_OFFERED`, `WAITLISTED` or `BOOKED`. |
+| `bookings` | User, run, `legs`, status, fare in paise, `pay_by`, `hold_expires_at`, `wl_number`, `pnr`, terms version and time, idempotency key and request hash, keyed hash of the client address. One per user per run while `HELD`, `WL_OFFERED`, `WAITLISTED` or `BOOKED`. |
 | `passengers` | Name, age, gender |
 | `allocations` | The constraints in §6.3 |
 | `payment_orders` | Provider, order ID (unique), amount, one marked current per booking |
@@ -369,15 +371,18 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 | `GET /api/bookings`, `GET /api/bookings/{id}`, `GET /api/pnr/{pnr}` | Owner only |
 | `POST /api/bookings/{id}/payment` | Record consent; create or return the order |
 | `POST /api/bookings/{id}/payment/check` | Verify Checkout's response and check now |
+| `POST /api/bookings/{id}/release` | Give up an unpaid hold |
 | `GET /api/bookings/{id}/cancellation-quote`, `POST .../cancel` | Quote, then cancel with the quoted values |
 | `GET /api/notifications` | Owner only |
 | `POST /webhooks/{provider}` | Signature only |
 | `GET /api/runs/{id}/snapshot`, `GET /ws/runs/{id}?after=` | Grid and live changes |
-| `/admin/...` | Operators only |
+| `POST /auth/operator`, `/admin/...` | Operators only |
 
 **Idempotency:** the key is stored with the booking in one transaction, so a retry either waits for the first request or finds its result. Same key and body returns the same booking, even after admission has lapsed. Same key with a different body returns 422. Keys last as long as the booking.
 
-**Errors** use RFC 9457 with stable codes: `not_open`, `not_admitted`, `otp_required`, `agent_window`, `no_berths`, `waitlist_full`, `booking_changed`, `consent_required`, `payment_window_closed`, `idempotency_key_reused`, `booking_paused`.
+**Errors** use RFC 9457 with stable codes: `not_open`, `not_admitted`, `otp_required`, `agent_window`, `no_berths`, `waitlist_full`, `booking_changed`, `consent_required`, `payment_window_closed`, `idempotency_key_reused`, `booking_paused`. The full list is in `api/rail.yaml`.
+
+Journeys use station **positions**, listed with each run.
 
 ## 12. Live events and UI
 
@@ -455,7 +460,7 @@ The numbers in this sketch are placeholders.
 - **Guest accounts** get a random server-made ID. The name is only a label, so typing someone's name does not open their account. Recovery uses a one-time code.
 - **Operators** sign in with a separate credential.
 - **Startup refuses** default secrets, `rzp_live_` keys and `fakepay` on a visitor run.
-- **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Payment, cancellation and webhooks fall back to an in-process limit when Redis is down.
+- **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Request limits are kept in each process, so they work without Redis; several replicas each allow their own share. Behind a proxy, the real client address must reach the API (phase 17).
 - **Tokens** are never accepted in URLs. WebSockets check the origin and use a short-lived, single-use ticket.
 - **Card and UPI details** go only to the provider's Checkout.
 - **Personal data** stays out of logs, metrics, the audit log and public events. Passenger details and raw payment bodies are erased 30 days after the run; IDs and hashes remain.

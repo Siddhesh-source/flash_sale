@@ -509,3 +509,13 @@ The first full rush was correct and too slow: at 100 holds a second, P99 was abo
 That also removed the reason for a Redis cache. The lesson: a lock multiplies the cost of whatever happens inside it, so look there before adding a layer.
 
 Diagram ideas: a queue at one lock, with a cold connection at the front; the same queue warm.
+
+## Waiting room field note (Posts 3 and 6)
+
+The old queue popped people off a list and handed them tokens. The new one removes nobody: a line moves along the list at a fixed rate, and your turn has come when it passes you. The line only moves when someone asks where they stand, so there is no worker that can crash.
+
+Two details needed care. A quiet minute must not save up a hundred admissions a second for the next burst, so the line stops at the last person. And when someone who missed their turn rejoins, their old place must also leave the count, or a stranger skips ahead.
+
+Fairness is testable. With 2,000 people joining before opening, the first half and second half ended up with average places 0.8 standard deviations apart. In arrival order it would have been 39.
+
+Diagram idea: people in a row, the line passing them, a latecomer at the end.
