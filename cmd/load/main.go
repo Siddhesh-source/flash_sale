@@ -157,7 +157,7 @@ func run(ctx context.Context, o options) error {
 	if r.Audit != (booking.Audit{}) || r.Unplaced > 0 {
 		return errors.New("the run is not sound")
 	}
-	if r.PeopleHeld == 0 || r.Paid == 0 {
+	if r.Hold.N == 0 || r.Paid == 0 {
 		return errors.New("nothing was sold, so this run proves nothing")
 	}
 	return nil
