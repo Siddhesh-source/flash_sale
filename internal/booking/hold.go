@@ -108,7 +108,7 @@ func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byt
 		if now.active {
 			return nil, ErrAlreadyBooked
 		}
-		if now.unpaid >= s.rules.MaxUnpaidPerClient || now.expired >= s.rules.MaxExpiredPerClient {
+		if now.live >= s.rules.MaxLivePerClient || now.expired >= s.rules.MaxExpiredPerClient {
 			return nil, ErrTooManyHolds
 		}
 		chosen := chooseBerths(now.berths, req.From, req.To, run.legCount, len(req.Passengers))
@@ -155,7 +155,7 @@ type holdState struct {
 	active    bool // the user already has a live booking on this run
 	account   bool // the user exists
 	agent     bool
-	unpaid    int // holds this client has now
+	live      int // bookings this client has now, paid or not
 	expired   int // holds this client let expire recently
 	waitlist  int // places taken on the waitlist, paid or not
 	berths    []berth
@@ -181,12 +181,12 @@ func (s *Store) queueReads(reads *pgx.Batch, req HoldRequest) *holdState {
 			AND status IN ('held', 'wl_offered', 'waitlisted', 'booked')),
 		EXISTS (SELECT 1 FROM users WHERE id = $2),
 		EXISTS (SELECT 1 FROM users WHERE id = $2 AND account_type = 'agent'),
-		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status IN ('held', 'wl_offered')),
+		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status IN ('held', 'wl_offered', 'waitlisted', 'booked')),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'expired'
 			AND hold_expires_at > clock_timestamp() - make_interval(secs => $4)),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted'))`, req.RunID, req.UserID, req.Client, s.rules.ExpiredWindow.Seconds()).
 		QueryRow(func(row pgx.Row) error {
-			return row.Scan(&st.active, &st.account, &st.agent, &st.unpaid, &st.expired, &st.waitlist)
+			return row.Scan(&st.active, &st.account, &st.agent, &st.live, &st.expired, &st.waitlist)
 		})
 	reads.Queue(selectBerths, req.RunID).Query(func(rows pgx.Rows) error {
 		var err error

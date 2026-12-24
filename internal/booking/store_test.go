@@ -524,7 +524,7 @@ func TestAgentsWaitForTheirWindow(t *testing.T) {
 func TestOneAddressCannotLockUpATrain(t *testing.T) {
 	s := newStore(t, func(r *Rules) {
 		r.PayWindow, r.SettleGrace = 0, 300*time.Millisecond
-		r.MaxUnpaidPerClient, r.MaxExpiredPerClient = 2, 2
+		r.MaxLivePerClient, r.MaxExpiredPerClient = 2, 2
 	})
 	run := newRun(t, s)
 	from := func(client string) HoldRequest {

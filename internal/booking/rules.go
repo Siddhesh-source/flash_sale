@@ -51,7 +51,7 @@ type Rules struct {
 
 	// Limits per client address on one run, so free guest accounts cannot
 	// lock up a train. People behind one shared address share them.
-	MaxUnpaidPerClient  int
+	MaxLivePerClient    int
 	MaxExpiredPerClient int
 	ExpiredWindow       time.Duration
 }
@@ -73,7 +73,7 @@ func DefaultRules() Rules {
 		ReviewLimit: 24 * time.Hour,
 		RefundLimit: 7 * 24 * time.Hour,
 
-		MaxUnpaidPerClient:  6,
+		MaxLivePerClient:    6,
 		MaxExpiredPerClient: 6,
 		ExpiredWindow:       30 * time.Minute,
 
