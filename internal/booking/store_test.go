@@ -114,16 +114,42 @@ func assertSound(t *testing.T, s *Store, run uuid.UUID) {
 	assertReplayMatchesTables(t, run)
 }
 
+// legal is docs/RAIL.md §5: what a booking may become, by what it is now.
+var legal = map[Status][]Status{
+	"":         {Held, Offered},
+	Held:       {Booked, Released, Expired},
+	Offered:    {Waitlisted, Released, Expired},
+	Waitlisted: {Booked, Cancelled, ChartCancelled},
+	Booked:     {Cancelled},
+}
+
 // assertReplayMatchesTables replays a run's public history through a tiny
-// model. Every step must be legal, and the end must equal the tables.
+// model. Every step must be legal, nobody may be left waiting who would fit,
+// and the end must equal the tables.
 func assertReplayMatchesTables(t *testing.T, run uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
+	names, err := db.Query(ctx, `SELECT coach || '-' || number FROM berths WHERE run_id = $1`, run)
+	require.NoError(t, err)
+	berths, err := pgx.CollectRows(names, pgx.RowTo[string])
+	require.NoError(t, err)
+	party, final := map[uuid.UUID]int{}, map[uuid.UUID]Status{}
+	bookings, err := db.Query(ctx, `SELECT id, party_size, status FROM bookings WHERE run_id = $1`, run)
+	require.NoError(t, err)
+	var id uuid.UUID
+	var size int
+	var status Status
+	_, err = pgx.ForEachRow(bookings, []any{&id, &size, &status}, func() error {
+		party[id], final[id] = size, status
+		return nil
+	})
+	require.NoError(t, err)
+
 	rows, err := db.Query(ctx, `SELECT revision, changes FROM run_events WHERE run_id = $1 ORDER BY revision`, run)
 	require.NoError(t, err)
 	defer rows.Close()
 	taken := map[string]uint64{}
-	live := map[uuid.UUID]Change{}
+	seen := map[uuid.UUID]Change{}
 	var last int64
 	for rows.Next() {
 		var revision int64
@@ -134,30 +160,46 @@ func assertReplayMatchesTables(t *testing.T, run uuid.UUID) {
 		var changes []Change
 		require.NoError(t, json.Unmarshal(raw, &changes))
 		for _, c := range changes {
-			mask := legMask(c.From, c.To)
-			require.NotEmpty(t, c.Berths)
-			if c.Kind == Held {
+			before, mask := seen[c.BookingID], legMask(c.From, c.To)
+			require.Contains(t, legal[before.Kind], c.Kind, "revision %d: %s became %s", revision, before.Kind, c.Kind)
+			seen[c.BookingID] = c
+			switch {
+			case c.Kind == Held || before.Kind == Waitlisted && c.Kind == Booked:
+				require.Len(t, c.Berths, party[c.BookingID])
 				for _, b := range c.Berths {
 					require.Zero(t, taken[b]&mask, "revision %d sells %s twice", revision, b)
 					taken[b] |= mask
 				}
-				live[c.BookingID] = c
+			case before.Kind == Held || before.Kind == Booked:
+				require.Equal(t, before.Berths, c.Berths)
+				if c.Kind != Booked {
+					for _, b := range c.Berths {
+						taken[b] &^= mask
+					}
+				}
+			default:
+				require.Empty(t, c.Berths)
+			}
+		}
+		for id, c := range seen {
+			if c.Kind != Waitlisted {
 				continue
 			}
-			require.Contains(t, live, c.BookingID, "revision %d ends a booking that is not live", revision)
-			require.Equal(t, live[c.BookingID].Berths, c.Berths)
-			require.Equal(t, Held, live[c.BookingID].Kind, "revision %d changes a ticket that was paid for", revision)
-			if c.Kind == Booked {
-				live[c.BookingID] = c // keeps its berths
-				continue
+			free := 0
+			for _, b := range berths {
+				if taken[b]&legMask(c.From, c.To) == 0 {
+					free++
+				}
 			}
-			for _, b := range c.Berths {
-				taken[b] &^= mask
-			}
-			delete(live, c.BookingID)
+			require.Less(t, free, party[id], "revision %d leaves WL %d waiting beside free berths", revision, c.WaitlistNumber)
 		}
 	}
 	require.NoError(t, rows.Err())
+	replayed := map[uuid.UUID]Status{}
+	for id, c := range seen {
+		replayed[id] = c.Kind
+	}
+	require.Equal(t, final, replayed)
 
 	var revision int64
 	require.NoError(t, db.QueryRow(ctx, `SELECT revision FROM runs WHERE id = $1`, run).Scan(&revision))

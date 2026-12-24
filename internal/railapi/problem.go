@@ -52,6 +52,10 @@ var known = []struct {
 	{booking.ErrAlreadyBooked, http.StatusConflict, "already_booked", "You already have a booking on this run."},
 	{booking.ErrKeyReused, http.StatusUnprocessableEntity, "idempotency_key_reused", "This key was used for a different request."},
 	{booking.ErrNoBerths, http.StatusConflict, "no_berths", "No berths are left for this journey."},
+	{booking.ErrWaitlistFull, http.StatusConflict, "waitlist_full", "The waitlist is full."},
+	{booking.ErrBerthsFree, http.StatusConflict, "berths_available", "Berths have just come free for your party. Book them instead."},
+	{booking.ErrBookingChanged, http.StatusConflict, "booking_changed", "This booking has just changed, so nothing was cancelled. Look at it again."},
+	{booking.ErrCharted, http.StatusConflict, "chart_prepared", "The chart is prepared, so this ticket cannot be cancelled any more."},
 	{booking.ErrAgentWindow, http.StatusForbidden, "agent_window", "Agents can book 30 minutes after opening."},
 	{booking.ErrTooManyHolds, http.StatusTooManyRequests, "hold_limit", "Too many unpaid holds from your network. Try again later."},
 	{booking.ErrTerms, http.StatusUnprocessableEntity, "consent_required", "Accept the current refund terms first."},
@@ -74,7 +78,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		p = errBookingPaused
 	case errors.Is(err, cashier.ErrUnavailable):
 		slog.WarnContext(r.Context(), "payment provider unavailable", "error", err)
-		p = newProblem(http.StatusServiceUnavailable, "payment_unavailable", "The payment provider is not answering. Your berths are still held. Try again.")
+		p = newProblem(http.StatusServiceUnavailable, "payment_unavailable", "The payment provider is not answering. What you hold is still yours. Try again.")
 	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
 		return // the client went away
 	default:

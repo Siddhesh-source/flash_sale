@@ -400,6 +400,49 @@ func TestPayAndGetATicketWithoutRedis(t *testing.T) {
 	}
 }
 
+func TestWaitlistThroughTheAPI(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	_, err := a.db.Exec(t.Context(), `DELETE FROM berths WHERE run_id = $1 AND number > 1`, run)
+	require.NoError(t, err)
+	first, second := a.admittedGuest(run), a.admittedGuest(run)
+	ask := func(g guest) reply {
+		return a.call("POST", "/api/runs/"+run+"/waitlist", g.token, map[string]any{
+			"from": 0, "to": 3, "passengers": []map[string]any{{"name": "Ravi Secret", "age": 40, "gender": "M"}},
+		}, "Idempotency-Key", "w")
+	}
+	paid := func(b reply, g guest) reply {
+		_, r := a.payFor(b, g)
+		return a.call("POST", "/api/bookings/"+b.str("id")+"/payment/check", g.token, r)
+	}
+	assertProblem(t, ask(second), http.StatusConflict, "berths_available")
+	ticket := paid(a.book(run, first, "k"), first)
+	require.Equal(t, "booked", ticket.str("status"), ticket.body)
+	assertProblem(t, a.book(run, second, "k"), http.StatusConflict, "no_berths")
+	offer := ask(second)
+	require.Equal(t, http.StatusCreated, offer.status, offer.body)
+	assert.Equal(t, "wl_offered", offer.str("status"))
+	waiting := paid(offer, second)
+	assert.Equal(t, "waitlisted", waiting.str("status"), waiting.body)
+	assert.EqualValues(t, 1, waiting.json["wl_number"])
+
+	quoteAt := func(b reply) string { return "/api/bookings/" + b.str("id") + "/cancellation-quote" }
+	cancelAt := func(b reply) string { return "/api/bookings/" + b.str("id") + "/cancel" }
+	old := a.call("GET", quoteAt(waiting), second.token, nil)
+	assert.EqualValues(t, 60_00, old.json["deduction_paise"])
+	assertProblem(t, a.call("GET", quoteAt(waiting), first.token, nil), http.StatusNotFound, "not_found")
+	assertProblem(t, a.call("POST", cancelAt(waiting), first.token, old.json), http.StatusNotFound, "not_found")
+	assertProblem(t, a.call("POST", cancelAt(waiting), second.token, map[string]any{}), http.StatusConflict, "booking_changed")
+
+	quote := a.call("GET", quoteAt(ticket), first.token, nil)
+	assert.Equal(t, "cancelled", a.call("POST", cancelAt(ticket), first.token, quote.json).str("status"))
+	assertProblem(t, a.call("POST", cancelAt(waiting), second.token, old.json), http.StatusConflict, "booking_changed")
+	promoted := a.call("GET", "/api/bookings/"+waiting.str("id"), second.token, nil)
+	assert.Equal(t, "booked", promoted.str("status"))
+	assert.Contains(t, a.call("GET", "/api/notifications", second.token, nil).body, `"promoted"`)
+	assert.JSONEq(t, `{"notifications": []}`, a.call("GET", "/api/notifications", first.token, nil).body)
+}
+
 func TestWebhookIsSavedOnlyWhenSigned(t *testing.T) {
 	a := newApp(t)
 	event := "evt_" + uuid.NewString()

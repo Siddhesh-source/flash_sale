@@ -106,9 +106,9 @@ func (s *Store) createRun(ctx context.Context, tx pgx.Tx, r NewRun) (uuid.UUID, 
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO runs (id, train_id, origin_date, class, leg_count, opens_at, closes_at, chart_at, provider)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			id, DemoTrain, r.OriginDate, string(r.Class), len(demoRoute)-1, r.OpensAt, closesAt, r.ChartAt, r.Provider); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO runs (id, train_id, origin_date, class, leg_count, opens_at, closes_at, chart_at, provider, waitlist_limit)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			id, DemoTrain, r.OriginDate, string(r.Class), len(demoRoute)-1, r.OpensAt, closesAt, r.ChartAt, r.Provider, r.Coaches*s.rules.WaitlistPerCoach); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

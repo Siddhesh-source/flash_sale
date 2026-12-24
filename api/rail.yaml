@@ -250,6 +250,27 @@ paths:
         '422': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
         '503': {$ref: '#/components/responses/Problem'}
+  /api/runs/{id}/waitlist:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Keep a waitlist place for a party that does not fit; it must then be paid for
+      security: [{passenger: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 200}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [from, to, passengers], properties: {from: {type: integer}, to: {type: integer}, passengers: {type: array, minItems: 1, maxItems: 4, items: {$ref: '#/components/schemas/Passenger'}}}}}}
+      responses:
+        '200': {description: This key was used before; here is that booking, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '201': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
   /api/bookings:
     get:
       summary: Your bookings, newest first
@@ -277,6 +298,40 @@ paths:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}/cancellation-quote:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: What cancelling a paid booking would return now
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Quote'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}/cancel:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    post:
+      summary: Cancel on the quoted terms; refused if they have changed
+      security: [{passenger: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Quote'}}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/notifications:
+    get:
+      summary: News about your bookings, newest first
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/pnr/{pnr}:
     parameters: [{name: pnr, in: path, required: true, schema: {type: string}}]
@@ -310,7 +365,8 @@ components:
           enum: [unauthorized, forbidden, not_found, invalid_request, rate_limited, internal, not_ready,
                  bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
                  agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused,
-                 consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature]
+                 consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature,
+                 waitlist_full, berths_available, chart_prepared]
     Account:
       type: object
       properties:
@@ -344,6 +400,9 @@ components:
       properties:
         free_berths: {type: integer}
         fare_paise: {type: integer, description: For one passenger}
+        waitlist_ahead: {type: integer, description: 'Parties waiting now, for any journey'}
+        waitlist_places: {type: integer}
+        waitlist_deduction_paise: {type: integer, description: 'Kept per passenger if a waitlisted ticket is cancelled or not confirmed'}
     Snapshot:
       type: object
       properties:
@@ -390,12 +449,20 @@ components:
         run_id: {type: string, format: uuid}
         from: {type: integer}
         to: {type: integer}
-        status: {type: string, enum: [held, booked, released, expired]}
+        status: {type: string, enum: [held, wl_offered, waitlisted, booked, released, expired, cancelled, chart_cancelled]}
         berths: {type: array, items: {type: string}}
         fare_paise: {type: integer}
         pay_by: {type: string, format: date-time}
         pnr: {type: string}
+        wl_number: {type: integer, description: Given when a waitlist place is paid for}
         payment: {$ref: '#/components/schemas/Payment'}
+    Quote:
+      type: object
+      required: [status, refund_paise, deduction_paise]
+      properties:
+        status: {type: string, enum: [booked, waitlisted]}
+        refund_paise: {type: integer}
+        deduction_paise: {type: integer}
     Payment:
       type: object
       description: Present when one booking or the list is read

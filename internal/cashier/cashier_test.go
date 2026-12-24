@@ -107,12 +107,14 @@ func newShop(t *testing.T, change ...func(*fakepay.Config)) shop {
 	return s
 }
 
-func (s shop) hold() booking.Booking {
+func (s shop) hold() booking.Booking { s.t.Helper(); return s.ask(false) }
+
+func (s shop) ask(waitlist bool) booking.Booking {
 	s.t.Helper()
 	user := uuid.New()
 	_, err := db.Exec(s.t.Context(), `INSERT INTO users (id, display_name, recovery_hash) VALUES ($1, 'Test', $2)`, user, user[:])
 	require.NoError(s.t, err)
-	b, err := s.store.Hold(s.t.Context(), booking.HoldRequest{RunID: s.run, UserID: user, From: 0, To: 6, IdempotencyKey: "k",
+	b, err := s.store.Hold(s.t.Context(), booking.HoldRequest{RunID: s.run, UserID: user, From: 0, To: 6, IdempotencyKey: "k", Waitlist: waitlist,
 		Passengers: []booking.Passenger{{Name: "Test", Age: 30, Gender: "X"}}})
 	require.NoError(s.t, err)
 	return b
@@ -177,7 +179,9 @@ func (s shop) assertBalanced() {
 	assert.Equal(s.t, booking.Audit{}, a)
 
 	// The provider's ledger is the independent witness: it kept money only for
-	// tickets, exactly once each, and only the fare unless a person accepted it.
+	// tickets, exactly once each, and only the fare unless a person accepted it,
+	// plus 60 rupees from everyone who left the waitlist without a berth. Only
+	// bookings that once had a berth have a PNR.
 	payments, refunds := s.provider.Ledger()
 	kept := map[string]int64{}
 	for _, p := range payments {
@@ -194,7 +198,9 @@ func (s shop) assertBalanced() {
 			kept[orderOf[r.PaymentID]] -= r.Amount
 		}
 	}
-	rows, err := db.Query(s.t.Context(), `SELECT o.provider_order_id, CASE k.status WHEN 'booked' THEN k.fare_paise ELSE 0 END
+	rows, err := db.Query(s.t.Context(), `SELECT o.provider_order_id, CASE
+			WHEN k.pnr IS NOT NULL OR k.status = 'waitlisted' THEN k.fare_paise
+			WHEN k.wl_number IS NOT NULL THEN 6000 * k.party_size ELSE 0 END
 		FROM payment_orders o JOIN bookings k ON k.id = o.booking_id`)
 	require.NoError(s.t, err)
 	var order string
@@ -348,6 +354,52 @@ func TestRefundsGoOutOnce(t *testing.T) {
 			s.assertBalanced()
 		})
 	}
+}
+
+// The charge for leaving the waitlist must match the provider's ledger, also
+// when refunds fail and replies are lost.
+func TestWaitlistRefundsMatchTheLedger(t *testing.T) {
+	s := newShop(t)
+	_, err := db.Exec(t.Context(), `DELETE FROM berths WHERE run_id = $1 AND number > 1`, s.run)
+	require.NoError(t, err)
+	cancel := func(b booking.Booking) {
+		q, err := s.store.CancellationQuote(t.Context(), b.ID, b.UserID)
+		require.NoError(t, err)
+		_, err = s.store.Cancel(t.Context(), b.ID, b.UserID, q)
+		require.NoError(t, err)
+	}
+	ticket := s.hold()
+	s.pay(s.order(ticket))
+	s.workUntil(func() bool { return s.status(ticket) == booking.Booked })
+	var waiting []booking.Booking
+	for range 4 {
+		b := s.ask(true)
+		s.pay(s.order(b))
+		s.workUntil(func() bool { return s.status(b) == booking.Waitlisted })
+		waiting = append(waiting, b)
+	}
+	s.assertBalanced()
+
+	s.provider.SetFaults(fakepay.Faults{FailRefunds: 0.5, LoseReplies: 0.3, LoseWebhooks: 0.5})
+	cancel(waiting[0])
+	cancel(ticket)
+	assert.Equal(t, booking.Booked, s.status(waiting[1]))
+	_, err = db.Exec(t.Context(), `UPDATE runs SET opens_at = now() - interval '2 hours', closes_at = now() - interval '1 hour', chart_at = now()`)
+	require.NoError(t, err)
+	n, err := s.store.ChartDue(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	back := []booking.Booking{waiting[0], waiting[2], waiting[3]}
+	s.workUntil(func() bool {
+		for _, b := range back {
+			if s.money(b) != "refunded" {
+				return false
+			}
+		}
+		return true
+	})
+	s.provider.SetFaults(fakepay.Faults{})
+	s.assertBalanced()
 }
 
 func TestFailedRefundIsRetriedAndReported(t *testing.T) {

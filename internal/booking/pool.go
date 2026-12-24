@@ -80,6 +80,9 @@ func warm(ctx context.Context, conn *pgx.Conn) error {
 			if err := s.release(ctx, tx, runID, b.ID); err != nil {
 				return err
 			}
+			if _, err := promote(ctx, tx, lockedRun{id: runID}, &pgx.Batch{}); err != nil {
+				return err
+			}
 		}
 		// Run the commit-time checks as well.
 		if _, err := tx.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {

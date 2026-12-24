@@ -42,6 +42,9 @@ type Rules struct {
 	LastPayment time.Duration // no payment may start this close to pay_by
 	Tariffs     map[Class]Tariff
 
+	WaitlistPerCoach  int   // parties that may wait, for each coach
+	WaitlistDeduction int64 // kept per passenger when a waitlisted ticket is refunded
+
 	WatchOrders time.Duration // how long an order may still be paid late
 	ReviewLimit time.Duration // a review or refund open longer is overdue
 	RefundLimit time.Duration
@@ -61,6 +64,9 @@ func DefaultRules() Rules {
 		SettleGrace: 2 * time.Minute,
 		AgentDelay:  30 * time.Minute,
 		LastPayment: time.Minute,
+
+		WaitlistPerCoach:  10,
+		WaitlistDeduction: 60_00,
 
 		// Razorpay may authorise a payment up to three days late.
 		WatchOrders: 4 * 24 * time.Hour,
