@@ -583,3 +583,13 @@ Surprise: the same code measured 4.6 s on one machine and 0.1 s on another. One 
 Second surprise: without the queue nothing broke, but 88 bots and 2 people got berths.
 
 Diagram idea: twenty tills, all waiting for one receipt printer.
+
+### Field note: a million people, nothing stored
+
+Most of the load in a queue is people asking "is it my turn yet?". If everyone can work out their own place, nobody has to ask us.
+
+Numbers from a simulated draw, a million visitors with a tenth of them bots: without a limit bots win 10% of the first places. With 4 places per address they win 0% from 20 addresses, 0.4% from 1,000, 4% from 10,000 and 10% from 100,000. So the limit does not stop bots; it makes them buy addresses.
+
+The price: honest people who share an address win about a fifth as often as others.
+
+Diagram idea: a curve of addresses bought against places won.

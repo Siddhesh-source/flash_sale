@@ -570,3 +570,11 @@ Context: the load tests started with every push to a pull request that touched t
 Decision: start load tests by hand. CI runs once for a pull request and once on main, and a newer push cancels the older run.
 Why: hosted compute should answer a question, not repeat an answer.
 Consequences: a branch without a pull request gets no CI.
+
+## D-089: A draw instead of a stored queue
+Date: 2026-12-24 · Phase: 17 · Status: accepted
+Context: the queue in Redis keeps an entry per person and answers every poll.
+Options: (A) more Redis and more servers; (B) longer polling; (C) a signed ticket and a draw that everyone can work out.
+Decision: C.
+Why: the cost of waiting no longer grows with the crowd, and people can check that the draw was fair.
+Consequences: two tickets can share a place, which is harmless. People who share an address pay for the limit of 4. In the simulation, people behind addresses of 20 were 4.5% of the crowd and won about 1% of the first places.

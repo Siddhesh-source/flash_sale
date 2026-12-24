@@ -553,7 +553,8 @@ Every phase ends with green tests, updated docs and something to show in under t
 | 14 | Waitlist, cancellation, charting, notifications; old engine removed | A cancelled berth going to the next person waiting |
 | 15 | Live events, rush screen, operator controls, storefront polish | The rush, with faults, in real time |
 | 16 | Full proof suite and benchmarks | Evidence for every claim |
-| 17 | Security review, operations, deployment, README | A public link |
+| 17 | A crowd of a million: draw, public status, bot limits (§21) | One million simulated visitors, with the same proofs |
+| 18 | Security review, operations, deployment, README | A public link |
 
 The new engine was built beside the old one, which was removed in phase 14.
 
@@ -590,6 +591,36 @@ Three independent reviews on 2026-12-24: product and design (Claude), engineerin
 | Decision | Needed by | Default |
 |---|---|---|
 | Razorpay test keys and webhook secret, in `.env` only | End of phase 13 | Build and demo with `fakepay` |
-| Hosting for the API, Postgres and Redis | Phase 17 | Local demo plus recorded replay |
+| Hosting for the API, Postgres and Redis | Phase 18 | Local demo plus recorded replay |
 | Official confirmation of rows marked "confirm" | Phase 15 | "Demo rule" label |
 | Product name | Phase 15 | Repo name stays `flash-sale` |
+
+## 21. A crowd of a million
+
+**The problem.** In the rated load, about nine requests in ten were people asking for their place in the queue. A million people asking every 2.5 seconds would be 400,000 requests a second. At 100 turns a second they would also wait 2.8 hours for a train that is full within seconds.
+
+```mermaid
+flowchart LR
+  V[Visitors] -->|status, once a second per cache| C[CDN]
+  C --> S[Public status]
+  V -->|join, once| A[API]
+  A -->|signed ticket| V
+  V -->|only when it is their turn| A
+  A --> P[(Postgres: one lock per run)]
+```
+
+1. **Nothing is stored for people who wait.** Joining returns a signed ticket. The account is saved when a turn is used.
+2. **A draw that anyone can check.** The seed's fingerprint is published before joining starts, and the seed at opening. A place is worked out from the seed and the ticket.
+3. **One public status for everyone:** how far the line has moved, what is still free for each journey, and whether the waitlist is full. Browsers work out the rest.
+4. **People leave early.** When a journey is sold out and the waitlist is full, the page says so without a turn.
+5. **Bots need addresses.** Each address gets 4 places in the front lane; more go to the back lane, and nobody is refused. Paid bookings count towards the limit per address too.
+6. **Postgres still decides who gets a berth.** Nothing in §6 changes.
+
+| Target, at 1,000,000 simulated visitors, a tenth of them bots | |
+|---|---|
+| Berths sold twice, payments without a place | 0 |
+| Hold P99 | under 500 ms |
+| Requests to our server caused by waiting | the same at 10,000 and at 1,000,000 |
+| Berths won by bots on 20 addresses | 2% or less |
+
+**What this will not claim.** The visitors are simulated and arrive over some minutes, and the load tool stands in for the CDN. It is not a million open connections. Bots with as many addresses as people win as often as people do.
