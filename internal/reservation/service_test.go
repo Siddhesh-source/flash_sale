@@ -15,10 +15,9 @@ import (
 	"github.com/Siddhesh-source/flash-sale/internal/reconciliation"
 	"github.com/Siddhesh-source/flash-sale/internal/redis"
 	"github.com/Siddhesh-source/flash-sale/internal/store"
-	"github.com/Siddhesh-source/flash-sale/migrations"
+	"github.com/Siddhesh-source/flash-sale/internal/testdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 	redislib "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
@@ -33,12 +32,12 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	ctx := context.Background()
-	var err error
-	testDB, err = pgxpool.New(ctx, databaseURL)
+	databaseURL, drop, err := testdb.Create(ctx, databaseURL)
 	if err != nil {
 		panic(err)
 	}
-	if err := migrations.Up(ctx, stdlib.OpenDBFromPool(testDB)); err != nil {
+	testDB, err = pgxpool.New(ctx, databaseURL)
+	if err != nil {
 		panic(err)
 	}
 	client, err := redis.NewClient(redisURL)
@@ -49,6 +48,9 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	client.Close()
 	testDB.Close()
+	if err := drop(); err != nil {
+		panic(err)
+	}
 	os.Exit(code)
 }
 
