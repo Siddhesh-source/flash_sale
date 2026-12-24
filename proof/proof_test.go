@@ -89,7 +89,7 @@ func startContainers(t *testing.T) (string, string, func()) {
 		t.Fatal(err)
 	}
 	postgresContainer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{Image: "postgres:16-alpine", ExposedPorts: []string{"5432/tcp"}, Env: map[string]string{"POSTGRES_USER": "proof", "POSTGRES_PASSWORD": "proof", "POSTGRES_DB": "proof"}, WaitingFor: wait.ForLog("database system is ready to accept connections")},
+		ContainerRequest: testcontainers.ContainerRequest{Image: "postgres:18-alpine", ExposedPorts: []string{"5432/tcp"}, Env: map[string]string{"POSTGRES_USER": "proof", "POSTGRES_PASSWORD": "proof", "POSTGRES_DB": "proof"}, WaitingFor: wait.ForLog("database system is ready to accept connections")},
 		Started:          true,
 	})
 	if err != nil {

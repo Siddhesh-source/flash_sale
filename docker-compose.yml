@@ -8,7 +8,7 @@ services:
     command: redis-server --appendonly yes --appendfsync everysec --save 60 1
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_USER: user
       POSTGRES_PASSWORD: pass
@@ -16,7 +16,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres18_data:/var/lib/postgresql
 
   jaeger:
     image: jaegertracing/all-in-one:1.57
@@ -67,5 +67,5 @@ services:
 
 volumes:
   redis_data:
-  postgres_data:
+  postgres18_data:
   grafana_data:

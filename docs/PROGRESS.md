@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 8: Reliability add-ons** (done). Phases and prompts: `docs/OVERHAUL.md` §9 and `prompt.md`.
+Current phase: **Phase 12: Identity, waiting room and booking API** (next, not started). Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -14,7 +14,14 @@ Current phase: **Phase 8: Reliability add-ons** (done). Phases and prompts: `doc
 | 7 | Benchmarks | Done (2026-12-17) | Hosted three-run baselines and stampede plus a ten-minute mixed-traffic run; process telemetry and PNG charts are recorded in `docs/BENCHMARKS.md` |
 | 8 | Reliability add-ons | Done (2026-12-17) | Adaptive AIMD reserve shedding, hosted 2x overload comparison, and a measured no-sharding hot-key decision |
 | 9 | Fairness and abuse add-ons | Done (2026-12-17) | Signed waiting-room admission, PoW challenges, account/IP velocity limits, k6 fairness scenario, and hosted human/bot measurement |
-| 10 | Control room, deploy and polish | In progress | UI updates 1–3 are implemented; the storefront now has a city-first discovery surface, local editorial imagery and merch preview; GitHub Pages staging is configured; operator surface remains |
+| 10 | Control room, deploy and polish | Closed early (2026-12-24) | Storefront and admin shell shipped; stampede and chaos panels were not built and move to phase 15 |
+| 11 | Engine core: schema, run lock, allocation | Done (2026-12-24) | `internal/booking`, `cmd/rush`; Redis copy measured as unnecessary. Not yet run under `-race`, which needs CI |
+| 12 | Identity, waiting room, booking API, read-only grid | Not started | |
+| 13 | Payments and the passenger path | Not started | First full demo; needs test keys from the owner |
+| 14 | Waitlist, cancellation, charting, notifications | Not started | Old engine removed here |
+| 15 | Live events and the rush screen | Not started | |
+| 16 | Proof and benchmarks | Not started | Old benchmark numbers do not carry over |
+| 17 | Production readiness and release | Not started | Needs a hosting decision |
 
 ## Blog status
 
@@ -41,7 +48,13 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later:** hot-key sharding remains deferred until a dedicated single-key benchmark proves the Redis counter is the bottleneck.
 - **Later:** UI productization is planned as five quality gates and four implementation phases: flagship storefront, premium purchase experience, sandbox payment settlement, and operator control room. No UI implementation is included until the foundation is approved.
 
+- **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
+
 ## Log
+
+- **2026-12-24, phase 11:** Built `internal/booking`: hold, release and expire under one lock per run, best-fit berths, server-side fares, gap-free `run_events`, and an audit that ignores the `active` flag. The schema refuses eleven kinds of bad row through direct SQL. Tests cover contention, retries, exact deadlines, lock waits and event replay; two of them fail when the run lock is removed. Added `cmd/rush` and `make rush`. Moved Compose, benchmarks and proof containers to Postgres 18, and put a lock around migrations. Two surprises: cold connections planned queries while holding the lock (hold P99 837 ms cold, 8 to 13 ms warm), and PL/pgSQL ends an `IF` at the first `THEN`, even one inside a `CASE`.
+- **2026-12-24, rail scope finalised:** Three independent reviews raised 47 findings, with overlap. Version 2 of `docs/RAIL.md` moves all allocation into Postgres behind one lock per run, reduces Redis to a read-only copy, adds a comparison with the payment provider, and reorders the phases so each can be shown. Local PostgreSQL 18 probes guided the locking choice. The defect list is now R1 to R12. No application code changed.
+- **2026-12-24, rail scope (first version):** Wrote `docs/RAIL.md`, the production scope for a Tatkal booking engine with leg-based berths, Razorpay Test Mode, waitlist and charting. Probed the overlap constraint on local PostgreSQL 18. Code reading found nine defects (R1 to R9), including self-service admin access and payments lost on a crash. No application code changed.
 
 - **2026-12-17:** Drafted the Phase 10 visual foundation in `DESIGN.md`: one flagship event, IBM Plex typography, restrained light palette, 8px spacing tokens, responsive rules, state-first component guidance, and three realistic screen previews. The design review gate remains pending before UI implementation.
 - **2026-12-17:** Implemented the public Night Signals storefront and `/event/{id}` detail route with embedded assets, live sale hydration, before-start/open/paused/sold-out/ended/error states, mobile-first layout, and reduced-motion support. The waiting-room action remains a handoff for the next UI update.

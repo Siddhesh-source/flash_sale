@@ -151,7 +151,7 @@ Integration and chaos tests are behind build tags because they exercise the flow
 cmd/server/      entry point and wiring
 internal/        api, reservation, inventory, waitlist, queue (expiry), worker (reconciler),
                  recovery, redis (client + Lua scripts), ratelimit, websocket, events,
-                 store (Postgres state transitions),
+                 store (Postgres state transitions), booking (rail engine),
                  audit, metrics, telemetry, config, models
 migrations/      SQL schema (goose, embedded and applied on startup)
 chaos/           chaos tests (build tag: chaos)
@@ -162,6 +162,7 @@ docs/            plan, progress, decisions, blog drafts
 
 ## Documentation
 
+- [`docs/RAIL.md`](docs/RAIL.md): scope for the railway booking engine. The engine core is in `internal/booking`; it has no HTTP API yet. Try it with `make rush`
 - [`docs/OVERHAUL.md`](docs/OVERHAUL.md): audit, design, proof plan, benchmarks, phases
 - [`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md): where it stands and why
 - [`docs/BLOG.md`](docs/BLOG.md): the write-ups this project produces

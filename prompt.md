@@ -577,3 +577,148 @@ Done when
 - Every mutation has clear success, failure, permission and stale-state handling.
 - UI update 4 and UI update 5 pass the final design and accessibility review.
 ```
+
+---
+
+# Rail phases (11 to 17)
+
+These replace the UI productization track and product phases above. The scope is `docs/RAIL.md`; section numbers below refer to it. Run one phase per session. Paste the ground rules first, with these changes:
+
+- Read `docs/RAIL.md` too.
+- The invariant is: no two active allocations overlap on a berth, and every `HELD` or `BOOKED` booking has exactly one active berth per passenger.
+- Every transaction that changes a run locks the run first (§6.2). No network call happens while a lock is held.
+- Start each race or defect with a failing test. Tests must also check that work happened.
+- End with green checks, updated docs and a walkthrough of under two minutes.
+
+## Phase 11: Engine core
+
+```text
+Goal: Postgres sells a whole train correctly, alone, under contention.
+
+Do
+1. Move Compose, benchmarks and proof containers to Postgres 18, matching CI.
+2. Add migrations for §10 beside the old tables, with every rule in §6.3.
+3. Add run-locked store functions for hold, release and expire. Each raises the run's
+   revision and writes one run_events row. Add berth choice (§6.5) and server-side fares.
+4. Seed the fictional train, both classes and demo runs.
+5. Test each §6.3 rule with direct SQL. Test concurrent parties, repeated transitions and
+   the exact expiry boundary.
+6. Add a command-line rush that prints attempts, refusals and overlaps.
+7. Measure the engine at rated load. Add a read-only copy of free berths only if it misses
+   the target. Record why.
+
+Done when
+- Bad rows are refused by SQL alone, and concurrent runs show no deadlocks.
+- Replaying run_events gives the same state as the tables.
+- The old engine's tests still pass.
+```
+
+## Phase 12: Identity, waiting room and booking API
+
+```text
+Goal: a real person can hold and release berths; nobody can skip the line or act as
+someone else.
+
+Do
+1. Add guest accounts, recovery, operator sign-in and the simulated OTP (§14).
+2. Build the waiting room (§7). There is no booking path without admission.
+3. Add the run, queue, booking and PNR endpoints and error codes (§11). Update OpenAPI.
+4. Enforce opening, agent window and party size using the database clock.
+5. Let the API start and serve recovery routes without Redis (§13). Warm every database
+   connection before reporting ready (§6.4).
+6. Add a read-only grid and the hold screens. Update DESIGN.md before the first screen.
+7. Test R1, R2 and R6 to R10 against the new code.
+
+Done when
+- A lost reply followed by a retry returns the same booking.
+- Restarting or flushing Redis pauses new bookings only.
+- Joining early gives no measurable advantage in the queue test.
+```
+
+## Phase 13: Payments and the passenger path
+
+```text
+Goal: the first full demo. Captured money always becomes a ticket or a refund.
+
+Do
+1. Add the payment client and cmd/fakepay with its own ledger (§8.1). Refuse live keys.
+2. Add orders, consent, webhooks, the worker, the poller and one settle function (§8.2).
+3. Add refunds, reviews and the comparison with the provider (§8.3, §8.4).
+4. Build the payment and ticket screens and their §4.2 states.
+5. Test every event order, two orders at once, mismatches, both sides of the deadline and
+   every payment row in §13. Cover R3 to R5.
+6. Document sandbox setup and the manual checklist. Commit no secrets.
+
+Done when
+- After every fault test, our records match fakepay's ledger with nothing overdue.
+- A person can book, pay and see a ticket. The Razorpay checklist has passed, or is
+  recorded as not yet run.
+```
+
+## Phase 14: Waitlist, cancellation and charting
+
+```text
+Goal: freed berths go to the right person and every run closes cleanly.
+
+Do
+1. Add offers with reserved places, paid entries and promotion in the freeing transaction (§9).
+2. Add cancellation quotes and refund rules. Test promotion racing cancel.
+3. Add charting as one transaction. Crash it in a test and rerun it.
+4. Add notifications and the remaining §4.2 screens.
+5. Remove the old engine, its tables and its storefront.
+
+Done when
+- After every transaction, no waitlisted booking fits in the free berths.
+- After charting, no booking is HELD, WL_OFFERED or WAITLISTED.
+- No passenger is cancelled on terms they did not see.
+```
+
+## Phase 15: Live events and the rush
+
+```text
+Goal: a stranger understands the guarantee within thirty seconds.
+
+Do
+1. Add snapshots and resumable live events (§12.1).
+2. Add visitor and rush runs (§12.2), then the rush screen, faults and the double-sell
+   button (§12.3).
+3. Record a real run and play it back on the static site, clearly labelled.
+4. Meet the quality bar in §12.4. Run /design-review.
+
+Done when
+- After a disconnect, the grid matches the database, including a lost final event.
+- Faults and resets never touch a visitor run.
+- The comprehension test passes, or its result is recorded.
+```
+
+## Phase 16: Proof and benchmarks
+
+```text
+Goal: evidence for every claim.
+
+Do
+1. Complete the §16 suite in make verify. Missing services fail it.
+2. Remove each guard in an isolated test and confirm the test goes red.
+3. Run the phase 16 benchmarks. Record commands, hardware and raw results.
+4. Retune or remove load shedding on the evidence.
+
+Done when
+- docs/BENCHMARKS.md separates old and new engines, and each §15 target is marked met or not.
+```
+
+## Phase 17: Production readiness and release
+
+```text
+Goal: a deployed system someone else could operate.
+
+Do
+1. Finish §14 and §15: headers, erasure, alerts, runbooks, separate migrations (R12).
+2. Build the image and deploy to the host the owner chose.
+3. Rehearse a rolling deploy, a secret rotation and the §15 restore.
+4. Run /cso and fix what it confirms.
+5. Rewrite the README and write a three-minute demo script.
+
+Done when
+- The public link completes a sandbox payment and issues a ticket.
+- Every README claim links to a test or a benchmark.
+```

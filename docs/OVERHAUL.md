@@ -2,7 +2,9 @@
 
 > **One-line pitch, once done:** a Go flash-sale engine that never oversells, proven by a linearizability checker running against real Redis and Postgres under fault injection, and measured at *N* reservations/s with a *M* ms P99 during a 50,000-user stampede.
 
-This document is the single source of truth for **what** we build and **why**. `prompt.md` says **how** to build it, phase by phase. `docs/BLOG.md` and `docs/CONTENT.md` turn the work into five posts.
+> **Scope change, 2026-12-24:** the project is moving to a Tatkal railway booking engine with leg-based berths and sandbox payments. [`docs/RAIL.md`](RAIL.md) is the source of truth for phases 11 to 17 and replaces §3.1 to §3.4, §3.6, §5, §7, §9 and the Stripe line in §10 below. For the rail engine, the invariant is "no overlapping active allocation on a berth" instead of `sold + held <= total_stock`, and Redis no longer reserves anything.
+
+This document records **what** we built in phases 1 to 10 and **why**. `prompt.md` says **how** to build it, phase by phase. `docs/BLOG.md` and `docs/CONTENT.md` turn the work into five posts.
 
 **Contents**
 1. [The story this project tells](#1-the-story-this-project-tells)
@@ -355,7 +357,7 @@ These are the guardrails behind every phase in `prompt.md`.
 | Multi-region stock with borrowing | Great topic, but it doubles the system. Revisit only after phase 10. |
 | Custom WAL-backed store in place of Redis | Same reason; Redis Lua already makes the point. |
 | Kafka, Debezium or other microservices | The outbox and in-process relay tell the same story with a fraction of the moving parts. |
-| Real Stripe integration | Needs an external account; the simulator tests *more* edge cases (duplicates, reordering) deterministically. |
+| Real Stripe integration (superseded: the owner approved Razorpay Test Mode on 2026-12-24, see `docs/RAIL.md` §8) | Needs an external account; the simulator tests *more* edge cases (duplicates, reordering) deterministically. |
 | Kubernetes and Helm | Docker Compose plus one free deploy is enough to show the deployment story. |
 | Multi-tenancy, analytics, SDKs, gRPC | Features that widen the project without deepening the story. |
 | React frontend | The UI is a window onto the backend, not a product. |

@@ -1,17 +1,19 @@
 # flash-sale
 
-A Go flash-sale inventory engine whose one promise is: **it never oversells**, and we can prove it.
+A Go booking engine for a fictional Tatkal train. Its promise: **no berth is sold twice on the same stretch of track, and no captured payment is lost**, and we can prove it. It grew out of a flash-sale engine, which stays in the repo until the rail engine replaces it.
 
 ## Before any task
-Read `docs/OVERHAUL.md` (what and why), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
+Read `docs/RAIL.md` (scope, and the source of truth for phases 11 to 17), `docs/OVERHAUL.md` (background and the old engine), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
 
 ## Rules
 - **Correctness first,** then proof, then speed, then features.
-- **One state machine** (`docs/OVERHAUL.md` §3.1). Every transition is atomic and idempotent. Postgres enforces `sold + held <= total_stock`; Redis is only a fast gate.
+- **One state machine** (`docs/RAIL.md` §5). Every transition is atomic and idempotent, and locks its run first (§6.2). No network call happens while a lock is held.
+- **Postgres decides who gets a berth.** Its constraints refuse overlapping active allocations and tickets without a berth (§6.3). Redis never reserves anything.
+- **Old engine** (`internal/store`, `internal/reservation` and related packages): keep it passing, but add nothing to it.
 - **Simple, explainable Go:** standard library first; no ORM, no DI framework, no generic repository layer, no `utils` package; an interface only when two real implementations exist; packages named after domain concepts.
 - **No claim without evidence.** Numbers come only from `docs/BENCHMARKS.md`. Never invent results.
 - **Never commit red:** `go build ./... && go vet ./... && go test -race ./...` (and `make verify` once it exists) must pass.
-- **Stay in scope:** work only on the current phase; park other ideas under "Later" in `docs/PROGRESS.md`. Anything in `docs/OVERHAUL.md` §10 ("Not doing") needs the owner's go-ahead.
+- **Stay in scope:** work only on the current phase; park other ideas under "Later" in `docs/PROGRESS.md`. Anything listed as out of scope in `docs/RAIL.md` §2 or `docs/OVERHAUL.md` §10 needs the owner's go-ahead.
 
 ## After every task
 1. Update `docs/PROGRESS.md`.

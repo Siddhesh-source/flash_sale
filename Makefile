@@ -7,7 +7,7 @@ PKG      := ./...
 -include .env
 export
 
-.PHONY: all build run test test-integration test-proof test-chaos test-cover benchmark stampede sustained charts lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
+.PHONY: all build run rush test test-integration test-proof test-chaos test-cover benchmark stampede sustained charts lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
 
 all: tidy build
 
@@ -19,6 +19,10 @@ build:
 ## run: run the server from the repo root (requires infra to be up)
 run:
 	$(GO) run $(CMD)
+
+## rush: send 1,000 simulated clients at a new train and check that no berth is sold twice
+rush:
+	$(GO) run ./cmd/rush -clients 1000 -over 10s
 
 ## test: run unit tests with the race detector
 test:
