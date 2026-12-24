@@ -20,6 +20,7 @@ import (
 var (
 	ErrNotFound      = errors.New("not found")
 	ErrInvalid       = errors.New("invalid booking request")
+	ErrNoAccount     = errors.New("the account does not exist")
 	ErrNotOpen       = errors.New("booking is not open for this run")
 	ErrAlreadyBooked = errors.New("user already has an active booking on this run")
 	ErrKeyReused     = errors.New("idempotency key was used for a different request")

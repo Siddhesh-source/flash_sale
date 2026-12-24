@@ -95,6 +95,9 @@ func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byt
 			booking = *now.first
 			return nil, nil
 		}
+		if !now.account {
+			return nil, ErrNoAccount
+		}
 		if !run.open() || req.Simulated != (run.kind == Rush) {
 			return nil, ErrNotOpen
 		}
@@ -152,6 +155,7 @@ type holdState struct {
 	first     *Booking // an earlier booking with the same key, if any
 	firstHash []byte
 	active    bool // the user already has a live booking on this run
+	account   bool // the user exists
 	agent     bool
 	unpaid    int // holds this client has now
 	expired   int // holds this client let expire recently
@@ -176,12 +180,15 @@ func (s *Store) readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req H
 	reads.Queue(`SELECT
 		EXISTS (SELECT 1 FROM bookings WHERE run_id = $1 AND user_id = $2
 			AND status IN ('held', 'wl_offered', 'waitlisted', 'booked')),
+		EXISTS (SELECT 1 FROM users WHERE id = $2),
 		EXISTS (SELECT 1 FROM users WHERE id = $2 AND account_type = 'agent'),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status IN ('held', 'wl_offered')),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'expired'
 			AND hold_expires_at > $4),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted'))`, run.id, req.UserID, req.Client, run.now.Add(-s.rules.ExpiredWindow)).
-		QueryRow(func(row pgx.Row) error { return row.Scan(&st.active, &st.agent, &st.unpaid, &st.expired, &st.waitlist) })
+		QueryRow(func(row pgx.Row) error {
+			return row.Scan(&st.active, &st.account, &st.agent, &st.unpaid, &st.expired, &st.waitlist)
+		})
 	reads.Queue(selectBerths, run.id).Query(func(rows pgx.Rows) error {
 		var err error
 		st.berths, err = collectBerths(rows)

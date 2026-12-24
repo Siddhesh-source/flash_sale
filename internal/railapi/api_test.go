@@ -543,3 +543,30 @@ func TestContractListsEveryRoute(t *testing.T) {
 	slices.Sort(got)
 	assert.Equal(t, got, want)
 }
+
+// New accounts do not wait for the disk. That must not spread to the bookings
+// that use the same connection next.
+func TestOnlyNewAccountsSkipTheDisk(t *testing.T) {
+	a := newApp(t)
+	cfg := a.db.Config()
+	cfg.MaxConns = 1
+	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = identity.NewUsers(db).Create(t.Context(), "Asha", "person")
+	require.NoError(t, err)
+	var wait string
+	require.NoError(t, db.QueryRow(t.Context(), `SHOW synchronous_commit`).Scan(&wait))
+	assert.Equal(t, "on", wait)
+}
+
+// A database crash can lose an account that was just opened. Its session is
+// still signed, so the answer must be to sign in again, not an error.
+func TestSessionOfALostAccount(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	g := a.admittedGuest(run)
+	_, err := a.db.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, g.id)
+	require.NoError(t, err)
+	assertProblem(t, a.book(run, g, "k"), http.StatusUnauthorized, "unauthorized")
+}

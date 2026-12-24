@@ -31,6 +31,12 @@ type Users struct{ db *pgxpool.Pool }
 func NewUsers(db *pgxpool.Pool) *Users { return &Users{db: db} }
 
 // Create makes a guest account. accountType is "person" or "agent".
+//
+// It does not wait until the account is on disk, because a crowd opening
+// accounts would then keep every connection busy waiting. Postgres writes its
+// log in order, so a booking that is on disk has its account there too. A
+// crash of the database can lose accounts from the last moment, never ones
+// that hold anything.
 func (u *Users) Create(ctx context.Context, displayName, accountType string) (User, error) {
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" || len(displayName) > 80 {
@@ -40,7 +46,9 @@ func (u *Users) Create(ctx context.Context, displayName, accountType string) (Us
 		return User{}, fmt.Errorf("%w: account type must be person or agent", ErrInvalid)
 	}
 	user := User{ID: uuid.New(), DisplayName: displayName, RecoveryCode: rand.Text()}
-	_, err := u.db.Exec(ctx, `INSERT INTO users (id, display_name, account_type, recovery_hash) VALUES ($1, $2, $3, $4)`,
+	_, err := u.db.Exec(ctx, `
+		WITH quick AS (SELECT set_config('synchronous_commit', 'off', true)) -- for this statement only
+		INSERT INTO users (id, display_name, account_type, recovery_hash) SELECT $1, $2, $3, $4 FROM quick`,
 		user.ID, displayName, accountType, hashCode(user.RecoveryCode))
 	if err != nil {
 		return User{}, fmt.Errorf("create user: %w", err)
