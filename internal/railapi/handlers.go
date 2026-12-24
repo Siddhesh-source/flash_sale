@@ -107,7 +107,7 @@ func (a *API) createRun(w http.ResponseWriter, r *http.Request) error {
 	}
 	opens := time.Now().Add(time.Duration(body.OpensInSeconds) * time.Second)
 	id, err := a.bookings.CreateRun(r.Context(), booking.NewRun{
-		OriginDate: opens.Add(32 * time.Hour).In(booking.IST), Class: body.Class, Coaches: body.Coaches,
+		OriginDate: opens.Add(32 * time.Hour).In(booking.IST), Class: body.Class, Provider: a.cfg.RunProvider, Coaches: body.Coaches,
 		OpensAt: opens, ChartAt: opens.Add(24 * time.Hour),
 	})
 	if err != nil {
@@ -293,6 +293,7 @@ type bookingResponse struct {
 	FarePaise int64          `json:"fare_paise"`
 	PayBy     time.Time      `json:"pay_by"`
 	PNR       string         `json:"pnr,omitempty"`
+	Payment   *booking.Money `json:"payment,omitempty"` // only when one booking or the list is read
 }
 
 func present(b booking.Booking) bookingResponse {
@@ -302,6 +303,17 @@ func present(b booking.Booking) bookingResponse {
 	}
 	return bookingResponse{ID: b.ID, RunID: b.RunID, From: b.From, To: b.To, Status: b.Status,
 		Berths: berths, FarePaise: b.FarePaise, PayBy: b.PayBy, PNR: b.PNR}
+}
+
+// writeBooking answers with a booking and the state of its payment.
+func (a *API) writeBooking(w http.ResponseWriter, r *http.Request, b booking.Booking) error {
+	money, err := a.bookings.MoneyFor(r.Context(), b.ID)
+	if err != nil {
+		return err
+	}
+	out, m := present(b), money[b.ID]
+	out.Payment = &m
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) hold(w http.ResponseWriter, r *http.Request) error {
@@ -357,9 +369,19 @@ func (a *API) listBookings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	ids := make([]uuid.UUID, len(list))
+	for i, b := range list {
+		ids[i] = b.ID
+	}
+	money, err := a.bookings.MoneyFor(r.Context(), ids...)
+	if err != nil {
+		return err
+	}
 	out := make([]bookingResponse, len(list))
 	for i, b := range list {
 		out[i] = present(b)
+		m := money[b.ID]
+		out[i].Payment = &m
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{"bookings": out})
 }
@@ -373,7 +395,7 @@ func (a *API) getBooking(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, present(b))
+	return a.writeBooking(w, r, b)
 }
 
 func (a *API) release(w http.ResponseWriter, r *http.Request) error {
@@ -393,5 +415,5 @@ func (a *API) byPNR(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, present(b))
+	return a.writeBooking(w, r, b)
 }

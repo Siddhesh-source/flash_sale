@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/identity"
 	"github.com/Siddhesh-source/flash-sale/internal/railapi"
 	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
@@ -46,7 +47,7 @@ func run() error {
 	}
 	defer db.Close()
 	store := booking.New(db, booking.DefaultRules())
-	if err := store.EnsureDemoRuns(ctx); err != nil {
+	if err := store.EnsureDemoRuns(ctx, cfg.demoProvider); err != nil {
 		return err
 	}
 
@@ -67,9 +68,26 @@ func run() error {
 		_, err := store.ExpireDue(ctx)
 		return err
 	})
-	go every(ctx, time.Minute, "keep demo runs open", store.EnsureDemoRuns)
+	go every(ctx, time.Minute, "keep demo runs open", func(ctx context.Context) error {
+		return store.EnsureDemoRuns(ctx, cfg.demoProvider)
+	})
 
-	api := railapi.New(store, identity.NewUsers(db), waitingroom.New(rdb, cfg.admissionRate, 5*time.Minute), db.Ping, cfg.api)
+	cash := cashier.New(store, cfg.providers...)
+	compare := func(window time.Duration) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := cash.Compare(ctx, window)
+			return err
+		}
+	}
+	// Recent payments often; everything that could still be paid late, rarely.
+	go every(ctx, 5*time.Minute, "compare recent payments", compare(2*time.Hour))
+	go every(ctx, 6*time.Hour, "compare all payments", compare(booking.DefaultRules().WatchOrders))
+	worked := make(chan struct{})
+	go func() { defer close(worked); cash.Run(ctx) }()
+	defer func() { <-worked }()
+
+	api := railapi.New(store, identity.NewUsers(db), waitingroom.New(rdb, cfg.admissionRate, 5*time.Minute), db.Ping,
+		cash, cfg.providers, cfg.api)
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.Handler())
 	return serve(ctx,

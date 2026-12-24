@@ -7,7 +7,7 @@ PKG      := ./...
 -include .env
 export
 
-.PHONY: all build run run-rail rush test test-integration test-proof test-chaos test-cover benchmark stampede sustained charts lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
+.PHONY: all build run run-rail run-fakepay rush test test-integration test-proof test-chaos test-cover benchmark stampede sustained charts lint fmt vet verify fuzz tidy infra-up infra-down infra-logs load-test redis-cli psql clean help
 
 all: tidy build
 
@@ -20,9 +20,13 @@ build:
 run:
 	$(GO) run $(CMD)
 
-## run-rail: run the rail booking server (needs DATABASE_URL and SESSION_SECRET)
+## run-rail: run the rail booking server (see docs/PAYMENTS.md for its settings)
 run-rail:
 	$(GO) run ./cmd/api
+
+## run-fakepay: run the pretend payment provider
+run-fakepay:
+	$(GO) run ./cmd/fakepay
 
 ## rush: send 1,000 simulated clients at a new train and check that no berth is sold twice
 rush:

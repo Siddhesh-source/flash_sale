@@ -66,11 +66,14 @@ This is a separate server for the new engine. It sells berths on a fictional tra
 make infra-up
 export DATABASE_URL='postgres://user:pass@localhost:5432/flashsale?sslmode=disable'
 export SESSION_SECRET=$(openssl rand -hex 32)
+export FAKEPAY_URL=http://127.0.0.1:8091 DEMO_PROVIDER=fakepay
+export FAKEPAY_KEY_SECRET=$(openssl rand -hex 16) FAKEPAY_WEBHOOK_SECRET=$(openssl rand -hex 16)
+make run-fakepay &       # a pretend payment provider
 make run-rail            # page and API on http://localhost:8080
 make rush                # 1,000 simulated clients; fails if a berth is sold twice
 ```
 
-Open the page, join the queue, enter the simulated code and hold a berth. The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.0.1:9091`, not on the public port.
+Open the page, join the queue, enter the simulated code, hold a berth and pay. No real money moves. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) shows how to make payments go wrong, and how to use Razorpay Test Mode. The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.0.1:9091`, not on the public port.
 
 ### Create, reserve and confirm with curl
 
@@ -176,7 +179,7 @@ docs/            plan, progress, decisions, blog drafts
 
 ## Documentation
 
-- [`docs/RAIL.md`](docs/RAIL.md): scope for the railway booking engine. It can hold and release berths; payments come next. See [Try the railway engine](#try-the-railway-engine)
+- [`docs/RAIL.md`](docs/RAIL.md): scope for the railway booking engine. It can hold berths, take a simulated payment and issue a ticket; the waitlist comes next. See [Try the railway engine](#try-the-railway-engine)
 - [`docs/OVERHAUL.md`](docs/OVERHAUL.md): audit, design, proof plan, benchmarks, phases
 - [`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md): where it stands and why
 - [`docs/BLOG.md`](docs/BLOG.md): the write-ups this project produces

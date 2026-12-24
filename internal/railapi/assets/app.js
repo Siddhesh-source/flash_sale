@@ -158,7 +158,32 @@ const release = (id) => act(async () => {
   await call(`/api/bookings/${id}/release`, { method: "POST" });
 });
 
+const loadScript = (src) => new Promise((done, failed) => {
+  if (document.querySelector(`script[src="${src}"]`)) return done();
+  const el = h("script", { src, onload: done, onerror: () => { el.remove(); failed(new Problem("payment_unavailable", "The payment window did not load. Your berths are still held. Try again.")); } });
+  document.head.append(el);
+});
+
+// Checkout's answer only starts a check on the server. If it never gets there,
+// the server finds the payment by itself.
+const pay = (id) => act(async () => {
+  const c = await call(`/api/bookings/${id}/payment`, { method: "POST", body: { terms_version: TERMS } });
+  await loadScript(c.script);
+  const checkout = new window.Razorpay({
+    key: c.key_id, order_id: c.order_id, amount: c.amount_paise, currency: c.currency, name: "Demo Express",
+    description: "Fictional train ticket",
+    handler: ({ razorpay_payment_id, razorpay_order_id, razorpay_signature }) => act(() =>
+      call(`/api/bookings/${id}/payment/check`, { method: "POST", body: { razorpay_payment_id, razorpay_order_id, razorpay_signature } })),
+    modal: { ondismiss: refresh },
+  });
+  checkout.on("payment.failed", refresh);
+  checkout.open();
+});
+
 // --- Where are we? ---
+
+const TERMS = "2026-12-24";
+const captured = (b) => ["refunding", "refund_delayed", "refunded", "review", "paid"].includes(b?.payment.state);
 
 async function readView() {
   if (account) {
@@ -168,13 +193,12 @@ async function readView() {
     if (live) return { name: live.status, booking: live };
     const last = mine[0];
     const place = await call(`/api/runs/${run.id}/queue`);
-    if (last?.status === "expired" && ["absent", "lapsed"].includes(place.state) && saved.get(`ended:${run.id}`) !== last.id) {
-      return { name: "expired", booking: last };
+    if ((last?.status === "expired" || captured(last)) && saved.get(`ended:${run.id}`) !== last.id && ["absent", "lapsed", "admitted"].includes(place.state)) {
+      return { name: captured(last) ? "late" : "expired", booking: last, place };
     }
-    if (last?.status === "expired" && place.state === "admitted" && saved.get(`ended:${run.id}`) !== last.id) {
-      return { name: "expired", booking: last, place };
-    }
-    if (place.state !== "absent") return { name: place.state, place };
+    const past = captured(last) ? last : null; // money still on its way back
+    if (place.state !== "absent") return { name: place.state, place, past };
+    if (past) return { name: Date.parse(run.closes_at) <= now() ? "closed" : "plan", past };
   }
   return { name: Date.parse(run.closes_at) <= now() ? "closed" : "plan" };
 }
@@ -191,7 +215,7 @@ async function refresh() {
   }
   if (turn !== reading || busy) return; // a newer read or an action took over
   view = next;
-  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.place?.verified, view.message, notice, saved.get(`code:${run.id}`, "")]);
+  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, tooLate(), view.place?.verified, view.message, notice, saved.get(`code:${run.id}`, "")]);
   if (id !== shown) {
     shown = id;
     drawPanel();
@@ -252,26 +276,31 @@ const screens = {
     journeyForm("Join again", joinQueue),
   ],
   held: () => [
-    "These berths are yours for now",
+    { processing: "Payment sent. We are confirming it.", failed: "That payment failed", review: "We are checking your payment" }[view.booking.payment.state]
+      ?? "These berths are yours for now",
     h("p", { className: "berths" }, view.booking.berths.join("  ")),
     h("p", {}, `${station(view.booking.from)} to ${station(view.booking.to)}, ${rupees(view.booking.fare_paise)}. Held until ${time(view.booking.pay_by)}.`),
-    h("p", { className: "clock", id: "clock" }),
-    h("p", { className: "quiet" }, "Payment is not built yet, so this hold will run out. Nothing is charged."),
-    main("Release berths", () => release(view.booking.id)),
+    ...payStep(),
   ],
   booked: () => [
     "Ticket confirmed",
     h("p", { className: "berths" }, view.booking.berths.join("  ")),
-    h("p", {}, `PNR ${view.booking.pnr}`),
+    h("p", {}, "PNR ", h("strong", { className: "pnr" }, view.booking.pnr)),
+    h("p", {}, `${station(view.booking.from)} to ${station(view.booking.to)}, leaving ${day(run.origin_date)}. Paid ${rupees(view.booking.fare_paise)}.`),
+    view.booking.payment.extra_refund ? h("p", {}, `You paid twice. ${refundWords(view.booking.payment.extra_refund)}`) : null,
+    h("p", { className: "quiet" }, "This is a fictional ticket. It is not valid for travel."),
   ],
   expired: () => [
     "Your hold ended",
-    h("p", {}, "The berths went back on sale. You were not charged."),
-    main("Start again", () => {
-      saved.set(`ended:${run.id}`, view.booking.id);
-      if (view.place) refresh();
-      else joinQueue();
-    }),
+    h("p", {}, view.booking.payment.state === "processing"
+      ? "The berths went back on sale. If your payment still arrives, all of it will be refunded."
+      : "The berths went back on sale. You were not charged."),
+    startAgain(),
+  ],
+  late: () => [
+    view.booking.payment.state === "review" ? "We are checking your payment" : "Your hold ended before payment arrived",
+    h("p", {}, refundWords(view.booking.payment)),
+    startAgain(),
   ],
   trouble: () => [
     "We are having trouble",
@@ -280,11 +309,51 @@ const screens = {
   ],
 };
 
+const startAgain = () => main("Start again", () => {
+  saved.set(`ended:${run.id}`, view.booking.id);
+  if (view.place.state === "admitted") refresh();
+  else joinQueue();
+});
+
+const refundWords = ({ state, amount_paise, reference }) => ({
+  refunding: `${rupees(amount_paise)} is being refunded.`,
+  refunded: `${rupees(amount_paise)} was refunded.`,
+  refund_delayed: `Your refund needs our attention. ${rupees(amount_paise)} is still owed to you.`,
+  review: `We received ${rupees(amount_paise)} and a person has to check it.`,
+})[state] + ` Reference ${reference}.`;
+
+const providerName = () => (run.provider === "razorpay" ? "Razorpay Test Mode" : "fakepay, a pretend provider");
+// No payment may start in the last minute, so a slow one still finds the hold.
+const tooLate = () => view.name === "held" && Date.parse(view.booking.pay_by) - now() < 60_000;
+
+let agreed = ""; // the booking whose terms were ticked on this page
+function payStep() {
+  const { id, payment } = view.booking;
+  if (payment.state === "processing") return [h("p", {}, "It is safe to close this page. Your ticket will be here when you come back.")];
+  if (payment.state === "review") return [h("p", {}, refundWords(payment))];
+  const giveUp = plain("Release berths", () => release(id));
+  const timer = h("p", { className: "clock", id: "clock" });
+  // The provider takes one payment per order, so this hold cannot be paid again.
+  if (captured(view.booking)) return [h("p", {}, refundWords(payment)), h("p", {}, "Release these berths to start again."), giveUp];
+  if (tooLate()) return [timer, h("p", {}, "It is too late to start a payment. The hold will run out."), giveUp];
+  const button = main(payment.state === "failed" ? "Try again" : `Pay ${rupees(view.booking.fare_paise)}`, () => pay(id), agreed !== id);
+  const tick = h("input", { type: "checkbox", checked: agreed === id, onchange: () => { agreed = tick.checked ? id : ""; button.disabled = !tick.checked; } });
+  return [
+    timer,
+    payment.state === "failed" ? h("p", {}, "No money was taken. Your berths are still held.") : null,
+    h("label", { className: "consent" }, tick, h("span", {}, "I understand that a confirmed Tatkal ticket has no refund.")),
+    button,
+    h("p", { className: "quiet" }, `You pay with ${providerName()}. No real money moves.`),
+    giveUp,
+  ];
+}
+
 function drawPanel() {
   const [headline, ...body] = screens[view.name]();
   const focused = panel.contains(document.activeElement);
   panel.replaceChildren(h("h1", {}, headline), ...body.flat().filter(Boolean));
   if (notice) panel.querySelector("h1").after(h("p", { className: "error", role: "alert" }, notice));
+  if (view.past) panel.append(h("p", { className: "quiet" }, `Your earlier booking: ${refundWords(view.past.payment)}`));
   if (focused) panel.focus({ preventScroll: true });
   announce(headline);
 }

@@ -57,7 +57,7 @@ func warm(ctx context.Context, conn *pgx.Conn) error {
 	s := &Store{rules: DefaultRules()}
 	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		runID, err := s.createRun(ctx, tx, NewRun{
-			OriginDate: time.Now(), Class: ThreeAC, Coaches: 1,
+			OriginDate: time.Now(), Class: ThreeAC, Provider: "fakepay", Coaches: 1,
 			OpensAt: time.Now().Add(-time.Hour), ChartAt: time.Now().Add(time.Hour),
 		})
 		if err != nil {

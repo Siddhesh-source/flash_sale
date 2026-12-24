@@ -68,7 +68,7 @@ func newStore(t *testing.T, change ...func(*Rules)) *Store {
 func newRun(t *testing.T, s *Store) uuid.UUID {
 	t.Helper()
 	id, err := s.CreateRun(t.Context(), NewRun{
-		OriginDate: time.Now(), Class: ThreeAC, Coaches: 1,
+		OriginDate: time.Now(), Class: ThreeAC, Provider: "fakepay", Coaches: 1,
 		OpensAt: time.Now().Add(-time.Hour), ChartAt: time.Now().Add(6 * time.Hour),
 	})
 	require.NoError(t, err)
@@ -146,6 +146,11 @@ func assertReplayMatchesTables(t *testing.T, run uuid.UUID) {
 			}
 			require.Contains(t, live, c.BookingID, "revision %d ends a booking that is not live", revision)
 			require.Equal(t, live[c.BookingID].Berths, c.Berths)
+			require.Equal(t, Held, live[c.BookingID].Kind, "revision %d changes a ticket that was paid for", revision)
+			if c.Kind == Booked {
+				live[c.BookingID] = c // keeps its berths
+				continue
+			}
 			for _, b := range c.Berths {
 				taken[b] &^= mask
 			}
@@ -501,7 +506,7 @@ func TestOneAddressCannotLockUpATrain(t *testing.T) {
 
 func TestPoolIsWarmAndLeavesNothingBehind(t *testing.T) {
 	s := newStore(t)
-	require.NoError(t, s.EnsureDemoRuns(t.Context())) // the demo train exists
+	require.NoError(t, s.EnsureDemoRuns(t.Context(), "fakepay")) // the demo train exists
 	pool, err := OpenPool(t.Context(), os.Getenv("TEST_DATABASE_URL"), 3)
 	require.NoError(t, err)
 	defer pool.Close()
@@ -591,5 +596,5 @@ func TestAuditSeesDamageWhenTheGuardsAreOff(t *testing.T) {
 	}
 	a, err := audit(t.Context(), tx, run)
 	require.NoError(t, err)
-	assert.Equal(t, Audit{DoubleSold: 1, WithoutBerths: 1}, a)
+	assert.Equal(t, Audit{DoubleSold: 1, WithoutBerths: 1, Unpaid: 1}, a)
 }

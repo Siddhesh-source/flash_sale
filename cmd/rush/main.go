@@ -132,7 +132,7 @@ func run(clients int, over time.Duration, coaches int, release float64, conns in
 func openRun(ctx context.Context, store *booking.Store, coaches int) (uuid.UUID, error) {
 	now := time.Now()
 	return store.CreateRun(ctx, booking.NewRun{
-		OriginDate: now, Class: booking.ThreeAC, Coaches: coaches,
+		OriginDate: now, Class: booking.ThreeAC, Provider: "fakepay", Coaches: coaches,
 		OpensAt: now.Add(-time.Minute), ChartAt: now.Add(time.Hour),
 	})
 }

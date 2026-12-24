@@ -3,10 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
 	"github.com/Siddhesh-source/flash-sale/internal/railapi"
+	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
 )
 
 type config struct {
@@ -15,6 +18,8 @@ type config struct {
 	databaseConns         int
 	admissionRate         float64
 	api                   railapi.Config
+	providers             []*razorpay.Client
+	demoProvider          string
 }
 
 // loadConfig refuses secrets that are missing, short or copied from an
@@ -59,6 +64,37 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if p := cfg.api.OperatorPassword; p != "" && (len(p) < 12 || strings.Contains(p, "change-me")) {
 		errs = append(errs, errors.New("OPERATOR_PASSWORD must be at least 12 characters, or unset to turn operator sign-in off"))
+	}
+	provider := func(c razorpay.Config) {
+		client, err := razorpay.New(c)
+		if err != nil {
+			errs = append(errs, err)
+			return
+		}
+		cfg.providers = append(cfg.providers, client)
+	}
+	if id := getenv("RAZORPAY_KEY_ID"); id != "" {
+		provider(razorpay.Config{
+			Name: "razorpay", URL: "https://api.razorpay.com", KeyID: id, KeySecret: getenv("RAZORPAY_KEY_SECRET"),
+			WebhookSecrets: []string{getenv("RAZORPAY_WEBHOOK_SECRET"), getenv("RAZORPAY_WEBHOOK_SECRET_PREVIOUS")},
+			CheckoutScript: "https://checkout.razorpay.com/v1/checkout.js",
+		})
+	}
+	if url := strings.TrimSuffix(getenv("FAKEPAY_URL"), "/"); url != "" {
+		key, hook := getenv("FAKEPAY_KEY_SECRET"), getenv("FAKEPAY_WEBHOOK_SECRET")
+		if len(key) < 16 || len(hook) < 16 || strings.Contains(key+hook, "change-me") {
+			errs = append(errs, errors.New("FAKEPAY_KEY_SECRET and FAKEPAY_WEBHOOK_SECRET must be at least 16 random characters"))
+		}
+		provider(razorpay.Config{
+			Name: "fakepay", URL: url, KeyID: fakepay.KeyID, KeySecret: key,
+			WebhookSecrets: []string{hook}, CheckoutScript: url + "/checkout.js",
+		})
+	}
+	// Visitors pay with Razorpay unless someone asks for the pretend provider.
+	cfg.demoProvider = text("DEMO_PROVIDER", "razorpay")
+	cfg.api.RunProvider = cfg.demoProvider
+	if !slices.ContainsFunc(cfg.providers, func(c *razorpay.Client) bool { return c.Name == cfg.demoProvider }) {
+		errs = append(errs, fmt.Errorf("DEMO_PROVIDER is %q, but that provider is not configured: set RAZORPAY_KEY_ID, or FAKEPAY_URL with DEMO_PROVIDER=fakepay", cfg.demoProvider))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return config{}, fmt.Errorf("configuration: %w", err)

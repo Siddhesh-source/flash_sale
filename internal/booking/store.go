@@ -100,8 +100,8 @@ func (s *Store) change(ctx context.Context, runID uuid.UUID, fn changeFunc) erro
 type changeFunc func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error)
 
 // changeIn locks the run and calls fn, which reads what it needs and queues its
-// writes. The writes and the run's next revision are then saved in the same
-// transaction. If fn returns no changes, nothing is written.
+// writes. The writes are then saved in the same transaction. If fn returns
+// changes, the run's next revision is saved with them.
 //
 // Statements travel in batches because everyone else on this run waits while
 // the lock is held, and each round trip would add to that wait.
@@ -124,16 +124,21 @@ func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, fn changeFunc) er
 
 	writes := &pgx.Batch{}
 	changes, err := fn(tx, run, writes)
-	if err != nil || len(changes) == 0 {
+	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(changes)
-	if err != nil {
-		return fmt.Errorf("encode changes: %w", err)
-	}
-	writes.Queue(`
+	if len(changes) > 0 {
+		payload, err := json.Marshal(changes)
+		if err != nil {
+			return fmt.Errorf("encode changes: %w", err)
+		}
+		writes.Queue(`
 			WITH r AS (UPDATE runs SET revision = revision + 1 WHERE id = $1 RETURNING id, revision)
 			INSERT INTO run_events (run_id, revision, changes) SELECT id, revision, $2 FROM r`, runID, payload)
+	}
+	if writes.Len() == 0 {
+		return nil
+	}
 	if err := tx.SendBatch(ctx, writes).Close(); err != nil {
 		return fmt.Errorf("save changes: %w", err)
 	}

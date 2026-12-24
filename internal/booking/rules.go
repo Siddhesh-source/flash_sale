@@ -39,7 +39,12 @@ type Rules struct {
 	PayWindow   time.Duration // hold start to pay_by, shown to the passenger
 	SettleGrace time.Duration // extra time for a slow payment confirmation
 	AgentDelay  time.Duration // agents may not book this long after opening
+	LastPayment time.Duration // no payment may start this close to pay_by
 	Tariffs     map[Class]Tariff
+
+	WatchOrders time.Duration // how long an order may still be paid late
+	ReviewLimit time.Duration // a review or refund open longer is overdue
+	RefundLimit time.Duration
 
 	// Limits per client address on one run, so free guest accounts cannot
 	// lock up a train. People behind one shared address share them.
@@ -55,6 +60,12 @@ func DefaultRules() Rules {
 		PayWindow:   8 * time.Minute,
 		SettleGrace: 2 * time.Minute,
 		AgentDelay:  30 * time.Minute,
+		LastPayment: time.Minute,
+
+		// Razorpay may authorise a payment up to three days late.
+		WatchOrders: 4 * 24 * time.Hour,
+		ReviewLimit: 24 * time.Hour,
+		RefundLimit: 7 * 24 * time.Hour,
 
 		MaxUnpaidPerClient:  6,
 		MaxExpiredPerClient: 6,
