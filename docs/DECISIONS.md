@@ -620,3 +620,11 @@ Date: 2026-12-24 · Phase: 17 · Status: accepted
 Context: under load, one caller got the turn of another. go-redis 9.5.1 can answer out of order after a slow connection (CVE-2025-29923).
 Decision: go-redis 9.24.1, Go 1.27.5, and govulncheck in CI. A test with a slow fake Redis fails on the old version.
 Why: more retries or longer timeouts would only have made it rarer.
+
+## D-096: Host on AWS
+Date: 2026-12-25 · Phase: 18 · Status: accepted; the layout in `docs/AWS.md` is proposed
+Context: the owner chose AWS, with $120 of credit. A free mix of Cloudflare, Render and Neon was built and tried locally, then dropped before it was merged.
+Options: (A) one small server for about $14 to $18 a month; (B) the same with a managed database, $36; (C) load balancer, two servers, managed database and cache, $113.
+Proposal: A all the time, and C for single days to measure.
+Why: only A lasts six months on the credit. C is what a real service would use, and a day of it costs about $4.
+Consequences: the demo has one point of failure and says so. The account ends with the Free plan unless it is upgraded.

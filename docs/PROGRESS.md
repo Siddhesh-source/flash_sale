@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 18**, release (`docs/RAIL.md` §18). Phase 17 is done. The public link needs the owner to choose a host. Open from phase 15: the comprehension test, which needs five people. Open from phase 13: three sandbox checklist steps that need a person to pay. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
+Current phase: **Phase 18**, release (`docs/RAIL.md` §18). Phase 17 is done. The owner chose AWS; the plan is in `docs/AWS.md` and nothing is built yet. Open from phase 15: the comprehension test, which needs five people. Open from phase 13: three sandbox checklist steps that need a person to pay. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -22,7 +22,7 @@ Current phase: **Phase 18**, release (`docs/RAIL.md` §18). Phase 17 is done. Th
 | 15 | Live events and the rush screen | Done except the comprehension test (2026-12-24) | `internal/rush`, `internal/railapi/live.go`, `/rush`, `cmd/record`, `site/` |
 | 16 | Proof and benchmarks | Done | Every rated-load target met in three hosted runs |
 | 17 | A crowd of a million | Done (2026-12-25) | One run on a laptop with a stand-in Redis and a simulated CDN; every target met |
-| 18 | Production readiness and release | Not started | Needs a hosting decision |
+| 18 | Production readiness and release | Planned | AWS, see `docs/AWS.md` |
 
 ## Blog status
 
@@ -59,6 +59,7 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 ## Log
 
+- **2026-12-25, phase 18 (planning):** Wrote `docs/AWS.md`: three layouts with Mumbai prices, the work before going live, and a day of measuring on a production layout. A deployment on Cloudflare, Render and Neon was built on a local branch and dropped.
 - **2026-12-25, phase 17 (done):** The queue now uses the draw. Joining returns a signed ticket, waiting pages read one cacheable status, and accounts are saved at the first turn. A million simulated visitors went through one laptop: nothing sold twice, no payment lost, hold P99 47 ms, and waiting cost the server about 20 requests a second, as it did with 10,000. Three problems came up. Slow Redis mixed up replies (a known defect in go-redis, now upgraded; CI scans for such defects). The line crawled past people who had left, so it now speeds up. Bots with an address each took 45% of the holds; a ten-second pause in each turn brought that to 22%. All 53 guards are noticed by a test. Redis was a stand-in and the CDN was simulated.
 - **2026-12-24, phase 17 (in progress):** The release moved to phase 18, and the owner asked for a crowd of a million first. `internal/draw` gives everyone a place without storing anything. In simulated draws with a million visitors, bots on 20 addresses win none of the first 300 places. Next: use it in the queue, publish the status, then test over HTTP at 10,000, 100,000 and 1,000,000.
 - **2026-12-24, phase 16:** Five events now arrive in all 120 orders, for holds and for waitlist offers, and every end is the right one. `cmd/guards` removes 46 guards one at a time and a test notices each. Its first run found a weak test: without its guard the queue stood still, and the test passed because it only checked that few people got in. Best fit turned out to sell hardly more than first fit. `cmd/load` sends a crowd through the real HTTP API, each client from its own address. The first hosted runs missed the hold target by a factor of six. Samples showed connections waiting for the disk, then for the run lock. Accounts now skip the disk wait, and a hold makes one trip less under the lock. Hold P99 is now 60 to 354 ms.
