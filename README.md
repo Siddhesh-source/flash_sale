@@ -162,6 +162,7 @@ docs/            plan, progress, decisions, blog drafts
 
 ## Documentation
 
+- [`docs/RAIL.md`](docs/RAIL.md): scope for the planned railway booking engine (not built yet)
 - [`docs/OVERHAUL.md`](docs/OVERHAUL.md): audit, design, proof plan, benchmarks, phases
 - [`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md): where it stands and why
 - [`docs/BLOG.md`](docs/BLOG.md): the write-ups this project produces

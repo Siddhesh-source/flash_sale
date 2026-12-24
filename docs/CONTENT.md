@@ -491,3 +491,13 @@ Field note: the operator screen is deliberately a different room, not a darkened
 Field note: the final UI pass found that the control room needed a real backend seam before it could claim to be live. The new admin snapshot returns the sale and service health from the existing read path, while queue, bot, drift and payment fields remain null until their producers are wired. The browser now renders the contract directly, respects reduced motion, and keeps the static deployment routes explicit for Pages and Vercel.
 Field note: the first Pages operator login failure looked like an auth bug, but the browser was calling a static host with no Go API behind it. The UI now names that boundary plainly and gives the API-origin recovery path. The lesson is product-shaped: deployment topology is part of error copy when a screen depends on a separate service.
 Field note: the first static-host fix handled 404, but Vercel's catch-all returned 405 for the missing POST route. Checking the actual response instead of guessing from the browser copy caught the difference. The recovery message now covers both static-host behaviors and points to the API origin.
+
+## Rail scope field note (Posts 2 and 5)
+
+The pivot started as a UI question and became an inventory question. A flash sale asks "is the counter above zero?" A train asks "is this berth free between these two stations?" The useful surprise was how short the database rule is: one exclusion constraint accepted adjacent journeys and rejected overlapping ones in a local PostgreSQL 18 probe.
+
+The first design put a berth map in Redis in front of Postgres. Reviewers broke it on paper: a late "free" could clear someone else's berth, and an undo could erase a promotion. Then a probe broke the fallback too. With 32 clients, the constraint alone managed about 18 operations/s and about 64 deadlocks, because two buyers can each insert a row and wait on the other. Locking the run first gave about 980 operations/s with a fuller transaction and no deadlocks. The simpler design was also the faster one.
+
+A correction worth including: we first read our old benchmark as "Postgres beats Redis" (5,711 against 2,270 ops/s). It was not a fair test. The Postgres version only updated a counter, while the Redis version created full reservations.
+
+Diagram ideas: one berth as a timeline with two passengers; expiry and payment racing, with the refund branch.

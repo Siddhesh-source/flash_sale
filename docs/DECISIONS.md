@@ -293,3 +293,91 @@ Why: GitHub Pages serves the UI only. A generic identity error makes a deploymen
 Date: 2026-12-17 · Area: operator staging · Status: accepted
 Decision: classify both 404 and 405 responses from the admin token endpoint as an unattached API on static deployments.
 Why: Vercel's catch-all static route returns 405 for a POST that has no backend handler. The operator should see the topology problem, not a false credential failure.
+
+## D-053: Move from a generic flash sale to Tatkal railway booking
+Date: 2026-12-24 · Phase: 11 · Status: accepted; supersedes D-037, D-041, D-044 and D-045
+Context: the event storefront hides the engine, and a single stock counter is a common problem.
+Options: (A) keep the event store; (B) concert seat map; (C) vaccine slots; (D) Tatkal with leg-based berths.
+Decision: D, with a fictional train and no railway branding.
+Why: the rush is widely understood in India and already fits the queue, holds and bot defence. Legs add a real new correctness problem.
+Consequences: new schema, scripts, proof model, benchmarks and UI. Existing benchmark numbers no longer describe the product.
+
+## D-054: An exclusion constraint is the final word on berths
+Date: 2026-12-24 · Phase: 11 · Status: constraint accepted, Redis bitmask superseded by D-058; supersedes the stock CHECK in D-001 for the rail engine
+Context: a counter cannot tell whether two journeys overlap on one berth.
+Options: (A) a counter per leg; (B) one row per berth and leg with a unique key; (C) one row per journey with a GiST exclusion constraint.
+Decision: C, with a Redis bitmask per berth as the fast gate.
+Why: A allows space that is spread over different berths. B works but writes one row per leg. C states the rule directly, and a PostgreSQL 18 probe accepted adjacent legs and rejected overlaps.
+Consequences: needs `btree_gist`. Insert cost is unmeasured until phase 15. Fixed berths can fragment, which we measure.
+
+## D-055: A berth is sold only when money is captured
+Date: 2026-12-24 · Phase: 13 · Status: accepted
+Context: the current engine counts stock as sold before payment.
+Options: (A) sell, then undo on failure; (B) hold until capture.
+Decision: B. Late money is refunded and never revives an ended booking.
+Why: a ticket must mean paid, and one deadline is easier to reason about than undoing a sale.
+Consequences: automatic refunds are a required feature.
+
+## D-056: Use Razorpay Test Mode through one HTTP client
+Date: 2026-12-24 · Phase: 13 · Status: accepted; the owner approved a payment sandbox
+Context: the workflow needs a real sandbox, but tests need failures on demand.
+Options: (A) Stripe; (B) Razorpay behind a provider interface with a simulator; (C) one Razorpay client whose base URL can point to a local fake server.
+Decision: C.
+Why: Razorpay fits INR and UPI. With C, tests run the same client, signature and webhook code as the sandbox.
+Consequences: the fake must be kept honest with a manual sandbox checklist. Live keys are refused.
+
+## D-057: Freed berths go to the waitlist before Redis learns about them
+Date: 2026-12-24 · Phase: 14 · Status: superseded by D-058
+Context: if Redis frees a berth first, a new buyer can take it ahead of someone who already paid to wait.
+Options: (A) Redis first; (B) Postgres, then promotion, then Redis.
+Decision: B. Expiry is claimed in Postgres.
+Why: Redis keeps showing the berth as taken until the waitlist has been served. A crash only delays a sale.
+Consequences: freed berths reappear slightly later; the delay has a target in `docs/RAIL.md` §14.
+
+## D-058: One lock per run, and Redis never reserves
+Date: 2026-12-24 · Phase: 11 · Status: accepted; supersedes D-001 for the rail engine, the bitmask in D-054, and D-057
+Context: reviews found races in every path that changed the Redis berth map. A probe also showed the constraint alone deadlocks when several buyers want the same berths.
+Options: (A) repair the Redis map with owners, versions and tombstones; (B) lock each berth; (C) lock the run in Postgres and keep only a read-only copy in Redis.
+Decision: C.
+Why: in a local PostgreSQL 18 probe with 32 clients, the constraint alone reached about 18 operations/s with about 64 deadlocks. A run lock with a fuller transaction reached about 980 with none. A run needs only hundreds of successful bookings. C also makes promotion, charting and event order simple.
+Consequences: writes on one run do not scale past one writer. The copy exists only to refuse quickly and is dropped if phase 11 shows no benefit. "Enforced twice" now means application rules under a lock, plus database constraints.
+
+## D-059: Live updates follow the run's revision
+Date: 2026-12-24 · Phase: 11 · Status: accepted
+Context: outbox IDs are assigned before commit, so their order can differ from what happened.
+Options: (A) one elected relay that numbers events; (B) a revision raised under the run lock.
+Decision: B.
+Why: the lock already orders commits, so no election is needed, and a snapshot can be read with its exact revision.
+Consequences: all changes to a run must go through the lock.
+
+## D-060: Processing time decides late payments
+Date: 2026-12-24 · Phase: 13 · Status: accepted; refines D-055
+Context: "paid in time" could mean when the provider captured the money or when we processed it.
+Options: (A) provider time; (B) processed while the booking is still held, with a hidden two-minute allowance.
+Decision: B.
+Why: it needs one check under one lock, and never takes back a berth already sold to someone else.
+Consequences: a few people who paid in time by the provider's clock are refunded.
+
+## D-061: Compare payments with the provider's records
+Date: 2026-12-24 · Phase: 13 · Status: accepted
+Context: a check over our own tables cannot see a payment we never recorded.
+Options: (A) local check; (B) scheduled comparison with the provider.
+Decision: B, with fakepay's ledger as the independent record in tests.
+Why: it can detect the failure we claim to prevent.
+Consequences: failed refunds and old reviews count against us until resolved.
+
+## D-062: Random order for people who queue before opening
+Date: 2026-12-24 · Phase: 12 · Status: accepted; refines D-033
+Context: pure arrival order rewards scripts that join first.
+Options: (A) arrival order; (B) random before opening, arrival order afterwards.
+Decision: B.
+Why: arriving early gives no advantage, and the rule is easy to explain.
+Consequences: early joiners learn their place only at opening.
+
+## D-063: Show something at every phase
+Date: 2026-12-24 · Phase: 11 · Status: accepted
+Context: the first rail plan had no demo until phase 16, and removed the old engine before its replacement could take payments.
+Options: (A) finish the backend first; (B) ship a thin screen with each capability.
+Decision: B, with the first full demo in phase 13 and the old engine removed in phase 14.
+Why: the project can stop after any phase from 13 and still be shown.
+Consequences: two engines sit side by side for three phases.

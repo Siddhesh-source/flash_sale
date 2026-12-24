@@ -1,0 +1,580 @@
+# Tatkal engine: production scope
+
+> **The promise:** no berth is ever sold twice on the same stretch of track, every captured payment ends as a ticket, a waitlist place or a refund, and anyone can watch both hold during the opening rush.
+
+**Status: final scope, version 2, 2026-12-24. Nothing here is built yet.**
+
+This is the source of truth for phases 11 to 17. It replaces `docs/OVERHAUL.md` §3.1 to §3.4 and §3.6 for the rail engine, plus §5, §7, §9 and the Stripe line in §10. The principles in §8 there still apply. Prompts are in `prompt.md`. Version 2 follows three independent reviews; §19 lists what changed.
+
+Targets are labelled as targets. Published measurements live only in `docs/BENCHMARKS.md`.
+
+**Contents**
+1. [Product](#1-product)
+2. [Scope](#2-scope)
+3. [Railway rules](#3-railway-rules)
+4. [Passenger workflow](#4-passenger-workflow)
+5. [Booking state machine](#5-booking-state-machine)
+6. [Inventory engine](#6-inventory-engine)
+7. [Waiting room](#7-waiting-room)
+8. [Payments](#8-payments)
+9. [Waitlist, cancellation and charting](#9-waitlist-cancellation-and-charting)
+10. [Data model](#10-data-model)
+11. [API](#11-api)
+12. [Live events and UI](#12-live-events-and-ui)
+13. [Failure matrix](#13-failure-matrix)
+14. [Security and privacy](#14-security-and-privacy)
+15. [Operations](#15-operations)
+16. [Proof and benchmarks](#16-proof-and-benchmarks)
+17. [Existing defects](#17-existing-defects)
+18. [Phases](#18-phases)
+19. [Review record](#19-review-record)
+20. [Open decisions](#20-open-decisions)
+
+---
+
+## 1. Product
+
+Tatkal is Indian Railways' last-minute quota. It opens at a fixed time and sells out quickly. The Ministry of Railways has said bots made up [as much as 50% of login attempts](https://pib.gov.in/PressReleasePage.aspx?PRID=2133796) in the first five minutes.
+
+A berth is harder to sell than a flash-sale item, because it is not one unit: one berth can carry one passenger from A to B and another from B to D. The engine must prove that no two tickets overlap on a berth, not only that a counter stayed positive.
+
+**What this is:** a public sandbox built to production standards. Payments are test payments and the train is fictional. **What it is not:** a service for real passengers. That would need a real identity provider, a live payment account and legal review. It uses no IRCTC or Indian Railways branding, data or endpoints.
+
+## 2. Scope
+
+| In | Out |
+|---|---|
+| One fictional train, several dates, two classes (3A and SL) | Train search and connections |
+| Tatkal quota | Other quotas, Premium Tatkal |
+| Leg-based berth allocation | RAC and shared berths |
+| 1 to 4 passengers per booking | More than one active booking per user per run |
+| Razorpay Test Mode and a local payment fake | Live payments; live keys are refused at startup |
+| Paid waitlist, promotion, cancellation, charting | Refund claims (TDR), train cancellation |
+| Guest identity with a simulated OTP | Aadhaar numbers or any government ID |
+| In-app notifications | Email and SMS |
+
+**Known simplifications,** also stated in the README:
+- A booking is confirmed or waitlisted as a whole. Real systems can confirm part of a party.
+- Fares use a fictional distance table, without GST or convenience fees.
+- The OTP is simulated and is checked in the waiting room, so it does not use up hold time.
+- The waiting room is our own design, not a railway feature.
+
+## 3. Railway rules
+
+Every rule is configuration. The official pages could not be opened on 2026-12-24, so most rows rest on search results or secondary sources. **A row marked "confirm" is labelled "demo rule" in the UI until it is checked against an official document.**
+
+| Rule | Value | Source and confidence |
+|---|---|---|
+| Opening time | AC 10:00 IST, non-AC 11:00 IST | [Wikipedia](https://en.wikipedia.org/wiki/Tatkal_scheme), [pnrstatus.io](https://pnrstatus.io/guides/tatkal-tqwl-explained) |
+| Opening day | One day before the train leaves its **origin** | Wikipedia; confirm |
+| Party size | At most 4 | [Lok Sabha answer, 2012](https://eparlib.nic.in/bitstream/123456789/624203/1/125111.pdf), seen in search only |
+| Tatkal charge | 30% of base fare for 3A and SL, within limits | Same answer; confirm |
+| Charge limits | SL ₹100 to ₹200, 3A ₹300 to ₹400 | [Paytm](https://tickets.paytm.com/trains/tatkal-railway-reservation), seen in search only; confirm |
+| Reselling a later leg | Allowed until charting | [Copy of the Tatkal rules](https://www.scribd.com/doc/48424970/Tatkal-Scheme), found by a reviewer in search only; confirm |
+| Verified identity and OTP | Needed for online booking | [2025 circular](https://indianrailways.gov.in/railwayboard/uploads/directorate/traffic_comm/Comm_Cir_2025/CC%2008%20of%202025.pdf), seen in search only |
+| Agents | Blocked for the first 30 minutes | Same circular; some outlets say 10 |
+| RAC | None in Tatkal | pnrstatus.io; confirm |
+| Confirmed ticket cancelled by passenger | No refund | Several secondary sources agree |
+| Waitlisted ticket cancelled, or unconfirmed at charting | Refund minus ₹60 per passenger | Sources disagree on the deduction; confirm |
+| Chart time | 8 hours before departure; 21:00 the previous day for 05:00 to 14:00 departures | [ThePrint](https://theprint.in/india/now-reservation-charts-at-9-pm-for-next-day-5-am-2-pm-trains-8-hours-in-advance-for-others/2677685), found by a reviewer; other sources say 4 hours; confirm |
+
+## 4. Passenger workflow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Passenger
+    participant A as API
+    participant D as Postgres
+    participant Z as Payment provider
+    P->>A: Save passengers and journey, verify OTP
+    P->>A: Join waiting room
+    A-->>P: Admitted at or after opening
+    P->>A: Book (one tap)
+    A->>D: Lock run, choose berths, save booking
+    A-->>P: Berths, fare, pay-by time
+    P->>A: Accept refund terms, pay
+    A->>Z: Create order
+    P->>Z: Pay in Checkout
+    Z-->>A: Signed webhook
+    A->>D: Lock run, settle, issue PNR
+    A-->>P: Ticket
+```
+
+### 4.1 Time limits
+
+All deadlines use the **database clock**. Values are defaults in configuration.
+
+| Limit | Default | Rule |
+|---|---|---|
+| Admission | 5 min | Time to book once admitted; then rejoin |
+| `pay_by` | Hold + 8 min | Shown as the countdown. No new payment starts in the last 60 s. |
+| `hold_expires_at` | `pay_by` + 2 min | Hidden allowance for slow confirmations. Expiry may not run before it. |
+| Last new hold | 10 min before charting | Every hold ends before the chart |
+
+**One rule decides a late payment:** if the capture is processed while the booking is still held, it counts; otherwise it is refunded. The time the provider reports is recorded but does not decide.
+
+### 4.2 What the passenger sees
+
+| State | Headline | Money | Main action |
+|---|---|---|---|
+| Not open | Opens at 10:00:00 | None | Save passengers |
+| Queued | About N ahead of you | None | Wait |
+| Admitted | Your turn, 4:59 left | None | Book |
+| Fully booked | No berths for this journey | None | See waitlist terms |
+| Held | Berths B1-12, B1-13 are yours until 10:12 | None | Pay |
+| Payment processing | Payment sent. We are confirming it. | Pending | None; safe to close |
+| Payment failed | That attempt failed. Your berths are still held. | None taken | Try again |
+| Hold expired | Your hold ended | None | Rejoin |
+| Late payment | Your hold ended before payment arrived | ₹X being refunded | View refund |
+| Booked | Ticket confirmed, PNR DEMO-7F21K9 | Paid | View ticket |
+| Waitlisted | Waitlist 7. It may not be confirmed. | Paid | View terms, cancel |
+| Promoted | Your waitlist ticket is confirmed | Paid, no longer refundable | View ticket |
+| Not confirmed at charting | Not confirmed | ₹X being refunded | View refund |
+| Refund delayed | Your refund needs our attention | ₹X still owed | View reference |
+| Under review | We are checking your payment | Held for review | View reference |
+| Service trouble | Booking is paused. Existing tickets are safe. | Unchanged | Retry |
+
+Refreshing or opening another device returns to the same state. Each row gets a browser test that includes a refresh.
+
+### 4.3 Consent
+
+Before paying, the passenger ticks a box that starts unticked. It says a confirmed ticket has no refund and, for the waitlist, that promotion ends the refund right. The booking stores the terms version and time. The payment endpoint refuses a booking without it.
+
+## 5. Booking state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> HELD: berths found
+    [*] --> WL_OFFERED: waitlist place reserved
+    HELD --> BOOKED: captured
+    HELD --> RELEASED: passenger lets go
+    HELD --> EXPIRED: deadline
+    WL_OFFERED --> WAITLISTED: captured
+    WL_OFFERED --> RELEASED: passenger lets go
+    WL_OFFERED --> EXPIRED: deadline
+    WAITLISTED --> BOOKED: promoted
+    WAITLISTED --> CANCELLED: passenger cancels
+    WAITLISTED --> CHART_CANCELLED: charting
+    BOOKED --> CANCELLED: passenger cancels
+```
+
+Every state and event pair has a defined result. Pairs marked "none" change nothing and report the current state.
+
+| Event | HELD | WL_OFFERED | WAITLISTED | BOOKED | Ended states |
+|---|---|---|---|---|---|
+| Capture | BOOKED, issue PNR | WAITLISTED, then run promotion | Second capture: refund it | Second capture: refund it | Refund |
+| Payment attempt fails | Stay; may retry | Stay; may retry | None | None | None |
+| Amount or currency mismatch | Stay; payment to review | Stay; payment to review | Payment to review | Payment to review | Payment to review |
+| Deadline passes | EXPIRED, promote others | EXPIRED, free the place | None | None | None |
+| Passenger cancels | RELEASED, promote others | RELEASED, free the place | CANCELLED, part refund | CANCELLED, no refund, promote others | None |
+| Berths freed | None | None | BOOKED if the whole party fits | None | None |
+| Charting | EXPIRED | EXPIRED | Final promotion, else CHART_CANCELLED and refund | None | None |
+
+A repeat of an event already applied, identified by its provider payment ID, does nothing. Ended states never reopen.
+
+## 6. Inventory engine
+
+### 6.1 Legs
+
+A **run** is one train, origin date and class. A journey from station *a* to *b* uses legs `[a, b)`, so one passenger can leave a berth where the next one boards.
+
+```
+Berth 12   Mumbai ──── Surat ──── Vadodara ──── Kota ──── Delhi
+leg              0           1             2         3
+Asha       ██████████████████████                            [0,2)
+Ravi                             ████████████████████████    [2,4)   allowed
+Meera                  ██████████████████████                [1,3)   refused
+```
+
+### 6.2 One writer at a time per run
+
+Every transaction that changes a run starts by locking its `runs` row. Bookings on different runs do not wait for each other. This one rule covers most of the hard cases:
+
+- Holds, captures, cancellations, expiry, promotion and charting on a run cannot interleave.
+- Freed berths are offered to the waitlist **in the same transaction** that frees them, so no new buyer can get in first.
+- A closed run cannot gain a booking.
+- Each transaction raises `runs.revision` by one, which gives live updates a true, gap-free order (§12).
+
+**Lock order for every transaction:** run, booking, payment, refund. No network call happens while a lock is held.
+
+**Evidence so far:** local PostgreSQL 18 probes on 2026-12-24, 32 clients, 10 to 12 seconds, one laptop. These are design checks, not benchmarks.
+
+| Design | Result |
+|---|---|
+| Constraint only, no run lock | About 18 operations/s, with roughly 64 deadlocks |
+| Run lock with berth choice, booking, revision and event row | About 980 operations/s, no deadlocks, no overlaps |
+| Same, almost every request refused | About 1,050 operations/s |
+
+Successful bookings per run number in the hundreds, so one writer is enough. Refusals number in the thousands, so they need a cheaper path (§6.4).
+
+### 6.3 The database refuses, whatever the code does
+
+| Rule | Enforced by |
+|---|---|
+| No overlap on a berth | `EXCLUDE USING gist (berth_id WITH =, legs WITH &&) WHERE (active)` |
+| An allocation belongs to the right run, booking, passenger and journey | Composite foreign keys that include `run_id` and `legs` |
+| One berth per passenger | Unique passenger where active |
+| `HELD` and `BOOKED` have exactly one active berth per passenger; every other state has none | Deferred constraint trigger, checked at commit |
+| Journeys fit the route | Range checks: non-empty, bounded, within the route |
+
+The fourth rule matters as much as the first. Without it, a bug could deactivate a ticket's berth and sell it again while the overlap constraint stays satisfied.
+
+### 6.4 The fast "no"
+
+After each commit, the run's free-berth map and revision are copied to Redis, only if the revision is newer. A booking request that clearly cannot fit is refused from that copy without touching the run lock.
+
+- Redis **never reserves anything**. It holds a copy and has no say in who gets a berth.
+- A stale copy can cause a wrong "full" for a moment, never a double sale. If the copy is missing or older than 2 seconds, the request goes to Postgres.
+- A repeated request is matched to its earlier booking before the fast "no" applies.
+- A refresher rewrites the copy every second, which also repairs a lost update.
+
+Phase 11 measures this path against Postgres alone. **If it does not help at the rated load, it is dropped.**
+
+### 6.5 Choosing berths
+
+1. Consider berths free on every requested leg.
+2. Prefer the smallest unused gap around the journey, so long stretches stay sellable.
+3. Prefer the same bay for a party, then the lowest berth number.
+
+Berths do not change after booking, so a long journey can be refused although each leg has space on some berth. We count these as `refused_by_fragmentation` and report them.
+
+## 7. Waiting room
+
+- Everyone who joins before opening gets a random place, so arriving early or by script gives no advantage. People who join after opening queue in arrival order behind them.
+- Position is "about N ahead". Early joiners see their place at opening.
+- Admission moves a line forward at a fixed rate. Being admitted means your place is behind the line; nobody is removed from the queue to be admitted, so a crash loses nobody.
+- Booking always requires admission. There is no path around it.
+- One queue place per user per run, shared by all their devices.
+- Proof of work and per-IP limits stay from the current engine. Unpaid holds are capped per IP, with a wait after repeated expiries, so free guest identities cannot lock up a train.
+- If Redis is lost, the queue is lost. New bookings pause and people rejoin. Existing bookings are not affected.
+
+Bot results describe our own simulated bots and are labelled that way.
+
+## 8. Payments
+
+### 8.1 One client, two providers
+
+One Go client over `net/http` talks to either:
+- **Razorpay Test Mode,** for people; or
+- **`cmd/fakepay`,** a local server that copies the endpoints we use and can send late, duplicate, reordered, missing or mismatched events. It keeps its own ledger, which the tests use as an independent record.
+
+**The provider is set per run** and copied to each order. Each has its own credentials, webhook path and secret, and an event from the wrong provider is rejected. Bots only ever use `fakepay`; we never load-test Razorpay. The UI always names the provider.
+
+### 8.2 From order to ticket
+
+1. **Create the order.** One order per booking. The booking ID is the order's receipt. If two requests race, the first saved order wins and both return it. The other is recorded as unused, still watched, and refunded if ever paid.
+2. **Receive the webhook.** Verify HMAC-SHA256 over the raw body, save the event keyed by provider and event ID, and return 200. Razorpay allows [5 seconds, delivers at least once and does not guarantee order](https://razorpay.com/docs/webhooks/best-practices/).
+3. **Settle.** A worker locks the run and applies §5. Settlement is keyed by the provider's **payment ID**, because the event ID header is not covered by the signature.
+4. **Poll as a backup.** Unsettled orders are checked with `GET /orders/{id}/payments`, using the same settle function. This also makes local development work, because Razorpay cannot send webhooks to localhost.
+
+Checkout's browser response is verified, then only triggers an immediate check. It never issues a ticket.
+
+- **Capture is automatic,** and the sandbox checklist confirms the account is set that way.
+- **Late authorisation:** Razorpay can [authorise a payment up to 3 days late](https://razorpay.com/docs/payments/payments/), so ended bookings are watched for 4 days.
+- **Unknown orders and mismatches** go to review and raise an alert. They are never discarded.
+- **Webhook secret rotation:** the current and previous secrets are both accepted during the change.
+
+### 8.3 Refunds
+
+```mermaid
+stateDiagram-v2
+    [*] --> REQUESTED
+    REQUESTED --> PENDING: provider accepted
+    REQUESTED --> PROCESSED
+    PENDING --> PROCESSED
+    REQUESTED --> FAILED
+    PENDING --> FAILED
+    FAILED --> REQUESTED: retried
+```
+
+- The refund row is created in the same transaction as the event that causes it. A worker then calls the provider.
+- A timeout is retried with the same [`X-Refund-Idempotency`](https://razorpay.com/docs/api/refunds/create-instant/) key. A definite failure is retried with a new one, after listing the payment's existing refunds.
+- A review ends only when an operator accepts the payment or refunds it. Both are audited.
+
+### 8.4 Proving no money is lost
+
+Our own tables cannot show a payment we never heard about. So a scheduled job lists payments and refunds **from the provider** and compares them with ours. Two numbers have a target of zero:
+
+- **Unaccounted:** captured at the provider, but not attached here to a ticket, a waitlist place, a cancelled ticket or a refund.
+- **Overdue:** failed refunds, or reviews and pending refunds older than their limit. Creating a refund row does not clear this; the provider confirming it does.
+
+## 9. Waitlist, cancellation and charting
+
+**Joining**
+- Offered only when the party does not fit. Making the offer reserves a place, so nobody pays for a full list.
+- Before paying, the passenger sees roughly how many parties are ahead, the chart time, the deduction and the chance of not being confirmed.
+- The waitlist number is issued at capture. Capture also runs promotion, in case a berth was freed while they paid.
+
+**Promotion**
+- Paid entries are checked in number order, and each one that fits **completely** is booked. A party of 4 that does not fit does not block someone behind it.
+- **Rule we test:** after any transaction, no waitlisted booking could fit in the free berths.
+
+**Cancellation**
+- The passenger first gets a quote with status and refund. Cancelling sends those values back. If either has changed, for example because they were just promoted, nothing is cancelled and the new terms are shown.
+
+**Charting**
+- Runs move `SCHEDULED → OPEN → CLOSED → CHARTED`. New holds stop 10 minutes before charting.
+- Charting is one transaction: expire unpaid bookings, run promotion, cancel and refund the remaining waitlist, mark the run `CHARTED`. A crash rolls it back and it runs again.
+- Money that arrives afterwards is refunded.
+
+**Notifications** are written in the same transaction for promotion, late payment, chart cancellation and refund problems, so a passenger who closed the browser still finds out.
+
+## 10. Data model
+
+```mermaid
+erDiagram
+    TRAINS ||--|{ STATIONS : "stops at"
+    TRAINS ||--o{ RUNS : "runs as"
+    RUNS ||--|{ BERTHS : has
+    RUNS ||--o{ BOOKINGS : receives
+    RUNS ||--o{ RUN_EVENTS : emits
+    BOOKINGS ||--|{ PASSENGERS : carries
+    PASSENGERS ||--o{ ALLOCATIONS : gets
+    BERTHS ||--o{ ALLOCATIONS : "sold as"
+    BOOKINGS ||--o{ PAYMENT_ORDERS : "paid through"
+    PAYMENT_ORDERS ||--o{ PAYMENTS : attempts
+    PAYMENTS ||--o{ REFUNDS : "returned by"
+```
+
+| Table | Key columns and constraints |
+|---|---|
+| `users` | Random ID, display name, recovery code hash, role, account type |
+| `trains`, `stations` | Order, distance, times |
+| `runs` | Train, date, class, provider, `opens_at`, `closes_at`, `chart_at`, status, `revision`, waitlist limit |
+| `berths` | Run, coach, number, bay, type |
+| `bookings` | User, run, `legs`, status, fare in paise, `pay_by`, `hold_expires_at`, `wl_number`, `pnr`, terms version and time, idempotency key and request hash. One per user per run while `HELD`, `WL_OFFERED`, `WAITLISTED` or `BOOKED`. |
+| `passengers` | Name, age, gender |
+| `allocations` | The constraints in §6.3 |
+| `payment_orders` | Provider, order ID (unique), amount, one marked current per booking |
+| `payments` | Provider payment ID (unique), amount, status |
+| `payment_events` | Provider and event ID (primary key), raw body, processed time |
+| `refunds` | Payment, amount, reason, status, attempt, key. Total never exceeds the payment. |
+| `run_events` | `(run_id, revision)` primary key, public changes |
+| `notifications` | User, booking, kind; unique per cause |
+| `audit_log` | Append-only, without personal data |
+
+Fares are computed on the server and fixed at hold time. Times are stored in UTC and shown in IST with a fixed +05:30 offset. PNRs look like `DEMO-7F21K9`, so nobody mistakes them for real ones.
+
+## 11. API
+
+| Method and path | Purpose |
+|---|---|
+| `POST /auth/guest`, `POST /auth/recover` | Create or recover a guest account |
+| `POST /api/runs/{id}/otp`, `.../otp/verify` | Simulated OTP |
+| `GET /api/runs`, `GET /api/runs/{id}` | Runs and status |
+| `GET /api/runs/{id}/availability?from=&to=` | Free berths and fare; advisory |
+| `POST` and `GET /api/runs/{id}/queue` | Join; current position |
+| `POST /api/runs/{id}/bookings` | Hold berths; needs `Idempotency-Key` |
+| `POST /api/runs/{id}/waitlist` | Accept a waitlist offer; needs its own key |
+| `GET /api/bookings`, `GET /api/bookings/{id}`, `GET /api/pnr/{pnr}` | Owner only |
+| `POST /api/bookings/{id}/payment` | Record consent; create or return the order |
+| `POST /api/bookings/{id}/payment/check` | Verify Checkout's response and check now |
+| `GET /api/bookings/{id}/cancellation-quote`, `POST .../cancel` | Quote, then cancel with the quoted values |
+| `GET /api/notifications` | Owner only |
+| `POST /webhooks/{provider}` | Signature only |
+| `GET /api/runs/{id}/snapshot`, `GET /ws/runs/{id}?after=` | Grid and live changes |
+| `/admin/...` | Operators only |
+
+**Idempotency:** the key is stored with the booking in one transaction, so a retry either waits for the first request or finds its result. Same key and body returns the same booking, even after admission has lapsed. Same key with a different body returns 422. Keys last as long as the booking.
+
+**Errors** use RFC 9457 with stable codes: `not_open`, `not_admitted`, `otp_required`, `agent_window`, `no_berths`, `waitlist_full`, `booking_changed`, `consent_required`, `payment_window_closed`, `idempotency_key_reused`, `booking_paused`.
+
+## 12. Live events and UI
+
+### 12.1 Live events
+
+Each transaction on a run writes one `run_events` row with that run's new revision. Because the run is locked, revision order **is** commit order.
+
+- A snapshot reads the grid and revision together, from one consistent database view.
+- The browser applies each revision once. On a gap it asks for the missing rows from Postgres.
+- A heartbeat carries the latest revision, so a lost final update is noticed too.
+- Redis pub/sub only wakes the servers up. If it fails, they poll Postgres.
+- Public events carry berth, legs and state, never a user, name or PNR.
+
+### 12.2 Demo runs
+
+A visitor should see everything at any hour, so there are two kinds of run:
+
+- **Visitor run:** always open, with new inventory added as runs fill. People book here with Razorpay Test Mode.
+- **Rush run:** opens every few minutes on a shortened timeline marked "Demo clock". Bots book here with `fakepay`. Anyone can watch. Faults and resets touch only this run.
+
+### 12.3 Rush screen
+
+```
+┌ Demo Express (fictional) · 3A · Demo clock ─────────── fakepay ┐
+│ One berth, two passengers, never on the same stretch.          │
+│ 9,412 attempts · 214 overlaps refused · 0 double-sold          │
+│ 188 payments · 0 without a ticket, waitlist place or refund    │
+├─────────────────────────────────────┬──────────────────────────┤
+│ COACH B1                            │ LIVE                     │
+│      BCT   ST   BRC  KOTA  NDLS     │ held      B1-12 BCT-BRC  │
+│ 11   ████████████████████████       │ paid      B1-12          │
+│ 12   ███████████▒▒▒▒▒▒▒▒▒▒▒▒▒       │ expired   B1-13          │
+│ 13   ░░░░░░░░░░░░░░░░░░░░░░░░       │ promoted  WL 1 to B1-13  │
+│ █ booked   ▒ held   ░ free          │                          │
+├─────────────────────────────────────┴──────────────────────────┤
+│ [Try to double-sell berth 12]   Operator: [Rush] [Lose webhooks]│
+└────────────────────────────────────────────────────────────────┘
+```
+
+The numbers in this sketch are placeholders.
+
+- **Try to double-sell** is public. It attempts an overlapping insert in a transaction that always rolls back, on a rate-limited endpoint, and shows Postgres refusing it.
+- **Operator faults:** lose, duplicate, delay or reorder webhooks, fail payments, and turn off the fast "no". Killing real processes is for the local demo only.
+- Each zero is shown with the volume behind it. An unavailable value says so and never shows as zero.
+- The static site plays back a recorded real run, labelled with date and commit.
+- The football, concert, merchandise and bag content is removed.
+
+### 12.4 Quality bar
+
+- WCAG 2.2 AA, with no serious axe findings.
+- Works at 320px, where the grid becomes a list by berth, and by keyboard alone.
+- Countdowns are announced at 5 min, 2 min and 30 s only. The live list is silent to screen readers and can be paused.
+- State is never shown by colour alone.
+- **Comprehension test:** after 30 seconds, 4 of 5 people new to the project can say what can never happen, and why two people can both have berth 12.
+
+## 13. Failure matrix
+
+| Failure | Required behaviour |
+|---|---|
+| Redis down or restarted | New bookings and queueing pause with 503. Payment, cancellation, expiry, tickets and webhooks continue. The API can start without Redis. |
+| Postgres down | Bookings return 503. Webhooks return 5xx so the provider retries. |
+| Reply lost after a hold | A retry returns the same booking |
+| Crash after a webhook is saved | The worker resumes it |
+| Webhook duplicated, reordered or missing | One effect, same final state |
+| Two payment requests at once | One order is shown; any other is watched |
+| Payment after the hold ended | Refunded; the berth is not taken back |
+| Provider down | Hold stays until its deadline; retry offered |
+| Refund call times out | Retried with the same key; one refund |
+| Crash during promotion or charting | Rolled back and rerun |
+| Browser disconnects | Missing revisions are replayed |
+| Database restored from backup | Bookings stay closed until provider payments and refunds are compared and repaired |
+
+## 14. Security and privacy
+
+- **Guest accounts** get a random server-made ID. The name is only a label, so typing someone's name does not open their account. Recovery uses a one-time code.
+- **Operators** sign in with a separate credential.
+- **Startup refuses** default secrets, `rzp_live_` keys and `fakepay` on a visitor run.
+- **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Payment, cancellation and webhooks fall back to an in-process limit when Redis is down.
+- **Tokens** are never accepted in URLs. WebSockets check the origin and use a short-lived, single-use ticket.
+- **Card and UPI details** go only to the provider's Checkout.
+- **Personal data** stays out of logs, metrics, the audit log and public events. Passenger details and raw payment bodies are erased 30 days after the run; IDs and hashes remain.
+- The site asks visitors not to enter real details.
+- A content security policy allows only our origin and Razorpay. `/metrics` and operator routes are private. CI scans dependencies and secrets.
+
+## 15. Operations
+
+**Rated load (target):** 10,000 simulated clients arriving over 10 seconds for one run, admitted at 100 per second.
+
+| Signal | Target |
+|---|---|
+| Double-sold berths, unaccounted payments, overdue money | 0 |
+| Requests that end in a correct answer, over 30 days | 99.9%. Shed requests are reported beside it, not hidden. |
+| Hold P99 for admitted users at rated load | under 500 ms |
+| Webhook reply P99 | under 1 s |
+| Provider capture to ticket, P99 | under 5 s |
+| Hold deadline to berth back on sale, P99 | under 5 s |
+
+- **Alerts:** any zero target broken, webhook failures, stuck events, failed refunds, items in review, copy older than 2 seconds.
+- **Logs and traces:** structured `log/slog` with request, run and booking IDs, traced from hold to ticket. Metric labels never contain users or IPs.
+- **Migrations** are a separate, locked deploy step, not run by every replica at startup. Old tables are dropped only after nothing reads them.
+- **Restore:** close bookings, restore, compare with the provider, repair, reopen. Rehearsed from a backup taken before both a capture and a refund. Data-loss and recovery-time limits are set once hosting is chosen.
+- **Runbooks:** Redis loss, webhook disabled, failed refund, item in review, restore, secret rotation.
+- **Versions:** Postgres 18 and Redis 7 everywhere. Today CI uses Postgres 18, while Compose, benchmarks and the proof containers use 16.
+
+## 16. Proof and benchmarks
+
+| Guarantee | Test |
+|---|---|
+| No double sale | Concurrent random bookings, payments, cancellations, expiries and charting, checked by a separate query over **tickets**, not over the `active` flag |
+| The database refuses alone | Direct SQL for each rule in §6.3: overlap, missing berth, wrong run, wrong passenger, ticket without a berth |
+| One legal order | Replay `run_events` by revision through a simple model; every step must be legal and the final state must match the tables |
+| No lost money | Every payment fault against `fakepay`, then compare with its ledger |
+| Any event order is safe | Every ordering of captured, failed, expired, cancelled and duplicate ends in a valid state |
+| Fair promotion | The rule in §9, after every transaction |
+| No surprise cancellation | Promotion racing cancel never applies terms the passenger did not see |
+| Deadlines are exact | Capture just before and just after expiry, with the sweeper paused |
+| The tests can fail | Each guard is removed in a test that isolates its layer, and that test must go red |
+| The sandbox works | Manual Razorpay checklist: success, failure, retry, late payment, refund |
+
+In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
+
+**Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
+
+1. **Phase 11:** full bookings with and without the fast "no", at rated load. Decides whether it stays.
+2. **Phase 16:** the rush at rated load: time to sell out, latency, refusals by reason, simulated human and bot success.
+3. **Phase 16:** load shedding on and off. The last result showed shedding with a **higher** admitted P99 (117 ms against 83 ms), so retune or remove it.
+4. **Phase 16:** best-fit against first-fit, by seat-legs sold.
+
+## 17. Existing defects
+
+Found by reading the code and checked by a second reviewer. None has been reproduced by a test yet. The rail engine replaces most of this code; "tested in" is the phase that proves the new code does not repeat the problem.
+
+| # | Defect | Where | Tested in |
+|---|---|---|---|
+| R1 | Any typed name signs in as that user; "admin" becomes an administrator | `internal/auth/auth.go` | 12 |
+| R2 | The waiting room can be skipped by never joining it, and token errors are ignored | `internal/waitlist/service.go`, `handlers/reservations.go` | 12 |
+| R3 | Payment runs in a goroutine the event relay never waits for. A crash leaves the reservation confirmed and its stock unreturned. | `internal/payment/simulator.go`, `internal/outbox/relay.go` | 13 |
+| R4 | A simulated out-of-order event applies the opposite result first, and it sticks | `internal/payment/simulator.go` | 13 |
+| R5 | A failed payment returns stock in Postgres but not in Redis until reconciliation | `internal/store/store.go` | 13 |
+| R6 | Public events include other users' IDs | `internal/store/store.go` | 12 |
+| R7 | WebSockets accept any origin, and tokens work in URLs on every route | `internal/websocket/handler.go`, `internal/auth/auth.go` | 12 |
+| R8 | A retry can get "not found", permanently after an undone hold | `internal/reservation/service.go`, `scripts/reserve.lua` | 12 |
+| R9 | `/metrics` is public and its labels include user names and IPs | `internal/api/ratelimit_middleware.go` | 12 |
+| R10 | A Redis error makes every rate-limited route fail, and the API cannot start without Redis | `internal/api/ratelimit_middleware.go`, `cmd/server/main.go` | 12 |
+| R11 | A hold's Redis record expires with the hold, so the sweeper can miss it | `scripts/reserve.lua`, `scripts/expire.lua` | 11 |
+| R12 | Every replica runs migrations at startup without an explicit lock | `cmd/server/main.go` | 17 |
+
+## 18. Phases
+
+Every phase ends with green tests, updated docs and something to show in under two minutes.
+
+| # | Phase | You can show |
+|---|---|---|
+| 11 | Engine core: schema, constraints, run lock, allocation, fast-"no" decision | A command-line rush that sells a train with no overlaps |
+| 12 | Identity, waiting room, booking API, read-only grid | Holding and releasing berths in a browser |
+| 13 | Payments and the passenger path | **First full demo:** book, pay, ticket, late-payment refund |
+| 14 | Waitlist, cancellation, charting, notifications; old engine removed | A cancelled berth going to the next person waiting |
+| 15 | Live events, rush screen, operator controls, storefront polish | The rush, with faults, in real time |
+| 16 | Full proof suite and benchmarks | Evidence for every claim |
+| 17 | Security review, operations, deployment, README | A public link |
+
+The new engine is built beside the old one, which is removed in phase 14 once the new flow passes.
+
+**If time runs short, cut in this order:** second class, agent window, recorded replay, extra fault controls, then **waitlist and charting together**. Without them, sold out is final and nobody pays to wait.
+**Never cut:** §6.3, the saved webhook events, late-payment refunds, the provider comparison, or their tests.
+
+## 19. Review record
+
+Three independent reviews on 2026-12-24: product and design (Claude), engineering and payments (Claude), and a full review by Codex. They raised 47 findings, with overlap. The main changes:
+
+| Finding | Change |
+|---|---|
+| Redis berth map had races in undo, free, reload and repair | Redis no longer reserves; it holds a copy (§6.4) |
+| The constraint alone deadlocks, and ordered inserts do not fix it (confirmed by probe) | Run lock (§6.2) |
+| A ticket could lose its berth without breaking the constraint | Commit-time check (§6.3) |
+| New buyers could pass the waitlist | Free and promote in one transaction |
+| Charting could refund people while berths were still held | One charting transaction |
+| Event numbers could disagree with commit order | Revision from the run lock (§12.1) |
+| "No lost payments" only checked our own tables | Comparison with the provider (§8.4) |
+| "Paid in time" had two meanings | One rule and two deadlines (§4.1) |
+| Cancelling during promotion could cost the whole fare | Quote, then cancel (§9) |
+| Passengers could pay for a full waitlist | The offer reserves a place |
+| Any visitor could open another's bookings by name | Random guest IDs (§14) |
+| No demo until phase 16, and the old site broke at phase 12 | Phases reordered (§18) |
+| Demo only worked at 10:00 IST | Visitor and rush runs (§12.2) |
+
+**Considered and not taken:**
+- *Email through a mail catcher:* in-app notifications cover the sandbox.
+- *Porcupine for the new engine:* the run lock gives an explicit order, so replaying it is a stronger and simpler check.
+- *Locking individual berths:* the run lock already covers it.
+
+## 20. Open decisions
+
+| Decision | Needed by | Default |
+|---|---|---|
+| Razorpay test keys and webhook secret, in `.env` only | End of phase 13 | Build and demo with `fakepay` |
+| Hosting for the API, Postgres and Redis | Phase 17 | Local demo plus recorded replay |
+| Official confirmation of rows marked "confirm" | Phase 15 | "Demo rule" label |
+| Product name | Phase 15 | Repo name stays `flash-sale` |
