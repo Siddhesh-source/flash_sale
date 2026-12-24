@@ -293,7 +293,8 @@ type bookingResponse struct {
 	FarePaise int64          `json:"fare_paise"`
 	PayBy     time.Time      `json:"pay_by"`
 	PNR       string         `json:"pnr,omitempty"`
-	Payment   *booking.Money `json:"payment,omitempty"` // only when one booking or the list is read
+	Waitlist  int            `json:"wl_number,omitempty"` // stays after promotion
+	Payment   *booking.Money `json:"payment,omitempty"`   // only when one booking or the list is read
 }
 
 func present(b booking.Booking) bookingResponse {
@@ -302,7 +303,7 @@ func present(b booking.Booking) bookingResponse {
 		berths = []string{}
 	}
 	return bookingResponse{ID: b.ID, RunID: b.RunID, From: b.From, To: b.To, Status: b.Status,
-		Berths: berths, FarePaise: b.FarePaise, PayBy: b.PayBy, PNR: b.PNR}
+		Berths: berths, FarePaise: b.FarePaise, PayBy: b.PayBy, PNR: b.PNR, Waitlist: b.WaitlistNumber}
 }
 
 // writeBooking answers with a booking and the state of its payment.
@@ -316,7 +317,13 @@ func (a *API) writeBooking(w http.ResponseWriter, r *http.Request, b booking.Boo
 	return writeJSON(w, http.StatusOK, out)
 }
 
-func (a *API) hold(w http.ResponseWriter, r *http.Request) error {
+// book holds berths, or a place on the waitlist. Both need a turn, a checked
+// code and an idempotency key.
+func (a *API) book(waitlist bool) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error { return a.hold(w, r, waitlist) }
+}
+
+func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error {
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -333,7 +340,7 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request) error {
 	address.Write([]byte(clientIP(r)))
 	req := booking.HoldRequest{
 		RunID: id, UserID: userID(r), From: body.From, To: body.To, Passengers: body.Passengers,
-		IdempotencyKey: r.Header.Get("Idempotency-Key"), Client: address.Sum(nil),
+		IdempotencyKey: r.Header.Get("Idempotency-Key"), Client: address.Sum(nil), Waitlist: waitlist,
 	}
 	if req.IdempotencyKey == "" {
 		return newProblem(http.StatusBadRequest, "invalid_request", "An Idempotency-Key header is required.")
@@ -408,6 +415,46 @@ func (a *API) release(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, present(b))
+}
+
+func (a *API) cancellationQuote(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	q, err := a.bookings.CancellationQuote(r.Context(), id, userID(r))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, q)
+}
+
+// cancel takes the quote back, so nobody is cancelled on terms they did not see.
+func (a *API) cancel(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var seen booking.Quote
+	if err := readJSON(w, r, &seen); err != nil {
+		return err
+	}
+	b, err := a.bookings.Cancel(r.Context(), id, userID(r), seen)
+	if err != nil {
+		return err
+	}
+	return a.writeBooking(w, r, b)
+}
+
+func (a *API) notifications(w http.ResponseWriter, r *http.Request) error {
+	news, err := a.bookings.Notifications(r.Context(), userID(r))
+	if err != nil {
+		return err
+	}
+	if news == nil {
+		news = []booking.Notification{}
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"notifications": news})
 }
 
 func (a *API) byPNR(w http.ResponseWriter, r *http.Request) error {

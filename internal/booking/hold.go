@@ -21,6 +21,7 @@ type HoldRequest struct {
 	Passengers     []Passenger
 	IdempotencyKey string
 	Client         []byte // identifies the caller's address for hold limits; nil means no limit
+	Waitlist       bool   // ask for a place on the waitlist instead of berths
 }
 
 func (r HoldRequest) validate(maxParty int) error {
@@ -43,7 +44,11 @@ func (r HoldRequest) validate(maxParty int) error {
 
 // hash identifies what was asked for, so a reused key can be told from a retry.
 func (r HoldRequest) hash() ([]byte, error) {
-	body, err := json.Marshal([]any{r.From, r.To, r.Passengers})
+	what := []any{r.From, r.To, r.Passengers}
+	if r.Waitlist {
+		what = append(what, "waitlist")
+	}
+	body, err := json.Marshal(what)
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +56,10 @@ func (r HoldRequest) hash() ([]byte, error) {
 	return sum[:], nil
 }
 
-// Hold reserves berths for the whole party, or none. Repeating a request with
-// the same key returns the first booking in whatever state it has reached.
+// Hold reserves berths for the whole party, or none. With Waitlist set it
+// reserves a place on the waitlist, and only if the party does not fit. Both
+// must then be paid for. Repeating a request with the same key returns the
+// first booking in whatever state it has reached.
 func (s *Store) Hold(ctx context.Context, req HoldRequest) (Booking, error) {
 	if err := req.validate(s.rules.MaxParty); err != nil {
 		return Booking{}, err
@@ -103,7 +110,12 @@ func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byt
 			return nil, ErrTooManyHolds
 		}
 		chosen := chooseBerths(now.berths, req.From, req.To, run.legCount, len(req.Passengers))
-		if chosen == nil {
+		switch {
+		case req.Waitlist && chosen != nil:
+			return nil, ErrBerthsFree
+		case req.Waitlist && now.waitlist >= run.waitlistLimit:
+			return nil, ErrWaitlistFull
+		case !req.Waitlist && chosen == nil:
 			if everyLegHasRoom(now.berths, req.From, req.To, len(req.Passengers)) {
 				return nil, ErrFragmented
 			}
@@ -119,11 +131,14 @@ func (s *Store) hold(ctx context.Context, tx pgx.Tx, req HoldRequest, hash []byt
 			FarePaise: tariff.Fare(now.km, len(req.Passengers)),
 			PayBy:     payBy, HoldExpiresAt: payBy.Add(s.rules.SettleGrace),
 		}
+		if req.Waitlist {
+			booking.Status = Offered
+		}
 		for _, c := range chosen {
-			booking.Berths = append(booking.Berths, fmt.Sprintf("%s-%d", c.coach, c.number))
+			booking.Berths = append(booking.Berths, c.String())
 		}
 		queueHold(writes, run, req, hash, booking, chosen)
-		return []Change{changeFor(booking, Held)}, nil
+		return []Change{changeFor(booking, booking.Status)}, nil
 	})
 	if err != nil {
 		return Booking{}, err
@@ -139,6 +154,7 @@ type holdState struct {
 	agent     bool
 	unpaid    int // holds this client has now
 	expired   int // holds this client let expire recently
+	waitlist  int // places taken on the waitlist, paid or not
 	berths    []berth
 	km        int
 }
@@ -160,28 +176,16 @@ func (s *Store) readForHold(ctx context.Context, tx pgx.Tx, run lockedRun, req H
 		EXISTS (SELECT 1 FROM bookings WHERE run_id = $1 AND user_id = $2
 			AND status IN ('held', 'wl_offered', 'waitlisted', 'booked')),
 		EXISTS (SELECT 1 FROM users WHERE id = $2 AND account_type = 'agent'),
-		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'held'),
+		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status IN ('held', 'wl_offered')),
 		(SELECT count(*) FROM bookings WHERE run_id = $1 AND client_hash = $3 AND status = 'expired'
-			AND hold_expires_at > $4)`, run.id, req.UserID, req.Client, run.now.Add(-s.rules.ExpiredWindow)).
-		QueryRow(func(row pgx.Row) error { return row.Scan(&st.active, &st.agent, &st.unpaid, &st.expired) })
-	reads.Queue(`
-		SELECT b.id, b.coach, b.number, b.bay, coalesce(a.taken, 0)
-		FROM berths b LEFT JOIN (
-			SELECT berth_id, bit_or((1::bigint << upper(legs)) - (1::bigint << lower(legs))) AS taken
-			FROM allocations WHERE run_id = $1 AND active GROUP BY berth_id
-		) a ON a.berth_id = b.id
-		WHERE b.run_id = $1`, run.id).
-		Query(func(rows pgx.Rows) error {
-			var err error
-			st.berths, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (berth, error) {
-				var b berth
-				var taken int64
-				err := row.Scan(&b.id, &b.coach, &b.number, &b.bay, &taken)
-				b.taken = uint64(taken)
-				return b, err
-			})
-			return err
-		})
+			AND hold_expires_at > $4),
+		(SELECT count(*) FROM bookings WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted'))`, run.id, req.UserID, req.Client, run.now.Add(-s.rules.ExpiredWindow)).
+		QueryRow(func(row pgx.Row) error { return row.Scan(&st.active, &st.agent, &st.unpaid, &st.expired, &st.waitlist) })
+	reads.Queue(selectBerths, run.id).Query(func(rows pgx.Rows) error {
+		var err error
+		st.berths, err = collectBerths(rows)
+		return err
+	})
 	// Zero when a station is not on the route; Hold rejects that journey.
 	reads.Queue(`SELECT coalesce((
 		SELECT b.distance_km - a.distance_km FROM stations a JOIN stations b USING (train_id)
@@ -197,19 +201,19 @@ func queueHold(writes *pgx.Batch, run lockedRun, req HoldRequest, hash []byte, b
 	writes.Queue(`
 		INSERT INTO bookings (id, run_id, leg_count, user_id, legs, party_size, status, fare_paise,
 		                      pay_by, hold_expires_at, idempotency_key, request_hash, client_hash)
-		VALUES ($1, $2, $3, $4, int4range($5, $6), $7, 'held', $8, $9, $10, $11, $12, $13)`,
-		b.ID, run.id, run.legCount, b.UserID, b.From, b.To, len(req.Passengers), b.FarePaise,
+		VALUES ($1, $2, $3, $4, int4range($5, $6), $7, $8, $9, $10, $11, $12, $13, $14)`,
+		b.ID, run.id, run.legCount, b.UserID, b.From, b.To, len(req.Passengers), string(b.Status), b.FarePaise,
 		b.PayBy, b.HoldExpiresAt, req.IdempotencyKey, hash, req.Client)
 	for i, p := range req.Passengers {
 		passengerID := uuid.New()
 		writes.Queue(`INSERT INTO passengers (id, booking_id, name, age, gender) VALUES ($1, $2, $3, $4, $5)`,
 			passengerID, b.ID, strings.TrimSpace(p.Name), p.Age, p.Gender)
-		writes.Queue(`INSERT INTO allocations (run_id, booking_id, passenger_id, berth_id, legs)
-			VALUES ($1, $2, $3, $4, int4range($5, $6))`,
-			run.id, b.ID, passengerID, chosen[i].id, b.From, b.To)
+		if chosen != nil {
+			writes.Queue(insertAllocation, run.id, b.ID, passengerID, chosen[i].id, b.From, b.To)
+		}
 	}
 }
 
 func changeFor(b Booking, kind Status) Change {
-	return Change{Kind: kind, BookingID: b.ID, From: b.From, To: b.To, Berths: b.Berths}
+	return Change{Kind: kind, BookingID: b.ID, From: b.From, To: b.To, Berths: b.Berths, WaitlistNumber: b.WaitlistNumber}
 }

@@ -68,6 +68,13 @@ func run() error {
 		_, err := store.ExpireDue(ctx)
 		return err
 	})
+	go every(ctx, 5*time.Second, "prepare charts", func(ctx context.Context) error {
+		n, err := store.ChartDue(ctx)
+		if n > 0 {
+			slog.Info("prepared charts", "runs", n)
+		}
+		return err
+	})
 	go every(ctx, time.Minute, "keep demo runs open", func(ctx context.Context) error {
 		return store.EnsureDemoRuns(ctx, cfg.demoProvider)
 	})

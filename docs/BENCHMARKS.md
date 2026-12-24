@@ -1,5 +1,7 @@
 # Benchmarks
 
+**Two engines, never compared.** The first part measures the flash-sale engine, which has been removed. Its commands work only on commit `f61c9f2` or earlier. The rail engine is at the end.
+
 This file contains only measurements that have been run from the commands below. The latest hosted fairness run is GitHub Actions `50008533371` on commit `ff2afa3`, using an Ubuntu runner, Go 1.27, Redis 7, Postgres 16 and k6 0.50.0.
 
 ## Reproduce

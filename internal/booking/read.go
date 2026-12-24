@@ -85,6 +85,10 @@ func (s *Store) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 type Availability struct {
 	FreeBerths int   `json:"free_berths"`
 	FarePaise  int64 `json:"fare_paise"` // for one passenger
+
+	WaitlistAhead     int   `json:"waitlist_ahead"` // parties waiting now, for any journey
+	WaitlistPlaces    int   `json:"waitlist_places"`
+	WaitlistDeduction int64 `json:"waitlist_deduction_paise"` // for one passenger
 }
 
 func (s *Store) Availability(ctx context.Context, runID uuid.UUID, from, to int) (Availability, error) {
@@ -99,8 +103,10 @@ func (s *Store) Availability(ctx context.Context, runID uuid.UUID, from, to int)
 		       (SELECT b.distance_km - a.distance_km FROM stations a JOIN stations b USING (train_id)
 		        WHERE a.train_id = r.train_id AND a.position = $2 AND b.position = $3),
 		       (SELECT count(*) FROM berths b WHERE b.run_id = r.id AND NOT EXISTS (
-		            SELECT 1 FROM allocations a WHERE a.berth_id = b.id AND a.active AND a.legs && int4range($2, $3)))
-		FROM runs r WHERE r.id = $1`, runID, from, to).Scan(&class, &km, &a.FreeBerths)
+		            SELECT 1 FROM allocations a WHERE a.berth_id = b.id AND a.active AND a.legs && int4range($2, $3))),
+		       w.parties, greatest(r.waitlist_limit - w.parties, 0)
+		FROM runs r, (SELECT count(*) AS parties FROM bookings WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted')) w
+		WHERE r.id = $1`, runID, from, to).Scan(&class, &km, &a.FreeBerths, &a.WaitlistAhead, &a.WaitlistPlaces)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Availability{}, ErrNotFound
 	}
@@ -111,6 +117,7 @@ func (s *Store) Availability(ctx context.Context, runID uuid.UUID, from, to int)
 		return Availability{}, fmt.Errorf("%w: the journey leaves the route", ErrInvalid)
 	}
 	a.FarePaise = s.rules.Tariffs[class].Fare(*km, 1)
+	a.WaitlistDeduction = s.rules.WaitlistDeduction
 	return a, nil
 }
 

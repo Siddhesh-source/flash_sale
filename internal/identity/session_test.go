@@ -1,11 +1,12 @@
 package identity
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"strings"
 	"testing"
 
-	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,13 +41,15 @@ func TestSessionRefusesForgeries(t *testing.T) {
 	require.NoError(t, err)
 	other, err := NewSessions("another secret entirely").ForOperator()
 	require.NoError(t, err)
-	// The old server signs with the same secret and trusts any typed name.
-	old, err := auth.New(secret).Issue("admin")
-	require.NoError(t, err)
+	// Sessions use a key derived from the secret, so another use of the same
+	// secret cannot make one.
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(forged))
+	raw := forged + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 
 	for name, bad := range map[string]string{
 		"empty": "", "no signature": forged, "changed payload": forged + "." + signature,
-		"expired": expired, "other secret": other, "old server's token": old,
+		"expired": expired, "other secret": other, "signed with the raw secret": raw,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := s.Parse(bad)

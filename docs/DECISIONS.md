@@ -461,3 +461,33 @@ Options: (A) only report it; (B) settle it by the normal rules, then report what
 Decision: B. Payments found this way are counted separately as missed.
 Why: the passenger gets the ticket or refund without waiting for a person.
 Consequences: a rising missed count means webhooks and polling are not working.
+
+## D-074: Promotion belongs to the run change, not to its callers
+Date: 2026-12-24 · Phase: 14 · Status: accepted
+Context: berths come free in release, expiry, cancellation and charting, and each must promote in the same transaction.
+Options: (A) each of them calls promotion; (B) the shared function that locks the run promotes whenever its changes freed a berth.
+Decision: B.
+Why: a new way to free a berth cannot forget the waitlist.
+Consequences: when someone is waiting, a change that frees a berth makes a few more round trips under the lock.
+
+## D-075: No cancellation after charting, and no PNR on the waitlist
+Date: 2026-12-24 · Phase: 14 · Status: accepted
+Context: the scope did not say either way.
+Decision: a finished chart is final, and a PNR means a confirmed berth.
+Why: after charting nobody could use a freed berth, and one meaning per identifier is easier to explain. Real waitlisted tickets do have a PNR.
+Consequences: a waiting passenger finds their booking through their account, not a number.
+
+## D-076: Waitlist size and charge are demo rules
+Date: 2026-12-24 · Phase: 14 · Status: accepted
+Context: sources disagree on the deduction, and no source gives a limit we can use.
+Decision: 10 parties per coach, stored on the run, and 60 rupees per passenger. Unpaid offers count toward the limit.
+Why: nobody should pay for a list that is already full.
+Consequences: both need an official source before they are called real rules.
+
+## D-077: The flash-sale engine goes, with its dashboards and workflows
+Date: 2026-12-24 · Phase: 14 · Status: accepted
+Context: the rail engine now covers the whole passenger path.
+Options: (A) keep the old engine for comparison; (B) remove it and everything that only measured or published it.
+Decision: B. Its benchmark results stay in `docs/BENCHMARKS.md`, marked as old.
+Why: two engines in one repository confuse readers, and one of its tests failed now and then because of a real race.
+Consequences: migration 6 drops its tables and cannot be undone. The code stays in Git history.

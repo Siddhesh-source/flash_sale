@@ -533,3 +533,15 @@ Surprise: the fault test passed, and still showed a gap. A berth can be held whi
 Diagram idea: four arrows (webhook, poll, browser, comparison) into one box, and three out (ticket, refund, review).
 
 First contact with the real sandbox: the documentation says a repeated receipt is refused, and Test Mode accepted it. A new order was also missing from the provider's own list for a short time. Nothing broke, because neither was the only safeguard, but our fake provider had copied the documentation instead of the behaviour.
+
+### Field note: the waitlist
+
+A freed berth has two people who want it: the one at the top of the waitlist, and whoever clicks next. If freeing and promoting are two steps, the second person can win. So they are one transaction, and the promotion lives in the function that every change goes through.
+
+"First in line" is not quite the rule. A family of four at the front would block a single traveller behind them for hours, so a party that does not fit is skipped. The rule we test is easier to check: after any change, nobody waiting would fit in the free berths.
+
+Cancelling hides a trap. While you read "you get your money back, minus 60 rupees", you may be promoted, and a confirmed ticket has no refund. So the button sends back the terms you saw. If they are no longer true, nothing happens and you see the new ones.
+
+Surprise: the race test passed, but the cancel almost always won, so it proved half of what it claimed. It now makes each side start late in turn, and fails if it does not see both results.
+
+Diagram idea: two passengers and one berth, with the stale quote bouncing back.

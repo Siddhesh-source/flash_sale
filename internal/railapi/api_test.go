@@ -3,6 +3,9 @@ package railapi
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,7 +18,6 @@ import (
 	"time"
 
 	"github.com/Siddhesh-source/flash-sale/internal/admission"
-	"github.com/Siddhesh-source/flash-sale/internal/auth"
 	"github.com/Siddhesh-source/flash-sale/internal/booking"
 	"github.com/Siddhesh-source/flash-sale/internal/cashier"
 	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
@@ -202,9 +204,12 @@ func TestANameOpensNoAccount(t *testing.T) {
 	newRun := map[string]any{"class": "3A", "coaches": 1, "opens_in_seconds": 60}
 	assertProblem(t, a.call("POST", "/admin/runs", first.token, newRun), http.StatusForbidden, "forbidden")
 
-	// A token from the old server names any subject, signed with a secret we share.
-	forged, err := auth.New(testConfig.Secret).Issue(first.id)
-	require.NoError(t, err)
+	// Sessions use a key derived from the secret, not the secret itself.
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+first.id+`","exp":4102444800}`))
+	mac := hmac.New(sha256.New, []byte(testConfig.Secret))
+	mac.Write([]byte(claims))
+	forged := claims + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	assertProblem(t, a.call("GET", "/api/bookings", forged, nil), http.StatusUnauthorized, "unauthorized")
 
 	assertProblem(t, a.call("POST", "/auth/operator", "", map[string]string{"password": "wrong"}), http.StatusUnauthorized, "unauthorized")
@@ -398,6 +403,49 @@ func TestPayAndGetATicketWithoutRedis(t *testing.T) {
 	for _, secret := range []string{ticket.str("pnr"), order, r.PaymentID} {
 		assert.NotContains(t, a.call("GET", "/api/runs/"+run+"/snapshot", "", nil).body, secret)
 	}
+}
+
+func TestWaitlistThroughTheAPI(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	_, err := a.db.Exec(t.Context(), `DELETE FROM berths WHERE run_id = $1 AND number > 1`, run)
+	require.NoError(t, err)
+	first, second := a.admittedGuest(run), a.admittedGuest(run)
+	ask := func(g guest) reply {
+		return a.call("POST", "/api/runs/"+run+"/waitlist", g.token, map[string]any{
+			"from": 0, "to": 3, "passengers": []map[string]any{{"name": "Ravi Secret", "age": 40, "gender": "M"}},
+		}, "Idempotency-Key", "w")
+	}
+	paid := func(b reply, g guest) reply {
+		_, r := a.payFor(b, g)
+		return a.call("POST", "/api/bookings/"+b.str("id")+"/payment/check", g.token, r)
+	}
+	assertProblem(t, ask(second), http.StatusConflict, "berths_available")
+	ticket := paid(a.book(run, first, "k"), first)
+	require.Equal(t, "booked", ticket.str("status"), ticket.body)
+	assertProblem(t, a.book(run, second, "k"), http.StatusConflict, "no_berths")
+	offer := ask(second)
+	require.Equal(t, http.StatusCreated, offer.status, offer.body)
+	assert.Equal(t, "wl_offered", offer.str("status"))
+	waiting := paid(offer, second)
+	assert.Equal(t, "waitlisted", waiting.str("status"), waiting.body)
+	assert.EqualValues(t, 1, waiting.json["wl_number"])
+
+	quoteAt := func(b reply) string { return "/api/bookings/" + b.str("id") + "/cancellation-quote" }
+	cancelAt := func(b reply) string { return "/api/bookings/" + b.str("id") + "/cancel" }
+	old := a.call("GET", quoteAt(waiting), second.token, nil)
+	assert.EqualValues(t, 60_00, old.json["deduction_paise"])
+	assertProblem(t, a.call("GET", quoteAt(waiting), first.token, nil), http.StatusNotFound, "not_found")
+	assertProblem(t, a.call("POST", cancelAt(waiting), first.token, old.json), http.StatusNotFound, "not_found")
+	assertProblem(t, a.call("POST", cancelAt(waiting), second.token, map[string]any{}), http.StatusConflict, "booking_changed")
+
+	quote := a.call("GET", quoteAt(ticket), first.token, nil)
+	assert.Equal(t, "cancelled", a.call("POST", cancelAt(ticket), first.token, quote.json).str("status"))
+	assertProblem(t, a.call("POST", cancelAt(waiting), second.token, old.json), http.StatusConflict, "booking_changed")
+	promoted := a.call("GET", "/api/bookings/"+waiting.str("id"), second.token, nil)
+	assert.Equal(t, "booked", promoted.str("status"))
+	assert.Contains(t, a.call("GET", "/api/notifications", second.token, nil).body, `"promoted"`)
+	assert.JSONEq(t, `{"notifications": []}`, a.call("GET", "/api/notifications", first.token, nil).body)
 }
 
 func TestWebhookIsSavedOnlyWhenSigned(t *testing.T) {

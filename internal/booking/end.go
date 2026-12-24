@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Release gives up a user's own hold. If the booking is in any other state it
+// Release gives up a user's own unpaid hold or waitlist offer. If the booking is in any other state it
 // changes nothing and returns the booking as it is.
 func (s *Store) Release(ctx context.Context, id, userID uuid.UUID) (Booking, error) {
 	b, err := s.Get(ctx, id, userID)
@@ -25,16 +25,16 @@ func (s *Store) Release(ctx context.Context, id, userID uuid.UUID) (Booking, err
 
 func (s *Store) release(ctx context.Context, tx pgx.Tx, runID, id uuid.UUID) error {
 	return changeIn(ctx, tx, runID, func(tx pgx.Tx, _ lockedRun, writes *pgx.Batch) ([]Change, error) {
-		return endBookings(ctx, tx, writes, Released, `WHERE k.id = $1 AND k.status = 'held'`, id)
+		return endBookings(ctx, tx, writes, Released, `WHERE k.id = $1 AND k.status IN ('held', 'wl_offered')`, id)
 	})
 }
 
-// ExpireDue ends every hold whose deadline has passed and returns how many it
+// ExpireDue ends every hold and waitlist offer whose deadline has passed and returns how many it
 // ended. Any number of replicas may call it: the run lock and the status check
 // let each hold expire once. A failure on one run does not stop the others.
 func (s *Store) ExpireDue(ctx context.Context) (int, error) {
 	rows, err := s.db.Query(ctx, `SELECT DISTINCT run_id FROM bookings
-		WHERE status = 'held' AND hold_expires_at <= clock_timestamp()`)
+		WHERE status IN ('held', 'wl_offered') AND hold_expires_at <= clock_timestamp()`)
 	if err != nil {
 		return 0, fmt.Errorf("find expired holds: %w", err)
 	}
@@ -50,7 +50,7 @@ func (s *Store) ExpireDue(ctx context.Context) (int, error) {
 		err := s.change(ctx, runID, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
 			var err error
 			changes, err = endBookings(ctx, tx, writes, Expired,
-				`WHERE k.run_id = $1 AND k.status = 'held' AND k.hold_expires_at <= $2`, runID, run.now)
+				`WHERE k.run_id = $1 AND k.status IN ('held', 'wl_offered') AND k.hold_expires_at <= $2`, runID, run.now)
 			return changes, err
 		})
 		if err != nil {

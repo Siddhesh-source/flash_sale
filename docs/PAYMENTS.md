@@ -10,7 +10,7 @@ Two providers speak the same protocol. Each run names the one it uses, and the p
 export FAKEPAY_URL=http://127.0.0.1:8091 DEMO_PROVIDER=fakepay
 export FAKEPAY_KEY_SECRET=$(openssl rand -hex 16) FAKEPAY_WEBHOOK_SECRET=$(openssl rand -hex 16)
 make run-fakepay &       # same variables for both
-make run-rail
+make run
 ```
 
 Make it misbehave while you use the page. Chances go from 0 to 1.
@@ -58,7 +58,7 @@ Its ledger is in memory. After a restart it no longer knows earlier orders, so c
 
 ## When money needs a person
 
-`GET /admin/money` lists open reviews and refunds, oldest first. `POST /admin/money/{id}/resolve` ends a review with `accept` (only while the booking is still held) or `refund`. Each decision is recorded in `operator_actions`.
+`GET /admin/money` lists open reviews and refunds, oldest first. `POST /admin/money/{id}/resolve` ends a review with `accept` (only while the berths or the waitlist place are still kept) or `refund`. Each decision is recorded in `operator_actions`.
 
 Watch these metrics. Each should be zero:
 

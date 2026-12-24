@@ -1,9 +1,0 @@
-category,label,value
-throughput,Postgres row lock,2186.32
-throughput,Postgres conditional,5710.73
-throughput,Redis plus Postgres,2270.38
-latency,P50,140.45
-latency,P95,347.40
-latency,P99,470.59
-overload,Shedding on admitted P99,116.71
-overload,Shedding off admitted P99,82.57

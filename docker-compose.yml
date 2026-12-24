@@ -6,6 +6,9 @@ services:
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes --appendfsync everysec --save 60 1
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
 
   postgres:
     image: postgres:18-alpine
@@ -17,55 +20,10 @@ services:
       - "5432:5432"
     volumes:
       - postgres18_data:/var/lib/postgresql
-
-  jaeger:
-    image: jaegertracing/all-in-one:1.57
-    environment:
-      - COLLECTOR_OTLP_ENABLED=true
-    ports:
-      - "16686:16686"   # Jaeger UI
-      - "4317:4317"     # OTLP gRPC receiver
-      - "4318:4318"     # OTLP HTTP receiver
-    restart: unless-stopped
-
-  prometheus:
-    image: prom/prometheus:v2.51.0
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports:
-      - "9090:9090"
-    restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
-  grafana:
-    image: grafana/grafana:10.4.0
-    ports:
-      - "3000:3000"
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-      - GF_USERS_ALLOW_SIGN_UP=false
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana:/var/lib/grafana/dashboards:ro
-    depends_on:
-      - prometheus
-    restart: unless-stopped
-
-  k6:
-    image: grafana/k6:0.50.0
-    command: run /scripts/load_test.js
-    volumes:
-      - ./k6:/scripts
-    environment:
-      - BASE_URL=http://host.docker.internal:8080
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    profiles:
-      - load-test   # only starts with: docker-compose --profile load-test up k6
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "user", "-d", "flashsale"]
+      interval: 2s
 
 volumes:
   redis_data:
   postgres18_data:
-  grafana_data:

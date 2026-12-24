@@ -43,6 +43,12 @@ h2 { font: 600 1.25rem/1.2 var(--sign); }
 .berths { font: 600 1.5rem/1.3 var(--mono); }
 .error { padding-left: .75rem; border-left: 3px solid var(--signal); color: var(--signal); }
 
+#news { padding: .75rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--rule); background: var(--band); }
+#news:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.5rem; }
+#news a { color: var(--go); }
+.terms { margin-top: 1.5rem; }
+.terms ul { margin-top: .5rem; padding-left: 1.25rem; }
+
 form { display: grid; gap: 1rem; margin-top: 1.5rem; }
 fieldset { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem 6.5rem; gap: .5rem; margin: 0; padding: 0; border: 0; }
 legend { margin-bottom: .25rem; padding: 0; font-weight: 600; }

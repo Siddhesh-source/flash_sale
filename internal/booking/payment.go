@@ -19,7 +19,7 @@ var (
 )
 
 // TermsVersion names the refund terms a passenger accepts before paying.
-const TermsVersion = "2026-12-24"
+const TermsVersion = "2026-12-24.2"
 
 // Currency is the only one we charge in.
 const Currency = "INR"
@@ -55,8 +55,8 @@ func (s *Store) AcceptTerms(ctx context.Context, id, userID uuid.UUID, terms str
 		return Order{}, err
 	}
 	switch b.Status {
-	case Held:
-	case Booked:
+	case Held, Offered:
+	case Booked, Waitlisted:
 		return Order{}, ErrAlreadyPaid
 	default:
 		return Order{}, ErrPaymentClosed
@@ -68,7 +68,7 @@ func (s *Store) AcceptTerms(ctx context.Context, id, userID uuid.UUID, terms str
 		WITH agreed AS (
 			UPDATE bookings SET terms_version = $2,
 				terms_accepted_at = CASE WHEN terms_version = $2 THEN terms_accepted_at ELSE clock_timestamp() END
-			WHERE id = $1 AND status = 'held' AND clock_timestamp() < pay_by - make_interval(secs => $3)
+			WHERE id = $1 AND status IN ('held', 'wl_offered') AND clock_timestamp() < pay_by - make_interval(secs => $3)
 			RETURNING id, run_id, fare_paise
 		)
 		SELECT r.provider, a.fare_paise, o.id, o.provider_order_id
@@ -181,8 +181,9 @@ func (s *Store) PaymentFailed(ctx context.Context, p Payment) error {
 // webhook, the poller and the comparison with the provider all end here, and
 // a repeat for the same payment ID changes nothing.
 //
-// One rule decides a late payment: it buys the ticket if the booking is still
-// held when this runs, whatever time the provider reports.
+// One rule decides a late payment: it buys the ticket, or the place on the
+// waitlist, if that is still kept when this runs, whatever time the provider
+// reports.
 func (s *Store) Settle(ctx context.Context, p Payment) error {
 	o, runID, err := s.orderAt(ctx, p.Provider, p.OrderID)
 	if errors.Is(err, ErrNotFound) {
@@ -216,17 +217,18 @@ func (s *Store) Settle(ctx context.Context, p Payment) error {
 			disposition, reason = "review", "amount or currency does not match the order"
 		case p.AlreadyRefunded:
 			disposition, reason = "review", "money was returned at the provider first"
-		case b.Status == Booked:
+		case b.Status == Booked || b.Status == Waitlisted:
 			disposition, reason = "refund", "the ticket was already paid for"
-		case b.Status != Held:
-			disposition, reason = "refund", "the hold had ended"
+		case !b.unpaid():
+			disposition, reason = "refund", "the booking had ended"
 		}
 		writes.Queue(insertCaptured, o.ID, o.BookingID, p.Provider, p.ID, p.AmountPaise, p.Currency, disposition, reason)
 		switch disposition {
 		case "refund":
 			writes.Queue(refundInFull, p.Provider, p.ID)
+			notify(writes, "payment_refunded", b.ID)
 		case "ticket":
-			return bookNow(writes, b)
+			return paidFor(ctx, tx, writes, b)
 		}
 		return nil, nil
 	})
@@ -244,7 +246,18 @@ const refundInFull = `
 	INSERT INTO refunds (payment_id, payment_paise, amount_paise)
 	SELECT id, amount_paise, amount_paise FROM payments WHERE provider = $1 AND provider_payment_id = $2`
 
-// bookNow queues the ticket for a held booking.
+// unpaid reports whether captured money may still buy this booking.
+func (b Booking) unpaid() bool { return b.Status == Held || b.Status == Offered }
+
+// paidFor queues what the money bought: a ticket or a place on the waitlist.
+func paidFor(ctx context.Context, tx pgx.Tx, writes *pgx.Batch, b Booking) ([]Change, error) {
+	if b.Status == Offered {
+		return joinWaitlist(ctx, tx, writes, b)
+	}
+	return bookNow(writes, b)
+}
+
+// bookNow queues the ticket for a paid booking that has its berths.
 func bookNow(writes *pgx.Batch, b Booking) ([]Change, error) {
 	pnr, err := newPNR()
 	if err != nil {
@@ -301,17 +314,20 @@ func (s *Store) ResolveReview(ctx context.Context, paymentID uuid.UUID, accept b
 			if err != nil {
 				return nil, err
 			}
-			if b.Status != Held {
+			if !b.unpaid() {
 				return nil, ErrCannotAccept
 			}
 			action, next = "review accepted", "ticket"
-			if changes, err = bookNow(writes, b); err != nil {
+			if changes, err = paidFor(ctx, tx, writes, b); err != nil {
 				return nil, err
 			}
 		}
 		writes.Queue(`UPDATE payments SET disposition = $2, updated_at = now() WHERE id = $1`, paymentID, next)
 		if !accept {
 			writes.Queue(refundInFull, provider, providerID)
+			if bookingID != nil {
+				notify(writes, "payment_refunded", *bookingID)
+			}
 		}
 		writes.Queue(`INSERT INTO operator_actions (actor, action, subject) VALUES ($1, $2, $3)`, actor, action, "payment "+paymentID.String())
 		return changes, nil
@@ -340,7 +356,7 @@ func (s *Store) OrdersToCheck(ctx context.Context, limit int) ([]Order, error) {
 			ORDER BY o.next_check_at LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
 		UPDATE payment_orders o SET next_check_at = clock_timestamp() + CASE
-			WHEN k.status = 'held' THEN interval '10 seconds'
+			WHEN k.status IN ('held', 'wl_offered') THEN interval '10 seconds'
 			ELSE least(greatest((clock_timestamp() - o.created_at) / 4, interval '1 minute'), interval '1 hour') END
 		FROM due, bookings k WHERE o.id = due.id AND k.id = o.booking_id
 		RETURNING o.id, o.booking_id, o.provider, o.provider_order_id, o.amount_paise`, limit)
@@ -395,12 +411,19 @@ func (s *Store) RefundsToSend(ctx context.Context, limit int) ([]Refund, error) 
 }
 
 // RefundResult saves what the provider said about one attempt. A processed
-// refund never changes again.
+// refund never changes again. The passenger is told about a failure.
 func (s *Store) RefundResult(ctx context.Context, r Refund, status, providerRefundID, problem string) error {
 	_, err := s.db.Exec(ctx, `
-		UPDATE refunds SET status = $3, provider_refund_id = coalesce(nullif($4, ''), provider_refund_id),
-		                   last_error = $5, updated_at = clock_timestamp()
-		WHERE id = $1 AND attempt = $2 AND status <> 'processed'`, r.ID, r.Attempt, status, providerRefundID, problem)
+		WITH saved AS (
+			UPDATE refunds SET status = $3, provider_refund_id = coalesce(nullif($4, ''), provider_refund_id),
+			                   last_error = $5, updated_at = clock_timestamp()
+			WHERE id = $1 AND attempt = $2 AND status <> 'processed'
+			RETURNING payment_id, status
+		)
+		INSERT INTO notifications (user_id, booking_id, kind)
+		SELECT k.user_id, k.id, 'refund_problem'
+		FROM saved JOIN payments p ON p.id = saved.payment_id JOIN bookings k ON k.id = p.booking_id
+		WHERE saved.status = 'failed' ON CONFLICT DO NOTHING`, r.ID, r.Attempt, status, providerRefundID, problem)
 	if err != nil {
 		return fmt.Errorf("save refund result: %w", err)
 	}
@@ -472,6 +495,7 @@ type Money struct {
 	Reference   string    `json:"reference,omitempty"` // the provider's payment ID
 	ExtraRefund *Money    `json:"extra_refund,omitempty"`
 	at          time.Time // when it was recorded
+	bought      bool      // this money paid for the ticket or waitlist place
 }
 
 // MoneyFor reads the payment state of several bookings at once.
@@ -483,11 +507,11 @@ func (s *Store) MoneyFor(ctx context.Context, bookingIDs ...uuid.UUID) (map[uuid
 		            WHEN p.disposition = 'review' THEN 'review'
 		            WHEN r.status = 'processed' THEN 'refunded'
 		            WHEN r.status = 'failed' OR r.attempt > 1 OR r.requested_at < clock_timestamp() - make_interval(secs => $2) THEN 'refund_delayed'
-		            ELSE 'refunding' END
+		            ELSE 'refunding' END, coalesce(p.disposition = 'ticket', false)
 		FROM payments p LEFT JOIN refunds r ON r.payment_id = p.id
 		WHERE p.booking_id = ANY ($1)
 		UNION ALL
-		SELECT booking_id, '', amount_paise, submitted_at, 'processing' FROM payment_orders
+		SELECT booking_id, '', amount_paise, submitted_at, 'processing', false FROM payment_orders
 		WHERE booking_id = ANY ($1) AND submitted_at IS NOT NULL
 		ORDER BY 4`, bookingIDs, s.rules.RefundLimit.Seconds())
 	if err != nil {
@@ -501,16 +525,16 @@ func (s *Store) MoneyFor(ctx context.Context, bookingIDs ...uuid.UUID) (map[uuid
 	captured := func(m Money) bool { return m.State != "none" && m.State != "failed" && m.State != "processing" }
 	var id uuid.UUID
 	var next Money
-	_, err = pgx.ForEachRow(rows, []any{&id, &next.Reference, &next.AmountPaise, &next.at, &next.State}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &next.Reference, &next.AmountPaise, &next.at, &next.State, &next.bought}, func() error {
 		now, m := out[id], next
 		switch {
 		case !captured(now):
 			out[id] = m
 		case !captured(m):
-		case now.State == "paid":
+		case now.bought:
 			now.ExtraRefund = &m
 			out[id] = now
-		case m.State == "paid":
+		case m.bought:
 			m.ExtraRefund = &now
 			out[id] = m
 		default:
@@ -563,7 +587,7 @@ func (s *Store) Unplaced(ctx context.Context, provider string, paymentIDs []stri
 			SELECT 1 FROM payments p LEFT JOIN bookings k ON k.id = p.booking_id
 			WHERE p.provider = $1 AND p.provider_payment_id = x AND (
 				p.disposition = 'review'
-				OR (p.disposition = 'ticket' AND k.status IN ('booked', 'waitlisted', 'cancelled'))
+				OR (p.disposition = 'ticket' AND k.status IN ('booked', 'waitlisted', 'cancelled', 'chart_cancelled'))
 				OR EXISTS (SELECT 1 FROM refunds r WHERE r.payment_id = p.id)))`, provider, paymentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("compare payments: %w", err)

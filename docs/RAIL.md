@@ -2,7 +2,7 @@
 
 > **The promise:** no berth is ever sold twice on the same stretch of track, every captured payment ends as a ticket, a waitlist place or a refund, and anyone can watch both hold during the opening rush.
 
-**Status: final scope, version 2, 2026-12-24.** Phases 11 to 13 are built: the engine core (`internal/booking`), accounts, waiting room, API and page (`cmd/api`), and payments (`internal/cashier`, `cmd/fakepay`). The Razorpay sandbox checklist has not been run (`docs/PAYMENTS.md`). `docs/PROGRESS.md` tracks the rest.
+**Status: final scope, version 2, 2026-12-24.** Phases 11 to 14 are built: the engine core with waitlist, cancellation and charting (`internal/booking`), accounts, waiting room, API and page (`cmd/api`), and payments (`internal/cashier`, `cmd/fakepay`). The Razorpay sandbox checklist is partly run (`docs/PAYMENTS.md`). `docs/PROGRESS.md` tracks the rest.
 
 This is the source of truth for phases 11 to 17. It replaces `docs/OVERHAUL.md` §3.1 to §3.4 and §3.6 for the rail engine, plus §5, §7, §9 and the Stripe line in §10. The principles in §8 there still apply. Prompts are in `prompt.md`. Version 2 follows three independent reviews; §19 lists what changed.
 
@@ -303,18 +303,22 @@ Our own tables cannot show a payment we never heard about. So a scheduled job li
 
 **Joining**
 - Offered only when the party does not fit. Making the offer reserves a place, so nobody pays for a full list.
-- Before paying, the passenger sees roughly how many parties are ahead, the chart time, the deduction and the chance of not being confirmed.
+- Before paying, the passenger sees roughly how many parties are ahead, the chart time, the deduction and that nobody can say how likely a berth is. We have no data for a number.
 - The waitlist number is issued at capture. Capture also runs promotion, in case a berth was freed while they paid.
 
 **Promotion**
+- It is part of the function that every change to a run goes through, so no code path can forget it.
+- A PNR is issued only when a booking has berths.
 - Paid entries are checked in number order, and each one that fits **completely** is booked. A party of 4 that does not fit does not block someone behind it.
 - **Rule we test:** after any transaction, no waitlisted booking could fit in the free berths.
 
 **Cancellation**
 - The passenger first gets a quote with status and refund. Cancelling sends those values back. If either has changed, for example because they were just promoted, nothing is cancelled and the new terms are shown.
+- After charting nothing can be cancelled, because nobody could use the berth.
 
 **Charting**
 - Runs move `SCHEDULED → OPEN → CLOSED → CHARTED`. New holds stop 10 minutes before charting.
+- A finished chart may add two revisions in that transaction, one before and one after the final promotion.
 - Charting is one transaction: expire unpaid bookings, run promotion, cancel and refund the remaining waitlist, mark the run `CHARTED`. A crash rolls it back and it runs again.
 - Money that arrives afterwards is refunded.
 
@@ -352,7 +356,7 @@ erDiagram
 | `refunds` | Payment (unique), amount, status, attempt, provider refund ID. Never more than the payment. |
 | `run_events` | `(run_id, revision)` primary key, public changes |
 | `notifications` | User, booking, kind; unique per cause |
-| `operator_actions` | Append-only, without personal data. The old engine owns the name `audit_log`. |
+| `operator_actions` | Append-only, without personal data |
 
 Each phase adds the tables its code uses.
 
@@ -515,7 +519,7 @@ In CI, a missing service **fails** the suite instead of skipping it. Tests also 
 
 ## 17. Existing defects
 
-Found by reading the code and checked by a second reviewer. None has been reproduced by a test yet. The rail engine replaces most of this code; "tested in" is the phase that proves the new code does not repeat the problem.
+Found by reading the code and checked by a second reviewer. None has been reproduced by a test yet. That code has been removed, so the paths below exist only in Git history. "Tested in" is the phase that proves the rail engine does not repeat the problem. R12 still applies, in `cmd/api/main.go`.
 
 | # | Defect | Where | Tested in |
 |---|---|---|---|
@@ -546,7 +550,7 @@ Every phase ends with green tests, updated docs and something to show in under t
 | 16 | Full proof suite and benchmarks | Evidence for every claim |
 | 17 | Security review, operations, deployment, README | A public link |
 
-The new engine is built beside the old one, which is removed in phase 14 once the new flow passes.
+The new engine was built beside the old one, which was removed in phase 14.
 
 **If time runs short, cut in this order:** second class, agent window, recorded replay, extra fault controls, then **waitlist and charting together**. Without them, sold out is final and nobody pays to wait.
 **Never cut:** §6.3, the saved webhook events, late-payment refunds, the provider comparison, or their tests.
