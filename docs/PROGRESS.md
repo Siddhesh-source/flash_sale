@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 14: Waitlist, cancellation and charting** (next, not started). Open from phase 13: the Razorpay sandbox checklist, which needs the owner's test keys. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
+Current phase: **Phase 15: Live events and the rush** (next, not started). Open from phase 13: three sandbox checklist steps that need a person to pay. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -17,8 +17,8 @@ Current phase: **Phase 14: Waitlist, cancellation and charting** (next, not star
 | 10 | Control room, deploy and polish | Closed early (2026-12-24) | Storefront and admin shell shipped; stampede and chaos panels were not built and move to phase 15 |
 | 11 | Engine core: schema, run lock, allocation | Done (2026-12-24) | `internal/booking`, `cmd/rush`; Redis copy measured as unnecessary. Passed CI with `-race` |
 | 12 | Identity, waiting room, booking API, read-only grid | Done (2026-12-24) | `cmd/api`, `internal/railapi`, `internal/waitingroom`, `internal/identity`, `api/rail.yaml` |
-| 13 | Payments and the passenger path | Done except the sandbox checklist (2026-12-24) | `internal/cashier`, `internal/razorpay`, `internal/fakepay`, `cmd/fakepay`. Checklist in `docs/PAYMENTS.md`: not yet run |
-| 14 | Waitlist, cancellation, charting, notifications | Not started | Old engine removed here |
+| 13 | Payments and the passenger path | Done except three sandbox steps (2026-12-24) | `internal/cashier`, `internal/razorpay`, `internal/fakepay`, `cmd/fakepay`. Checklist in `docs/PAYMENTS.md`: failure, closed tab and refund still to try |
+| 14 | Waitlist, cancellation, charting, notifications | Done (2026-12-24) | `internal/booking/waitlist.go`, `notify.go`. Old engine, its tables, storefront and dashboards removed |
 | 15 | Live events and the rush screen | Not started | |
 | 16 | Proof and benchmarks | Not started | Old benchmark numbers do not carry over |
 | 17 | Production readiness and release | Not started | Needs a hosting decision |
@@ -39,25 +39,21 @@ Phase 4 is complete: expiry, reconciliation, transactional outbox delivery and t
 
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
-- **Later:** Redis keyspace notifications remain deliberately out of scope; expiry uses polling so every replica follows the same path.
-- **Later:** A real payment provider, durable webhook ingress and multi-process payment orchestration remain out of scope.
 - **Later:** real identity-provider integration, refresh tokens and key rotation.
 - **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
-- **Later:** structured logging with `log/slog` and trace IDs (currently `log.Printf`).
-- **Later:** a fully process-killing harness and a production Toxiproxy topology; the proof suite keeps restart and timeout windows deterministic and isolated.
-- **Later:** hot-key sharding remains deferred until a dedicated single-key benchmark proves the Redis counter is the bottleneck.
-- **Later:** UI productization is planned as five quality gates and four implementation phases: flagship storefront, premium purchase experience, sandbox payment settlement, and operator control room. No UI implementation is included until the foundation is approved.
 
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
 - Raw webhook bodies are kept for good; `docs/RAIL.md` §14 wants them erased 30 days after the run.
-- Known race in the old engine: its reconciler can read Postgres before a concurrent reservation commits, and set Redis back for one pass. `TestC5_ReconcilerDoesNotOverwriteConcurrentReserve` failed 4 of 150 runs locally. Postgres still refuses to oversell. It goes away with the old engine in phase 14.
+- The static site on GitHub Pages still shows the old storefront. The workflow that published it is gone; phase 15 replaces the site with the recorded run, or the owner can switch Pages off.
+- Grafana and Prometheus setup went with the old metrics. Phase 17 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
+- A passenger with a confirmed ticket finds it after the run closes only through its link. A list of their bookings would help.
 - fakepay forgets its ledger when it restarts. Hosting it needs a file or its own database.
 - Automated browser tests for every passenger state (`docs/RAIL.md` §4.2), once the payment states exist.
-- Phase 14 removes `internal/admission` tokens, but `cmd/api` still uses its proof-of-work functions: keep those.
 
 ## Log
 
+- **2026-12-24, phase 14:** A full train now offers a waitlist. Any transaction that frees a berth promotes the next party that fits, cancelling follows the quoted terms, and charting closes a run in one transaction. The event replay checks the promotion rule after every revision, and an independent query checks it again. Tests cover promotion racing cancel in both orders, a connection killed just before the chart commits, a random run with everything at once, and partial refunds against fakepay's ledger with faults on. Three guards were removed one at a time, and the tests failed each time. The page was walked by hand: joining, waiting, stale terms after a promotion, cancelling, an unconfirmed ticket after charting, news, and 320px. Then the flash-sale engine, its tables and its storefront were removed.
 - **2026-12-24, phase 13:** A person can book, pay and see a ticket. Captured money becomes a ticket, a refund or a review in one settle function under the run lock. Tests cover every event order, both sides of the deadline, orders racing, lost replies, a crash after a webhook is saved, and failed refunds. One test runs 72 passengers and two workers with every fault on, then checks our records against the fake provider's own ledger. The page was walked by hand: paid, failed then paid, late payment refunded, and a lost webhook with the browser closed. Against Razorpay Test Mode, orders, listing and the comparison work and a person paid by test card and got a ticket. Failure and refund there are not yet tried.
 - **2026-12-24, phase 12:** Added `cmd/api`, a separate server for the rail engine that starts without Redis. Guest accounts with one-time recovery codes, operator sign-in, simulated one-time code, waiting room, booking API with stable error codes, and a page with the live chart. Tests cover defects R1, R2 and R6 to R10 through the real router, and the queue draw is checked with 2,000 people. The page was walked by hand in a browser: every state, refreshes, 320px, a full chart, an expired hold and Redis stopping mid-session. There are no automated browser tests yet. Locally Redis was a stand-in (miniredis); CI uses the real one.
 - **2026-12-24, phase 11:** Built `internal/booking`: hold, release and expire under one lock per run, best-fit berths, server-side fares, gap-free `run_events`, and an audit that ignores the `active` flag. The schema refuses eleven kinds of bad row through direct SQL. Tests cover contention, retries, exact deadlines, lock waits and event replay; two of them fail when the run lock is removed. Added `cmd/rush` and `make rush`. Moved Compose, benchmarks and proof containers to Postgres 18, and put a lock around migrations. Two surprises: cold connections planned queries while holding the lock (hold P99 837 ms cold, 8 to 13 ms warm), and PL/pgSQL ends an `IF` at the first `THEN`, even one inside a `CASE`.

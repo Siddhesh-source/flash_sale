@@ -1,15 +1,14 @@
 # flash-sale
 
-A Go booking engine for a fictional Tatkal train. Its promise: **no berth is sold twice on the same stretch of track, and no captured payment is lost**, and we can prove it. It grew out of a flash-sale engine, which stays in the repo until the rail engine replaces it.
+A Go booking engine for a fictional Tatkal train. Its promise: **no berth is sold twice on the same stretch of track, and no captured payment is lost**, and we can prove it. It grew out of a flash-sale engine, which has been removed.
 
 ## Before any task
-Read `docs/RAIL.md` (scope, and the source of truth for phases 11 to 17), `docs/OVERHAUL.md` (background and the old engine), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
+Read `docs/RAIL.md` (scope, and the source of truth for phases 11 to 17), `docs/OVERHAUL.md` (background: the removed flash-sale engine), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
 
 ## Rules
 - **Correctness first,** then proof, then speed, then features.
 - **One state machine** (`docs/RAIL.md` §5). Every transition is atomic and idempotent, and locks its run first (§6.2). No network call happens while a lock is held.
 - **Postgres decides who gets a berth.** Its constraints refuse overlapping active allocations and tickets without a berth (§6.3). Redis never reserves anything.
-- **Old engine** (`internal/store`, `internal/reservation` and related packages): keep it passing, but add nothing to it.
 - **Simple, explainable Go:** standard library first; no ORM, no DI framework, no generic repository layer, no `utils` package; an interface only when two real implementations exist; packages named after domain concepts.
 - **No claim without evidence.** Numbers come only from `docs/BENCHMARKS.md`. Never invent results.
 - **Never commit red:** `go build ./... && go vet ./... && go test -race ./...` (and `make verify` once it exists) must pass.
@@ -38,4 +37,3 @@ Read `docs/RAIL.md` (scope, and the source of truth for phases 11 to 17), `docs/
 - Drive C: is nearly full: keep Go caches on D: with `GOMODCACHE=D:/go-sdk/cache/mod GOCACHE=D:/go-sdk/cache/build GOTMPDIR=D:/go-sdk/cache`.
 - Store tests need `TEST_DATABASE_URL`. A throwaway trust-auth cluster lives in `D:\mit wpu hackathob\.scratch\pgtest`: start it with `pg_ctl -D "D:/mit wpu hackathob/.scratch/pgtest" -o "-p 55432 -c listen_addresses=127.0.0.1" -l "D:/mit wpu hackathob/.scratch/pgtest/log.txt" start` (binaries in `C:\Program Files\PostgreSQL\18\bin`), then use `postgres://postgres@127.0.0.1:55432/flashsale_test?sslmode=disable`.
 - Docker Desktop is required for infrastructure, integration tests and testcontainers (not installed yet).
-- Integration and chaos tests are behind build tags: `-tags integration`, `-tags chaos`.
