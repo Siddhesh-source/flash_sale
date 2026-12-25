@@ -3,32 +3,33 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Demo Express berth booking</title>
-    <meta name="description" content="Book berths on a fictional train and watch the chart fill in." />
+    <title>Book a berth</title>
+    <meta name="description" content="Book berths on a fictional train and watch the coach fill in." />
     <link rel="stylesheet" href="/assets/styles.css" />
   </head>
   <body>
     <a class="skip" href="#panel">Skip to booking</a>
     <header>
-      <p class="train">Demo Express</p>
-      <nav id="runs" aria-label="Class"></nav>
-      <p class="sandbox">Fictional train. No real tickets. Please do not enter real details.</p>
-      <a href="/rush">Watch the opening rush</a>
+      <a class="train" href="/">Tatkal booking</a>
+      <nav class="pages" aria-label="Pages">
+        <a href="/">Trains</a>
+        <a href="/trips">My trips</a>
+        <a href="/rush">Opening rush</a>
+      </nav>
+      <p class="sandbox">Fictional trains. Please do not enter real details.</p>
     </header>
+    <section id="run" aria-label="Your train"></section>
     <section id="news" aria-label="News about your bookings" role="status" hidden></section>
     <main>
       <section id="panel" aria-label="Your booking" tabindex="-1">
         <noscript>This page needs JavaScript.</noscript>
       </section>
       <section id="chart" aria-labelledby="chart-title">
-        <h2 id="chart-title">Reservation chart</h2>
-        <p class="promise">One berth can carry two passengers, but never on the same stretch.</p>
-        <ul class="key">
-          <li><i class="swatch booked"></i>Booked</li>
-          <li><i class="swatch held"></i>Held</li>
-          <li><i class="swatch"></i>Free</li>
-          <li><i class="swatch yours"></i>Yours</li>
-        </ul>
+        <div class="chart-head">
+          <h2 id="chart-title">Berths</h2>
+          <div id="views" class="switch" role="group" aria-label="View"></div>
+        </div>
+        <ul class="key" id="key"></ul>
         <p id="chart-state" class="promise" role="status"></p>
         <div id="grid"></div>
       </section>

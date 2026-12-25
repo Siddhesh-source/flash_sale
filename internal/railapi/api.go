@@ -89,8 +89,19 @@ func (a *API) Router() http.Handler {
 	if err != nil {
 		panic(err) // the directory is compiled in
 	}
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "index.html") })
-	r.Get("/rush", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "rush.html") })
+	page := func(name string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) }
+	}
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("run") { // where links to a run used to point
+			http.Redirect(w, r, "/book?"+r.URL.RawQuery, http.StatusMovedPermanently)
+			return
+		}
+		page("trains.html")(w, r)
+	})
+	r.Get("/book", page("book.html"))
+	r.Get("/trips", page("trips.html"))
+	r.Get("/rush", page("rush.html"))
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	r.Get("/readyz", handle(a.readiness))
