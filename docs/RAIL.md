@@ -554,7 +554,7 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
-`make guards` takes away 87 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+`make guards` takes away 89 guards one at a time, in Go, SQL, Lua and TypeScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. Playwright drives the pages against a real server, with a reload in every state, and compares a picture of each state at three widths (`web/tests`). One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 

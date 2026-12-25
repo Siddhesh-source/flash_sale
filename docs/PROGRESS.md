@@ -28,7 +28,7 @@ Current phase: **Phase 18**, live on AWS. It waits for the account, its opening 
 | 21 | Berth choice | Done, two targets missed in the hardest demand (2026-12-25) | Exact choice, wishes, reasons, picked berths. Numbers in `docs/BENCHMARKS.md` |
 | 22 | Distributed rate limiter | Planned | |
 | 23 | Accounts | Built (2026-12-25) | `internal/identity`, `internal/mail`, `cmd/fakeid`, `/account`. Open: the redirect address in the Google console, then one sign-in with real Google and one real email |
-| 24 | Product pages | Planned | After 19, 20 and 21 |
+| 24 | Product pages | Built (2026-12-25) | `web/`, `internal/railapi/pages.go`. Open: five people book without help. The picture job in CI has not run on a hosted machine yet |
 | 25 | PDF, verify page, email | Planned | |
 | 26 | Load across all trains | Planned | After 22 and 23 |
 | 27 | Landing page | Planned | After 26, because it quotes its numbers |
@@ -44,7 +44,6 @@ New plan in `docs/BLOG.md`: five posts about this engine, all with evidence read
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
 - **Later:** key rotation for sessions.
-- **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
 
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
@@ -56,11 +55,11 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.
 - Grafana and Prometheus setup went with the old metrics. Phase 18 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
 - The rush page still names itself "Demo Express" and has no site navigation.
+- Razorpay sets a few inline styles that our policy refuses. The payment window works without them.
 - Bots with one address each still win about twice their share. Closing that gap needs proof that a person is one person, such as a checked phone number.
 - The queue was tested only with a stand-in Redis at 100,000 and more. Run it once with real Redis on the chosen host.
 - The CDN needs a cache rule for `/api/runs/*/status` and `/snapshot`; JSON is not cached by default. Check that it keeps an answer for one second.
 - fakepay forgets its ledger when it restarts. Hosting it needs a file or its own database.
-- Automated browser tests for every passenger state (`docs/RAIL.md` §4.2), once the payment states exist.
 
 ## Log
 

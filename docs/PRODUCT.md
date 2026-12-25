@@ -123,6 +123,8 @@ flowchart LR
 | **Ticket** `/tickets/{pnr}` | The ticket, PDF, calendar file, cancellation, and a **timeline of your money**: paid at, settled at, refunded at |
 | **My trips** `/trips` | Coming up, past, refunds under way, saved passengers |
 
+> **Built** (phase 24), except the PDF and the calendar file, which are phase 25. "Settled at" is not shown: we do not record it.
+
 Berths left are advice, not a promise, and the page says when it last looked. Only a hold is a promise.
 
 **Rules for every page:** each state has its own address and survives a reload. Loading, empty, error and paused states are designed, not left over. It works at 320 px, by keyboard and with a screen reader (WCAG 2.2 AA).

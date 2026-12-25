@@ -103,6 +103,8 @@ make run-fakepay &
 make run
 ```
 
+The pages are React and TypeScript in `web/`. `make web` builds them into the server and needs Node 22.18 or later. Without that step the API works, and a stand-in page says what to run.
+
 Open <http://localhost:8080/rush> to watch 600 bots rush a train of their own every few minutes. Press "Try to sell a berth twice" to see Postgres refuse. Signed in as an operator, you can also lose payment messages, fail payments and stop holds from expiring.
 
 Without Google and mail settings, everyone books as a guest. To try Google sign-in without Google, run `make run-fakeid` and set `GOOGLE_ISSUER=http://127.0.0.1:8092` with any client ID and secret.
@@ -135,10 +137,12 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 ```bash
 make test      # all tests with the race detector; needs TEST_DATABASE_URL and TEST_REDIS_URL
 make verify    # build, vet, tests and lint
+make web-check # types against api/rail.yaml, and the compiler
+make web-test  # drives the pages in a browser
 ```
 
 ```
-cmd/api          server, page and background jobs
+cmd/api          server and background jobs
 cmd/fakepay      pretend payment provider with its own ledger
 cmd/fakeid       pretend Google, for trying sign-in on one machine
 cmd/rush         command-line rush against the engine
@@ -152,6 +156,7 @@ internal/rush        the bots on the rush screen
 internal/waitingroom the queue: counts in Redis, turns
 internal/draw        signed tickets and the draw for places
 internal/identity    guests, accounts, sessions and operators
+web                  the pages, and their browser tests
 migrations           schema, applied on startup
 ```
 

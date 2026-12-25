@@ -788,3 +788,45 @@ Context: the security review of sign-in found that deleting an account left the 
 Options: (A) search them when an account is deleted; (B) drop the body once it is applied.
 Choice: B. The event ID stays, so a repeat is still noticed. A body we could not read is kept until someone has looked.
 Why: a refund can arrive after the account is gone, and A would miss it.
+
+## D-120: Few packages for the pages
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Choice: the browser gets `react` and `react-dom` and nothing else. Building needs `vite`, `@vitejs/plugin-react`, `typescript` and `openapi-typescript`. Tests need `@playwright/test`, `@axe-core/playwright` and `pg`, which moves deadlines in the test database.
+Why: each package is code to trust and to update. Seven addresses need 60 lines of our own, not a router. TypeScript stays at 5.9, because `openapi-typescript` 7 asks for version 5.
+Consequences: a page pays about 75 kB for React before our own code.
+
+## D-121: A plain go build still works
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Options: (A) commit the built files; (B) require Node; (C) embed the build if it is there, and a stand-in page if not.
+Choice: C. Built files are not in Git.
+
+## D-122: The API document is checked from both sides
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Choice: the page types are generated from `api/rail.yaml`, and CI fails when they are old. Every answer in the Go API tests is held against the same document.
+Why: generated types only prove that the page believes the document. The first run of the second check found three undescribed fields, a missing error code and an undescribed answer.
+
+## D-123: The booking is a store without page code
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Choice: `web/src/book/engine.ts` asks the server where you are and holds one state. React draws it.
+Why: the rules about reloads, retries and polling were hard won, and moved over with little change. State spread over components would hide them.
+
+## D-124: Offline keeps the last screen
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Choice: if the server cannot be reached, is busy or fails, the page keeps what it knew and says since when. The error page is for those we know nothing about.
+Why: someone who holds a berth should not lose sight of the deadline because of a tunnel.
+
+## D-125: Pictures are compared on Windows
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Options: (A) a Linux container for everyone; (B) a Windows job in CI.
+Choice: B. The owner's machine has no Docker, and letters are drawn differently on each system. Up to 2% of the dots may differ. Only one picture of a booking shows the whole coach, so the set stays near 6 MB.
+Consequences: the hosted Windows version may still draw letters differently. The first CI run will tell.
+
+## D-126: The policy stays strict for Razorpay
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Context: Razorpay's script sets inline styles on our page, and our policy refuses them.
+Choice: keep refusing. The window opens and works; allowing inline styles would weaken every page for a cosmetic detail.
+
+## D-127: Only accounts keep passengers
+Date: 2026-12-25 · Phase: 24 · Status: accepted
+Choice: up to eight, saved when the person ticks a box, part of the data download, and erased with the account. Guests have none.
+Why: a guest's browser may be a shared one.
