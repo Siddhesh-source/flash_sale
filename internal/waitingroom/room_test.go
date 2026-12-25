@@ -30,7 +30,7 @@ func newRoom(t *testing.T, rate float64, turn time.Duration) *Room {
 	require.NoError(t, err)
 	rdb := redis.NewClient(opts)
 	t.Cleanup(func() { _ = rdb.Close() })
-	return New(rdb, Rules{Rate: rate, Turn: turn, FrontPerAddress: 4}, "secret")
+	return New(rdb, Rules{Rate: rate, Turn: turn, FrontPerAddress: 4}, uuid.NewString()) // a budget of its own
 }
 
 // guest is someone in the queue, by default from an address of their own.
@@ -131,20 +131,98 @@ func TestQuietSpellDoesNotSaveUpAdmissions(t *testing.T) {
 	run := uuid.New()
 	opens := time.Now().Add(-time.Hour)
 	join(t, r, run, opens)
+	time.Sleep(2 * time.Second) // twenty turns pass, and one person waits
 	_, err := r.Line(t.Context(), run)
 	require.NoError(t, err)
-	time.Sleep(time.Second) // ten turns' worth of quiet
 	burst := make([]guest, 50)
 	for i := range burst {
 		burst[i] = join(t, r, run, opens)
 	}
 	line, err := r.Line(t.Context(), run)
 	require.NoError(t, err)
-	assert.Less(t, line.Lanes[0].Line, uint64(20))
+	assert.Less(t, line.Lanes[0].Line, uint64(15))
 	require.Eventually(t, func() bool {
 		later, err := r.Line(t.Context(), run)
 		return err == nil && later.Lanes[0].Line >= line.Lanes[0].Line+5
 	}, 3*time.Second, 50*time.Millisecond, "the line still moves")
+}
+
+// A long quiet spell is no different. The first arrival ends it.
+func TestLongQuietSpellDoesNotSaveUpAdmissions(t *testing.T) {
+	r := newRoom(t, 10, time.Minute)
+	run := uuid.New()
+	opens := time.Now().Add(-time.Hour)
+	for range 50 {
+		join(t, r, run, opens)
+	}
+	line, err := r.Line(t.Context(), run)
+	require.NoError(t, err)
+	assert.Less(t, line.Lanes[0].Line, uint64(20))
+}
+
+// Every run with people waiting gets the same part of one budget, and what a
+// quiet run leaves goes to the busy ones.
+func TestRunsShareOneBudget(t *testing.T) {
+	const budget = 100
+	r := newRoom(t, budget, time.Minute)
+	opens := time.Now().Add(-time.Hour)
+	runs := make([]uuid.UUID, 5)
+	for i := range runs {
+		runs[i] = uuid.New()
+		join(t, r, runs[i], opens)
+		require.NoError(t, r.rdb.HSet(t.Context(), key(runs[i], "meta"), "late0", 1000).Err())
+	}
+	lines := func() (all [5]uint64) {
+		for i, run := range runs {
+			line, err := r.Line(t.Context(), run)
+			require.NoError(t, err)
+			all[i] = line.Lanes[0].Line
+		}
+		return all
+	}
+	// looks lets the lines move for a while, as waiting pages do.
+	looks := func(d time.Duration) (moved [5]uint64, took float64) {
+		before, start := lines(), time.Now()
+		for time.Since(start) < d {
+			time.Sleep(20 * time.Millisecond)
+			lines()
+		}
+		after := lines()
+		for i := range after {
+			moved[i] = after[i] - before[i]
+		}
+		return moved, time.Since(start).Seconds()
+	}
+	moved, took := looks(2 * time.Second)
+	total := uint64(0)
+	for _, n := range moved {
+		total += n
+		assert.InDelta(t, budget*took/5, n, 5, "an equal part")
+	}
+	assert.InDelta(t, budget*took, total, 20, "one budget, however many runs")
+
+	for _, run := range runs[1:] { // everyone else has had their turn
+		require.NoError(t, r.rdb.HSet(t.Context(), key(run, "meta"), "line0", 1000).Err())
+	}
+	lines()
+	moved, took = looks(time.Second)
+	assert.InDelta(t, budget*took, moved[0], 15, "the busy run gets all of it")
+}
+
+// Turns are what costs the server work, so they have one budget as well.
+func TestTurnsShareOneBudget(t *testing.T) {
+	r := newRoom(t, 10, time.Minute)
+	opens := time.Now().Add(-time.Hour)
+	in := 0
+	for range 40 { // one person for each train, all at once
+		run := uuid.New()
+		g := join(t, r, run, opens)
+		require.NoError(t, r.rdb.HSet(t.Context(), key(run, "meta"), "line0", 1).Err())
+		if enter(t, r, run, g).State == Admitted {
+			in++
+		}
+	}
+	assert.InDelta(t, 20, in, 5)
 }
 
 // The first four tickets of an address are in front. The rest wait until the
@@ -210,7 +288,7 @@ func TestLineHurriesPastEmptyPlaces(t *testing.T) {
 	join(t, r, run, opens)
 	speed := func(taken int, ago time.Duration) int64 {
 		require.NoError(t, r.rdb.HSet(t.Context(), key(run, "meta"), "late0", 1_000_000, "taken", taken,
-			"step_at", time.Now().Add(-ago).UnixMilli(), "moved", time.Now().UnixMilli()).Err())
+			"step_at", time.Now().Add(-ago).UnixMilli()).Err())
 		line, err := r.Line(t.Context(), run)
 		require.NoError(t, err)
 		return line.PerSecond

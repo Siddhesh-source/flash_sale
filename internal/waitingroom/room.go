@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,7 @@ var queueScript = redis.NewScript(queueSource)
 
 // Rules are the limits of a room.
 type Rules struct {
-	Rate            float64       // people admitted per second
+	Rate            float64       // people admitted per second, to all runs together
 	Turn            time.Duration // time to book once admitted
 	Pause           time.Duration // start of a turn in which nobody can book, so that speed wins nothing
 	FrontPerAddress int           // tickets of one address in the front lane
@@ -75,10 +76,12 @@ type Room struct {
 	rdb             *redis.Client
 	rules           Rules
 	tickets, places []byte
+	busy, shared    string // keys that all runs share
 }
 
 func New(rdb *redis.Client, rules Rules, secret string) *Room {
-	return &Room{rdb: rdb, rules: rules,
+	name := "queues:" + hex.EncodeToString(identity.DeriveKey(secret, "queues")[:8])
+	return &Room{rdb: rdb, rules: rules, busy: name + ":busy", shared: name + ":shared",
 		tickets: identity.DeriveKey(secret, "queue ticket"), places: identity.DeriveKey(secret, "draw")}
 }
 
@@ -98,7 +101,7 @@ func (r *Room) Join(ctx context.Context, run, user uuid.UUID, address string, op
 	if err != nil {
 		return "", fmt.Errorf("start queue: %w", err)
 	}
-	got, err := r.call(ctx, 3, []string{key(run, "meta"), key(run, "from:"+address)}, "join", r.rules.Rate, opensAt.UnixMilli(),
+	got, err := r.call(ctx, 3, []string{key(run, "meta"), r.busy, r.shared, key(run, "from:"+address)}, "join", r.rules.Rate, opensAt.UnixMilli(),
 		epoch.Int64()+1, closesAt.Add(time.Hour).UnixMilli(), r.rules.FrontPerAddress)
 	if err != nil {
 		return "", err
@@ -124,10 +127,15 @@ type Line struct {
 	PerSecond   int64   `json:"per_second"` // how fast the line moves now
 }
 
+// Waiting reports whether anyone has a ticket whose turn has not come.
+func (l Line) Waiting() bool {
+	return slices.ContainsFunc(l.Lanes[:], func(l Lane) bool { return l.Line < l.Drawn+l.Late })
+}
+
 func (r *Room) Line(ctx context.Context, run uuid.UUID) (Line, error) {
 	print := draw.Fingerprint(r.seed(run))
 	line := Line{Fingerprint: hex.EncodeToString(print[:])}
-	got, err := r.call(ctx, 9, []string{key(run, "meta")}, "look", r.rules.Rate)
+	got, err := r.call(ctx, 9, []string{key(run, "meta"), r.busy, r.shared}, "look", r.rules.Rate)
 	if err != nil || got == nil {
 		return line, err
 	}
@@ -164,7 +172,7 @@ func (r *Room) Enter(ctx context.Context, run, user uuid.UUID, text string) (Pos
 	if place >= lane.Line {
 		return Position{State: Queued, Ahead: place - lane.Line}, nil
 	}
-	_, err = r.call(ctx, 3, []string{key(run, "meta"), key(run, "turn:"+user.String())}, "turn", r.rules.Rate,
+	_, err = r.call(ctx, 3, []string{key(run, "meta"), r.busy, r.shared, key(run, "turn:"+user.String())}, "turn", r.rules.Rate,
 		fmt.Sprintf("%d:%d", ticket.Lane, ticket.Late), r.rules.Turn.Milliseconds())
 	if err != nil {
 		return Position{}, err
