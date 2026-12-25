@@ -4,6 +4,11 @@ flash-sale/
 # Binaries
 bin/
 dist/
+!web/dist/
+web/dist/app/
+node_modules/
+web/test-results/
+web/playwright-report/
 *.exe
 *.exe~
 *.dll
