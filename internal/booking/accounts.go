@@ -82,7 +82,7 @@ func (s *Store) moveBookings(ctx context.Context, guest, account uuid.UUID) (don
 }
 
 // closeUser also replaces the recovery code with one that nobody has.
-const closeUser = `UPDATE users SET closed_at = now(), display_name = 'Closed', email = NULL, recovery_hash = sha256(gen_random_uuid()::text::bytea) WHERE id = $1`
+const closeUser = `UPDATE users SET closed_at = now(), display_name = 'Closed', email = NULL, passengers = '[]', recovery_hash = sha256(gen_random_uuid()::text::bytea) WHERE id = $1`
 
 // DeleteAccount removes who a user is and keeps what was sold: bookings, amounts
 // and berths stay, without names. It is refused while a train could still leave
@@ -112,6 +112,40 @@ func (s *Store) DeleteAccount(ctx context.Context, user uuid.UUID) error {
 	})
 	if err != nil {
 		return fmt.Errorf("delete account: %w", err)
+	}
+	return nil
+}
+
+const maxSaved = 8
+
+// SavedPassengers are the people an account books for often.
+func (s *Store) SavedPassengers(ctx context.Context, user uuid.UUID) ([]Passenger, error) {
+	list := []Passenger{}
+	err := s.db.QueryRow(ctx, `SELECT passengers FROM users WHERE id = $1`, user).Scan(&list)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) { // a guest who never booked has no row
+		return nil, fmt.Errorf("read saved passengers: %w", err)
+	}
+	return list, nil
+}
+
+// SavePassengers replaces the whole list. Guests have none, because anyone who
+// uses their browser could read it.
+func (s *Store) SavePassengers(ctx context.Context, user uuid.UUID, list []Passenger) error {
+	if len(list) > maxSaved {
+		return fmt.Errorf("%w: an account keeps up to %d passengers", ErrInvalid, maxSaved)
+	}
+	if err := checkPassengers(list); err != nil {
+		return err
+	}
+	if list == nil {
+		list = []Passenger{}
+	}
+	done, err := s.db.Exec(ctx, `UPDATE users SET passengers = $2 WHERE id = $1 AND verified_at IS NOT NULL AND closed_at IS NULL`, user, list)
+	if err != nil {
+		return fmt.Errorf("save passengers: %w", err)
+	}
+	if done.RowsAffected() == 0 {
+		return ErrGuest
 	}
 	return nil
 }

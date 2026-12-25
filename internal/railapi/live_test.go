@@ -42,7 +42,8 @@ func (a app) churn(run string, n int) {
 			from := rand.IntN(6)
 			b, err := a.store.Hold(context.Background(), booking.HoldRequest{RunID: id, UserID: user, IdempotencyKey: uuid.NewString(),
 				From: from, To: from + 1 + rand.IntN(6-from), Passengers: []booking.Passenger{{Name: "Test", Age: 30, Gender: "X"}, {Name: "Test", Age: 30, Gender: "X"}}})
-			if errors.Is(err, booking.ErrNoBerths) || errors.Is(err, booking.ErrAlreadyBooked) {
+			if errors.Is(err, booking.ErrNoBerths) || errors.Is(err, booking.ErrAlreadyBooked) ||
+				errors.Is(err, booking.ErrAccountLimit) { // the bots of earlier runs of this test
 				return
 			}
 			if !assert.NoError(a.t, err) || rand.IntN(3) == 0 {

@@ -172,7 +172,7 @@ func TestSignInReturnsOnlyToOurPages(t *testing.T) {
 	for next, want := range map[string]string{
 		"/trips": "/trips", "/book?run=1": "/book?run=1", "": "/account",
 		"https://evil.example/": "/account", "//evil.example/book": "/account", `/\evil.example`: "/account", `\\evil.example`: "/account",
-		"/book/../../evil": "/account", "javascript:alert(1)": "/account", "/auth/google": "/account", "/book?a=\r\nSet-Cookie: x": "/account",
+		"/book/../../evil": "/account", "/book/..%2f..%2fevil": "/account", "/book/7?from=PUNE": "/book/7?from=PUNE", "/tickets/A%0aB": "/tickets/A%0aB", "/book/7/8": "/account", "/rush": "/account", "javascript:alert(1)": "/account", "/auth/google": "/account", "/book?a=\r\nSet-Cookie: x": "/account",
 		"http:/book": "/account", "//x@/book": "/account", "/%2f/evil.example": "/account",
 	} {
 		assert.Equal(t, want, ownPage(next), "%q", next)

@@ -1,8 +1,8 @@
-// Runs the page's own live.js against a real server over a bad connection:
+// Runs the page's own live.ts against a real server over a bad connection:
 // events are lost or repeated and connections break. It prints the grid once it
 // has caught up with the revision it reads from standard input.
 import { createInterface } from "node:readline";
-import { follow } from "../assets/live.js";
+import { follow } from "../../../web/src/live.ts";
 
 const [base, run, seed] = process.argv.slice(2);
 let state = Number(seed);
@@ -12,7 +12,7 @@ const seen = { opened: 0, lost: 0, repeated: 0, cut: 0, lostLast: false };
 let target = Infinity;
 let grid = null;
 
-// The little of EventSource that live.js uses, with faults. Until the target is
+// The little of EventSource that live.ts uses, with faults. Until the target is
 // known it is noisy; the event that carries the target is then lost once.
 function open(url) {
   seen.opened++;

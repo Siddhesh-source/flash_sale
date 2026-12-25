@@ -27,6 +27,7 @@ var (
 	ErrNoBerths      = errors.New("no berths for this journey")
 	ErrAgentWindow   = errors.New("agents cannot book yet")
 	ErrTooManyHolds  = errors.New("too many bookings from this address")
+	ErrGuest         = errors.New("only an account can do this")
 	ErrAccountLimit  = errors.New("this account has too many bookings on trains still to come")
 
 	ErrWaitlistFull   = errors.New("the waitlist is full")

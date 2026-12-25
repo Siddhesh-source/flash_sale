@@ -152,6 +152,7 @@ func (a app) call(method, path, cookies string, body any, headers ...string) rep
 	a.ServeHTTP(rec, req)
 	r := reply{status: rec.Code, body: rec.Body.String(), header: rec.Header()}
 	_ = json.Unmarshal(rec.Body.Bytes(), &r.json)
+	followsContract(a.t, method, path, r)
 	return r
 }
 
@@ -650,7 +651,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 	api := New(nil, nil, nil, func(context.Context) error { return nil }, nil, nil, testConfig)
 	var got []string
 	require.NoError(t, chi.Walk(api.Router().(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if !slices.Contains([]string{"/assets/*", "/", "/book", "/trips", "/account", "/rush"}, route) {
+		if !slices.Contains(append([]string{"/assets/*", "/", "/book", "/rush"}, appPages...), route) {
 			got = append(got, method+" "+route)
 		}
 		return nil

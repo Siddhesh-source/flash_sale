@@ -23,7 +23,7 @@ paths:
     get:
       summary: Who the session cookie belongs to, and the ways to sign in
       responses:
-        '200': {description: 'Success. user is null when nobody is here', content: {application/json: {schema: {type: object, properties: {user: {$ref: '#/components/schemas/Account'}, ways: {type: array, items: {type: string, enum: [google, email]}}}}}}}
+        '200': {description: 'Success. user is null when nobody is here', content: {application/json: {schema: {type: object, required: [user, ways], properties: {user: {nullable: true, allOf: [{$ref: '#/components/schemas/Account'}]}, ways: {type: array, items: {type: string, enum: [google, email]}}}}}}}
   /auth/move:
     post:
       summary: Exchange a session that an older page stored for a cookie
@@ -60,7 +60,7 @@ paths:
         required: true
         content: {application/json: {schema: {type: object, required: [email], properties: {email: {type: string, format: email}}}}}
       responses:
-        '202': {description: 'On its way', content: {application/json: {schema: {type: object, properties: {id: {type: string, format: uuid}}}}}}
+        '202': {description: 'On its way', content: {application/json: {schema: {type: object, required: [id], properties: {id: {type: string, format: uuid}}}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
@@ -93,6 +93,7 @@ paths:
       responses:
         '201': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Account'}}}}
         '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /auth/recover:
     post:
@@ -104,6 +105,7 @@ paths:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Account'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /auth/operator:
     post:
@@ -115,6 +117,7 @@ paths:
         '204': {description: 'Success, with an operator cookie'}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /auth/operator/sign-out:
     post:
@@ -139,7 +142,7 @@ paths:
       summary: Open reviews and refunds, oldest first
       security: [{operator: []}]
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/MoneyToWatch'}}}}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
   /admin/money/{id}/resolve:
@@ -162,7 +165,7 @@ paths:
       summary: Compare the last day of payments and refunds with each provider
       security: [{operator: []}]
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [comparisons], properties: {comparisons: {type: array, items: {$ref: '#/components/schemas/Comparison'}}}}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
         '502': {$ref: '#/components/responses/Problem'}
@@ -180,6 +183,7 @@ paths:
         '200': {description: Saved}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
   /api/bookings/{id}/payment:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
     post:
@@ -192,6 +196,7 @@ paths:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Checkout'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
         '422': {$ref: '#/components/responses/Problem'}
@@ -209,6 +214,7 @@ paths:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
         '503': {$ref: '#/components/responses/Problem'}
@@ -229,7 +235,7 @@ paths:
                 fail_payments: {type: boolean}
                 pause_expiry: {type: boolean}
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Faults'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
@@ -246,7 +252,7 @@ paths:
     get:
       summary: List every station that a train stops at
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [stations], properties: {stations: {type: array, items: {$ref: '#/components/schemas/Place'}}}}}}}
         '429': {$ref: '#/components/responses/Problem'}
   /api/search:
     get:
@@ -263,7 +269,7 @@ paths:
     get:
       summary: The next runs to go on sale, soonest first, with the server's clock
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [now, openings], properties: {now: {type: string, format: date-time}, openings: {type: array, items: {$ref: '#/components/schemas/Opening'}}}}}}}
         '429': {$ref: '#/components/responses/Problem'}
   /api/runs/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
@@ -293,7 +299,7 @@ paths:
         - {name: from, in: query, required: true, schema: {type: integer}}
         - {name: to, in: query, required: true, schema: {type: integer}}
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
@@ -328,15 +334,16 @@ paths:
         required: true
         content: {application/json: {schema: {type: object, required: [coach, number], properties: {coach: {type: string}, number: {type: integer}}}}}
       responses:
-        '200': {description: The answer Postgres gave}
+        '200': {description: The answer Postgres gave, content: {application/json: {schema: {$ref: '#/components/schemas/DoubleSell'}}}}
         '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/rush:
     get:
       summary: The latest rush run, booked by bots, and when the next is announced
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [run, next_at], properties: {run: {$ref: '#/components/schemas/Run'}, next_at: {type: string, format: date-time}}}}}}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/runs/{id}/queue:
@@ -372,8 +379,9 @@ paths:
       requestBody:
         content: {application/json: {schema: {type: object, properties: {show: {type: boolean, description: The email has not come}}}}}
       responses:
-        '200': {description: 'sent_to with show_after_seconds, or simulated with code'}
+        '200': {description: 'sent_to with show_after_seconds, or simulated with code', content: {application/json: {schema: {$ref: '#/components/schemas/CodeSent'}}}}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
@@ -390,6 +398,7 @@ paths:
         '204': {description: Success}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
         '422': {$ref: '#/components/responses/Problem'}
@@ -442,7 +451,7 @@ paths:
       summary: Your bookings, newest first
       security: [{passenger: []}]
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [bookings], properties: {bookings: {type: array, items: {$ref: '#/components/schemas/Booking'}}}}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/bookings/{id}:
@@ -473,6 +482,7 @@ paths:
       responses:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/bookings/{id}/cancellation-quote:
@@ -498,6 +508,7 @@ paths:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
@@ -506,7 +517,7 @@ paths:
       summary: News about your bookings, newest first
       security: [{passenger: []}]
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [notifications], properties: {notifications: {type: array, items: {$ref: '#/components/schemas/Notification'}}}}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/pnr/{pnr}:
@@ -524,7 +535,7 @@ paths:
       summary: What we know about the caller, with their devices
       security: [{passenger: []}]
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Profile'}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
@@ -542,16 +553,36 @@ paths:
       summary: Download everything we keep about the caller
       security: [{passenger: []}]
       responses:
-        '200': {description: Success}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [account, passengers, bookings], properties: {account: {$ref: '#/components/schemas/Profile'}, passengers: {type: array, items: {$ref: '#/components/schemas/Passenger'}}, bookings: {type: array, items: {$ref: '#/components/schemas/Ticket'}}}}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/account/passengers:
+    get:
+      summary: The people this account books for often
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [passengers], properties: {passengers: {type: array, items: {$ref: '#/components/schemas/Passenger'}}}}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+    put:
+      summary: Replace that list. Up to eight people; guests cannot save any
+      security: [{passenger: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [passengers], properties: {passengers: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/Passenger'}}}}}}
+      responses:
+        '204': {description: Success}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
   /api/account/recovery-code:
     post:
       summary: Make a code that opens a guest's bookings on another device, once
       security: [{passenger: []}]
       responses:
-        '200': {description: Success, content: {application/json: {schema: {type: object, properties: {recovery_code: {type: string}}}}}}
+        '200': {description: Success, content: {application/json: {schema: {type: object, required: [recovery_code], properties: {recovery_code: {type: string}}}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
@@ -596,22 +627,25 @@ components:
         code:
           type: string
           enum: [unauthorized, not_found, invalid_request, rate_limited, internal, not_ready,
-                 bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
+                 bad_recovery_code, not_open, not_admitted, too_soon, proof_required, otp_required, wrong_code, code_expired,
                  agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused,
                  consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature,
                  waitlist_full, berths_available, chart_prepared, no_rush, nothing_booked, too_many_viewers,
                  account_limit, unknown_station, invalid_date, berths_taken, picking_closed,
-                 foreign_origin, email_down, email_on_its_way, too_many_codes, tickets_open]
+                 foreign_origin, email_down, email_on_its_way, too_many_codes, tickets_open, account_required]
     Account:
       type: object
+      required: [user_id, display_name, account]
       properties:
         user_id: {type: string, format: uuid}
         display_name: {type: string}
         account: {type: boolean, description: false for a guest}
     Run:
       type: object
+      required: [id, kind, train, number, class, provider, origin_date, status, opens_at, closes_at, chart_at, stations]
       properties:
         id: {type: string, format: uuid}
+        kind: {type: string, enum: [visitor, rush]}
         train: {type: string}
         number: {type: string}
         class: {type: string, enum: [3A, SL]}
@@ -623,6 +657,7 @@ components:
           description: Every class of this train on this date, for runs from the timetable
           items:
             type: object
+            required: [run_id, class]
             properties:
               run_id: {type: string, format: uuid}
               class: {type: string, enum: [3A, SL]}
@@ -633,6 +668,7 @@ components:
           type: array
           items:
             type: object
+            required: [position, code, name, distance_km, arrives_at, departs_at]
             properties:
               position: {type: integer}
               code: {type: string}
@@ -642,6 +678,7 @@ components:
               departs_at: {type: string, format: date-time}
     Trains:
       type: object
+      required: [as_of, trains]
       properties:
         as_of: {type: string, format: date-time}
         trains:
@@ -649,6 +686,7 @@ components:
           description: In order of departure
           items:
             type: object
+            required: [number, train, origin_date, from, to, departs_at, arrives_at, classes]
             properties:
               number: {type: string}
               train: {type: string}
@@ -661,6 +699,7 @@ components:
                 type: array
                 items:
                   type: object
+                  required: [run_id, class, opens_at, free_berths, fare_paise, waitlist_places]
                   properties:
                     run_id: {type: string, format: uuid}
                     class: {type: string, enum: [3A, SL]}
@@ -672,12 +711,14 @@ components:
       allOf:
         - {$ref: '#/components/schemas/Booking'}
         - type: object
+          required: [run, passengers, history, payment]
           properties:
             run: {$ref: '#/components/schemas/Run'}
             passengers:
               type: array
               items:
                 type: object
+                required: [name, age, gender]
                 properties:
                   name: {type: string}
                   age: {type: integer}
@@ -695,6 +736,7 @@ components:
               description: Oldest first
               items:
                 type: object
+                required: [at, kind]
                 properties:
                   at: {type: string, format: date-time}
                   kind: {type: string, enum: [reserved, paid, payment_failed, confirmed, ended, refund_started, refunded]}
@@ -702,6 +744,7 @@ components:
                   reference: {type: string}
     Availability:
       type: object
+      required: [free_berths, fare_paise, waitlist_ahead, waitlist_places, waitlist_deduction_paise]
       properties:
         free_berths: {type: integer}
         fare_paise: {type: integer, description: For one passenger}
@@ -710,12 +753,14 @@ components:
         waitlist_deduction_paise: {type: integer, description: 'Kept per passenger if a waitlisted ticket is cancelled or not confirmed'}
     Snapshot:
       type: object
+      required: [revision, berths]
       properties:
         revision: {type: integer}
         berths:
           type: array
           items:
             type: object
+            required: [berth, kind, taken]
             properties:
               berth: {type: string, example: B1-12}
               kind: {type: string, enum: [LB, MB, UB, SL, SU]}
@@ -723,12 +768,14 @@ components:
                 type: array
                 items:
                   type: object
+                  required: [from, to, status]
                   properties:
                     from: {type: integer}
                     to: {type: integer}
                     status: {type: string, enum: [held, booked]}
     Queue:
       type: object
+      required: [state, ahead, verified]
       properties:
         state: {type: string, enum: [absent, waiting, queued, admitted, lapsed]}
         ahead: {type: integer, description: People ahead of you once the run is open}
@@ -738,9 +785,11 @@ components:
         challenge:
           type: object
           description: Present when you may join
+          required: [text, bits]
           properties:
             text: {type: string}
             bits: {type: integer}
+        ticket: {type: string, description: Your place in the queue; present once you have joined}
     Passenger:
       type: object
       required: [name, age, gender]
@@ -752,6 +801,7 @@ components:
         wish: {type: string, enum: [lower, upper, side]}
     Booking:
       type: object
+      required: [id, run_id, from, to, status, berths, fare_paise, pay_by]
       properties:
         id: {type: string, format: uuid}
         run_id: {type: string, format: uuid}
@@ -774,14 +824,16 @@ components:
         deduction_paise: {type: integer}
     Payment:
       type: object
+      required: [state]
       description: Present when one booking or the list is read
       properties:
         state: {type: string, enum: [none, processing, failed, paid, refunding, refund_delayed, refunded, review]}
         amount_paise: {type: integer}
         reference: {type: string, description: The provider's payment ID}
-        extra_refund: {type: object, description: 'A second payment for the same ticket, on its way back'}
+        extra_refund: {allOf: [{$ref: '#/components/schemas/Payment'}], description: 'A second payment for the same ticket, on its way back'}
     Checkout:
       type: object
+      required: [provider, script, key_id, order_id, amount_paise, currency]
       properties:
         provider: {type: string, enum: [razorpay, fakepay]}
         script: {type: string, format: uri}
@@ -789,3 +841,130 @@ components:
         order_id: {type: string}
         amount_paise: {type: integer}
         currency: {type: string}
+    Place:
+      type: object
+      required: [code, name]
+      properties:
+        code: {type: string}
+        name: {type: string}
+    Opening:
+      type: object
+      required: [run_id, class, number, train, from, to, origin_date, opens_at]
+      properties:
+        run_id: {type: string, format: uuid}
+        class: {type: string, enum: [3A, SL]}
+        number: {type: string}
+        train: {type: string}
+        from: {type: string, description: The first station}
+        to: {type: string, description: The last station}
+        origin_date: {type: string, format: date}
+        opens_at: {type: string, format: date-time}
+    Status:
+      type: object
+      description: The queue, and what is left for one journey
+      required: [now, state, opens_at, queue, crowded, proof_bits, free_berths, fare_paise, waitlist_places]
+      properties:
+        now: {type: string, format: date-time}
+        state: {type: string, enum: [scheduled, open, closed, charted]}
+        opens_at: {type: string, format: date-time}
+        queue:
+          type: object
+          required: [epoch, fingerprint, lanes, per_second]
+          properties:
+            epoch: {type: integer, description: 0 until someone joins}
+            fingerprint: {type: string, description: Of the seed, published before anyone joins}
+            seed: {type: string, description: Decides every place; published at opening}
+            lanes:
+              type: array
+              description: Each moves when those before it are empty
+              items:
+                type: object
+                required: [drawn, late, line]
+                properties:
+                  drawn: {type: integer, description: Tickets given out before opening}
+                  late: {type: integer, description: Tickets given out since}
+                  line: {type: integer, description: Places whose turn has come}
+            per_second: {type: integer}
+        crowded: {type: boolean, description: Read the chart from the snapshot and not from the stream}
+        proof_bits: {type: integer, description: Work needed to join}
+        free_berths: {type: integer}
+        fare_paise: {type: integer, description: For one passenger}
+        waitlist_places: {type: integer}
+    CodeSent:
+      type: object
+      properties:
+        sent_to: {type: string, description: The address the code was sent to}
+        show_after_seconds: {type: integer, description: When you may ask to see it here}
+        simulated: {type: boolean}
+        code: {type: string}
+        email_failed: {type: boolean}
+    Notification:
+      type: object
+      required: [booking_id, run_id, kind, at]
+      properties:
+        booking_id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        kind: {type: string, enum: [promoted, not_confirmed, payment_refunded, refund_problem]}
+        at: {type: string, format: date-time}
+    Profile:
+      type: object
+      required: [user_id, display_name, ways, since, devices]
+      properties:
+        user_id: {type: string, format: uuid}
+        display_name: {type: string}
+        email: {type: string}
+        ways: {type: array, items: {type: string, enum: [google, email]}}
+        since: {type: string, format: date-time}
+        devices:
+          type: array
+          items:
+            type: object
+            required: [id, device, since, seen_at, current]
+            properties:
+              id: {type: string, format: uuid}
+              device: {type: string}
+              since: {type: string, format: date-time}
+              seen_at: {type: string, format: date-time}
+              current: {type: boolean}
+    DoubleSell:
+      type: object
+      required: [berth, from, to, refused, constraint, message]
+      properties:
+        berth: {type: string}
+        from: {type: integer}
+        to: {type: integer}
+        refused: {type: boolean}
+        constraint: {type: string}
+        message: {type: string, description: 'From Postgres, word for word'}
+    Faults:
+      type: object
+      required: [lose_webhooks, repeat_webhooks, delay_webhooks, fail_payments, pause_expiry]
+      properties:
+        lose_webhooks: {type: boolean}
+        repeat_webhooks: {type: boolean}
+        delay_webhooks: {type: boolean}
+        fail_payments: {type: boolean}
+        pause_expiry: {type: boolean}
+    MoneyToWatch:
+      type: object
+      required: [payment_id, provider, reference, amount_paise, kind, reason, since, overdue]
+      properties:
+        payment_id: {type: string, format: uuid}
+        provider: {type: string}
+        reference: {type: string}
+        amount_paise: {type: integer}
+        kind: {type: string, enum: [review, refund]}
+        reason: {type: string}
+        since: {type: string, format: date-time}
+        overdue: {type: boolean}
+    Comparison:
+      type: object
+      required: [provider, from, to, payments, missed, unaccounted, unexpected_refunds]
+      properties:
+        provider: {type: string}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        payments: {type: integer, description: Captured at the provider}
+        missed: {type: integer, description: Not known here until now}
+        unaccounted: {type: array, items: {type: string}, nullable: true}
+        unexpected_refunds: {type: array, items: {type: string}, nullable: true}

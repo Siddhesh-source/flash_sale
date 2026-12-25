@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
 	"github.com/google/uuid"
 )
@@ -246,19 +246,6 @@ func (a *API) admit(r *http.Request, p identity.Person) (identity.Session, strin
 
 // --- Google ---
 
-// ownPage keeps the way back on our own pages. Anything else goes to the
-// account page, so a link to us can never send someone elsewhere.
-func ownPage(next string) string {
-	u, err := url.Parse(next)
-	if err != nil || u.IsAbs() || u.Host != "" || u.User != nil || !slices.Contains([]string{"/", "/book", "/trips", "/account"}, u.Path) {
-		return "/account"
-	}
-	if u.RawQuery == "" {
-		return u.Path
-	}
-	return u.Path + "?" + u.Query().Encode()
-}
-
 func (a *API) startGoogle(w http.ResponseWriter, r *http.Request) {
 	next := ownPage(r.URL.Query().Get("next"))
 	// Google comes back to one address, and only the browser's cookies for that
@@ -462,7 +449,33 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) error {
 		tickets = append(tickets, t)
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="my-data.json"`)
-	return writeJSON(w, http.StatusOK, map[string]any{"account": profile, "bookings": tickets})
+	passengers, err := a.bookings.SavedPassengers(r.Context(), s.UserID)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"account": profile, "passengers": passengers, "bookings": tickets})
+}
+
+func (a *API) savedPassengers(w http.ResponseWriter, r *http.Request) error {
+	list, err := a.bookings.SavedPassengers(r.Context(), userID(r))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"passengers": list})
+}
+
+func (a *API) savePassengers(w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		Passengers []booking.Passenger `json:"passengers"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if err := a.bookings.SavePassengers(r.Context(), userID(r), body.Passengers); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (a *API) deleteAccount(w http.ResponseWriter, r *http.Request) error {

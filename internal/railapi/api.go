@@ -3,11 +3,9 @@ package railapi
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -35,9 +33,6 @@ var (
 		Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5},
 	}, []string{"route", "method"})
 )
-
-//go:embed assets
-var assets embed.FS
 
 type Config struct {
 	Secret           string // signs sessions, challenges and address hashes
@@ -99,25 +94,7 @@ func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Use(a.realAddress, middleware.RequestID, observe, recoverPanics, a.secureHeaders, a.foreign.Handler)
 
-	files, err := fs.Sub(assets, "assets")
-	if err != nil {
-		panic(err) // the directory is compiled in
-	}
-	page := func(name string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) }
-	}
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("run") { // where links to a run used to point
-			http.Redirect(w, r, "/book?"+r.URL.RawQuery, http.StatusMovedPermanently)
-			return
-		}
-		page("trains.html")(w, r)
-	})
-	r.Get("/book", page("book.html"))
-	r.Get("/trips", page("trips.html"))
-	r.Get("/account", page("account.html"))
-	r.Get("/rush", page("rush.html"))
-	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
+	pages(r)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	r.Get("/readyz", handle(a.readiness))
 
@@ -182,6 +159,8 @@ func (a *API) Router() http.Handler {
 			r.Get("/account", handle(a.account))
 			r.Delete("/account", handle(a.deleteAccount))
 			r.Post("/account/recovery-code", handle(a.newRecoveryCode))
+			r.Get("/account/passengers", handle(a.savedPassengers))
+			r.Put("/account/passengers", handle(a.savePassengers))
 			r.With(limit(newLimiter(3, 0.05))).Get("/account/data", handle(a.download))
 			r.Delete("/account/devices", handle(a.endAllDevices))
 			r.Delete("/account/devices/{id}", handle(a.endDevice))

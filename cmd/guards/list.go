@@ -28,9 +28,9 @@ func one(file, old, new string) []edit { return []edit{{file, old, new}} }
 
 var guards = []guard{
 	// What viewers see. These are the slowest, so they go first.
-	{"the page never skips a change", one("internal/railapi/assets/live.js", `if (revision > this.revision + 1) return "gap";`, ""),
+	{"the page never skips a change", one("web/src/live.ts", `if (revision > this.revision + 1) return "gap";`, ""),
 		"internal/railapi", "TestLiveGridMatchesTheDatabase", "TestLiveGridMatchesTheDatabase"},
-	{"the page notices a lost last change", one("internal/railapi/assets/live.js", "if (!grid || revision > grid.revision) return reconnect();", "if (!grid) return reconnect();"),
+	{"the page notices a lost last change", one("web/src/live.ts", "if (!grid || revision > grid.revision) return reconnect();", "if (!grid) return reconnect();"),
 		"internal/railapi", "TestLiveGridMatchesTheDatabase", "TestLiveGridMatchesTheDatabase"},
 
 	// Berths, in the engine.
@@ -175,8 +175,12 @@ var guards = []guard{
 		"internal/railapi", "TestAccountsDoNotJoinByAClaimedAddress", "did not check this address"},
 	{"an address that changes hands joins nothing", one("internal/identity/google.go", `strings.HasSuffix(email, "@gmail.com")`, "true"),
 		"internal/railapi", "TestAccountsDoNotJoinByAClaimedAddress", "gives addresses to new people"},
-	{"sign-in returns to our pages only", one("internal/railapi/accounts.go", ` || u.IsAbs() || u.Host != "" || u.User != nil || !slices.Contains([]string{"/", "/book", "/trips", "/account"}, u.Path)`, " || slices.Contains([]string{}, u.Path)"),
+	{"sign-in returns to our pages only", one("internal/railapi/pages.go", ` || u.IsAbs() || u.Host != "" || u.User != nil || path.Clean(u.Path) != u.Path || !isPage(u.Path)`, ""),
 		"internal/railapi", "TestSignInReturnsOnlyToOurPages", "TestSignInReturnsOnlyToOurPages"},
+	{"only accounts keep passengers", one("internal/booking/accounts.go", "WHERE id = $1 AND verified_at IS NOT NULL AND closed_at IS NULL`, user, list", "WHERE id = $1 AND closed_at IS NULL`, user, list"),
+		"internal/railapi", "TestSavedPassengers", "TestSavedPassengers"},
+	{"answers match the API document", one("internal/railapi/accounts.go", `map[string]any{"passengers": list}`, `map[string]any{"people": list}`),
+		"internal/railapi", "TestSavedPassengers", "differs from api/rail.yaml"},
 	{"a session can be ended", one("internal/identity/users.go", "if ended || s.Account && !known {", "if s.Account && !known {"),
 		"internal/railapi", "TestASignedOutSessionCannotBook", "unauthorized"},
 	{"people end only their own sessions", one("internal/identity/users.go", "WHERE id = $1 AND user_id = $2 AND ended_at IS NULL", "WHERE id = $1 AND $2::uuid IS NOT NULL AND ended_at IS NULL"),
