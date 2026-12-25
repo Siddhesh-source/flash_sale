@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func newStore(t *testing.T, change ...func(*Rules)) *Store {
+func newStore(t testing.TB, change ...func(*Rules)) *Store {
 	t.Helper()
 	if db == nil {
 		if os.Getenv("CI") != "" {
@@ -65,7 +65,7 @@ func newStore(t *testing.T, change ...func(*Rules)) *Store {
 }
 
 // newRun creates an open run with one coach.
-func newRun(t *testing.T, s *Store) uuid.UUID {
+func newRun(t testing.TB, s *Store) uuid.UUID {
 	t.Helper()
 	id, err := s.CreateRun(t.Context(), NewRun{
 		OriginDate: time.Now(), Class: ThreeAC, Provider: "fakepay", Coaches: 1,
@@ -231,7 +231,7 @@ func TestHoldGivesBerthsFareAndDeadlines(t *testing.T) {
 	b := hold(t, s, r)
 
 	assert.Equal(t, Held, b.Status)
-	assert.Equal(t, []string{"B1-1", "B1-2"}, b.Berths)
+	assert.Equal(t, []string{"B1-2", "B1-3"}, b.Berths)
 	assert.Equal(t, DefaultRules().Tariffs[ThreeAC].Fare(1380, 2), b.FarePaise)
 	assert.Equal(t, 2*time.Minute, b.HoldExpiresAt.Sub(b.PayBy))
 
@@ -547,8 +547,7 @@ func TestOneAddressCannotLockUpATrain(t *testing.T) {
 }
 
 func TestPoolIsWarmAndLeavesNothingBehind(t *testing.T) {
-	s := newStore(t)
-	require.NoError(t, s.EnsureDemoRuns(t.Context(), "fakepay")) // the demo train exists
+	newStore(t)
 	pool, err := OpenPool(t.Context(), os.Getenv("TEST_DATABASE_URL"), 3)
 	require.NoError(t, err)
 	defer pool.Close()

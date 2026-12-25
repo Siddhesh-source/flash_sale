@@ -120,14 +120,6 @@ func (a *API) createRun(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusCreated, run)
 }
 
-func (a *API) listRuns(w http.ResponseWriter, r *http.Request) error {
-	runs, err := a.bookings.Runs(r.Context())
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
-}
-
 func (a *API) getRun(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {
@@ -303,6 +295,7 @@ type bookingResponse struct {
 	To        int            `json:"to"`
 	Status    booking.Status `json:"status"`
 	Berths    []string       `json:"berths"`
+	Seating   string         `json:"seating,omitempty"` // together, split or picked
 	FarePaise int64          `json:"fare_paise"`
 	PayBy     time.Time      `json:"pay_by"`
 	PNR       string         `json:"pnr,omitempty"`
@@ -316,7 +309,7 @@ func present(b booking.Booking) bookingResponse {
 		berths = []string{}
 	}
 	return bookingResponse{ID: b.ID, RunID: b.RunID, From: b.From, To: b.To, Status: b.Status,
-		Berths: berths, FarePaise: b.FarePaise, PayBy: b.PayBy, PNR: b.PNR, Waitlist: b.WaitlistNumber}
+		Berths: berths, Seating: b.Seating, FarePaise: b.FarePaise, PayBy: b.PayBy, PNR: b.PNR, Waitlist: b.WaitlistNumber}
 }
 
 // writeBooking answers with a booking and the state of its payment.
@@ -345,13 +338,14 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error 
 		From       int                 `json:"from"`
 		To         int                 `json:"to"`
 		Passengers []booking.Passenger `json:"passengers"`
+		Berths     []string            `json:"berths"` // picked on the coach plan
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
 	req := booking.HoldRequest{
 		RunID: id, UserID: userID(r), From: body.From, To: body.To, Passengers: body.Passengers,
-		IdempotencyKey: r.Header.Get("Idempotency-Key"), Client: a.addressHash(r), Waitlist: waitlist,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"), Client: a.addressHash(r), Waitlist: waitlist, Berths: body.Berths,
 	}
 	if req.IdempotencyKey == "" {
 		return newProblem(http.StatusBadRequest, "invalid_request", "An Idempotency-Key header is required.")
@@ -377,6 +371,16 @@ func (a *API) hold(w http.ResponseWriter, r *http.Request, waitlist bool) error 
 	}
 	if time.Now().Before(p.BooksFrom) {
 		return errTooSoon
+	}
+	if len(req.Berths) > 0 {
+		// In a crowd, picking would only be a race for the same berths.
+		line, err := a.room.Line(r.Context(), id)
+		if err != nil {
+			return err
+		}
+		if line.Waiting() {
+			return errPicking
+		}
 	}
 	b, err = a.bookings.Hold(r.Context(), req)
 	if err != nil {

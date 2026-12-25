@@ -27,6 +27,7 @@ var (
 	ErrNoBerths      = errors.New("no berths for this journey")
 	ErrAgentWindow   = errors.New("agents cannot book yet")
 	ErrTooManyHolds  = errors.New("too many bookings from this address")
+	ErrAccountLimit  = errors.New("this account has too many bookings on trains still to come")
 
 	ErrWaitlistFull   = errors.New("the waitlist is full")
 	ErrBerthsFree     = errors.New("there are berths for this party, so it need not wait")
@@ -54,6 +55,9 @@ type Passenger struct {
 	Name   string `json:"name"`
 	Age    int    `json:"age"`
 	Gender string `json:"gender"`
+
+	NeedsLower bool   `json:"needs_lower,omitempty"`
+	Wish       string `json:"wish,omitempty"` // lower, upper, side or empty
 }
 
 // Booking is one party's journey. From and To are station positions.
@@ -69,7 +73,8 @@ type Booking struct {
 	Berths        []string // empty while waiting and once the booking has ended
 	PNR           string   // empty until the booking has berths and is paid for
 
-	WaitlistNumber int // zero unless the party has been on the waitlist
+	WaitlistNumber int    // zero unless the party has been on the waitlist
+	Seating        string // together, split or picked; empty for one person or no berths yet
 }
 
 // Change is one public line in a run's history. It never identifies a person.
@@ -101,13 +106,14 @@ type lockedRun struct {
 	closesAt      time.Time
 	chartAt       time.Time
 	charted       bool
+	hasBerths     bool
 	waitlistLimit int
 	now           time.Time // database clock, read after the lock was granted
 	waiting       bool      // someone has paid for a place on the waitlist
 }
 
 func (r lockedRun) open() bool {
-	return !r.charted && !r.now.Before(r.opensAt) && r.now.Before(r.closesAt)
+	return !r.charted && r.hasBerths && !r.now.Before(r.opensAt) && r.now.Before(r.closesAt)
 }
 
 // change runs changeIn in a transaction of its own.
@@ -135,9 +141,9 @@ func changeIn(ctx context.Context, tx pgx.Tx, runID uuid.UUID, reads *pgx.Batch,
 	run := lockedRun{id: runID}
 	lock := &pgx.Batch{}
 	lock.Queue(`
-			SELECT train_id, class, kind, leg_count, opens_at, closes_at, chart_at, charted_at IS NOT NULL, waitlist_limit
+			SELECT train_id, class, kind, leg_count, opens_at, closes_at, chart_at, charted_at IS NOT NULL, has_berths, waitlist_limit
 			FROM runs WHERE id = $1 FOR UPDATE`, runID).QueryRow(func(row pgx.Row) error {
-		return row.Scan(&run.trainID, &run.class, &run.kind, &run.legCount, &run.opensAt, &run.closesAt, &run.chartAt, &run.charted, &run.waitlistLimit)
+		return row.Scan(&run.trainID, &run.class, &run.kind, &run.legCount, &run.opensAt, &run.closesAt, &run.chartAt, &run.charted, &run.hasBerths, &run.waitlistLimit)
 	})
 	// A separate statement, so it runs once the lock is granted. now() is
 	// fixed when the transaction starts, which may be long before that.
@@ -195,7 +201,7 @@ func mayPromote(run lockedRun, changes []Change) bool {
 }
 
 const bookingColumns = `
-	k.id, k.run_id, k.user_id, lower(k.legs), upper(k.legs), k.status, k.fare_paise, k.pay_by, k.hold_expires_at, coalesce(k.pnr, ''), coalesce(k.wl_number, 0),
+	k.id, k.run_id, k.user_id, lower(k.legs), upper(k.legs), k.status, k.fare_paise, k.pay_by, k.hold_expires_at, coalesce(k.pnr, ''), coalesce(k.wl_number, 0), k.seating,
 	       ARRAY(SELECT b.coach || '-' || b.number FROM allocations a JOIN berths b ON b.id = a.berth_id
 	             WHERE a.booking_id = k.id AND a.active ORDER BY b.coach, b.number)`
 
@@ -203,7 +209,7 @@ const selectBooking = `SELECT ` + bookingColumns + ` FROM bookings k `
 
 func scanBooking(row pgx.Row, extra ...any) (Booking, error) {
 	var b Booking
-	dest := append([]any{&b.ID, &b.RunID, &b.UserID, &b.From, &b.To, &b.Status, &b.FarePaise, &b.PayBy, &b.HoldExpiresAt, &b.PNR, &b.WaitlistNumber, &b.Berths}, extra...)
+	dest := append([]any{&b.ID, &b.RunID, &b.UserID, &b.From, &b.To, &b.Status, &b.FarePaise, &b.PayBy, &b.HoldExpiresAt, &b.PNR, &b.WaitlistNumber, &b.Seating, &b.Berths}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Booking{}, ErrNotFound

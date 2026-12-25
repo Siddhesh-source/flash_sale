@@ -233,10 +233,26 @@ The waiting room is what keeps the load at the rated level. The full crowd sent 
 ### 6.5 Choosing berths
 
 1. Consider berths free on every requested leg.
-2. Prefer the smallest unused gap around the journey. In simulation this sells hardly more than taking the first free berth (`docs/BENCHMARKS.md`).
-3. Prefer the same bay for a party, then the lowest berth number.
+2. Use the fewest coaches, then the fewest bays, then bays that are close together.
+3. Give lower berths to the passengers who need them: men from 60, everyone else from 45, and anyone who says so. We never ask why.
+4. Give passengers the kind of berth they wished for: lower, upper or side.
+5. Prefer the smallest unused gap around the journey, then leave spare lower berths, then take the lowest number.
+
+Each rule decides only between choices that are equal on the rules before it. The search is exact: `chooseBerths` finds the best choice, and a test compares it with every possible one on 3,000 small trains. The same train and request always give the same berths.
+
+**Every passenger gets a reason,** stored as a code with the booking: for example `lower_by_age`, or `wish_apart` when such a berth was free only away from the party. A test holds each reason against the berths. A party that is split over bays sees that before paying.
+
+**Picking berths.** While nobody waits, a passenger may pick berths on the coach plan. They go through the same lock and constraint. If one is gone, nothing is held and the answer offers the nearest free set. While people wait, the engine chooses, because picking would only be a race for the same berths.
 
 Berths do not change after booking, so a long journey can be refused although each leg has space on some berth. We count these as `refused_by_fragmentation` and report them.
+
+### 6.6 Many trains
+
+- **The timetable is a file:** 100 fictional trains over real cities, in `internal/booking/timetable.txt`. A test checks it.
+- **Runs come by themselves.** Each server adds the runs of the next dates under one advisory lock, in two classes with two coaches each. The schema allows one run for a train, date and class. Berths are added half an hour before a run opens, and a run without berths cannot open.
+- **Openings:** 3A at 10:00 and Sleeper at 11:00, three days ahead. Every 15 minutes one run opens at a time of its own, so there is always an opening to watch.
+- **Limits hold across trains.** Two bookings on two trains hold two locks, so they cannot see each other. A hold therefore locks its run, then its account, then its address, always in that order, and counts afterwards. An account may have 4 live bookings, and an address 6 on one train and 24 in all.
+- **Search reads summaries,** kept in memory for each run and rebuilt only when the revision of the run has changed.
 
 ## 7. Waiting room
 
@@ -244,12 +260,13 @@ Berths do not change after booking, so a long journey can be refused although ea
 - Everyone who joins before opening gets a random place, so arriving early or by script gives no advantage. The place follows from the ticket and a seed. The seed's fingerprint is public from the start and the seed from opening, so every page works out its own place and checks the draw. People who join after opening come behind, in order of arrival.
 - The first 4 tickets of an address are in the front lane. The rest are in the back lane, which moves only when the front lane is empty. Nobody is refused. An IPv6 address counts by its /64.
 - A page that waits reads only the public status, which is the same for everyone and may be cached for a second. It asks for itself once its place has come up.
-- The line moves at a fixed rate and never past the last ticket, so a quiet spell cannot save up admissions for a burst.
+- **All trains share one budget** of people per second (`ADMISSION_RATE`). Each train with people waiting gets an equal part, and a train nobody waits for gets none. This needs one Redis primary, not a cluster.
+- The line never moves past the last ticket, so a quiet spell cannot save up admissions for a burst.
 - When most people have left, few turns are taken. The line then doubles its speed every ten seconds, or the last ones would wait behind empty places. Turns given out stay below one and a half times the rate, after a short burst.
 - Booking always requires a turn and a checked one-time code. The code is sent when the turn starts, and the account is saved when the code is right.
 - Nobody can book in the first 10 seconds of a turn. A bot books in milliseconds and a person cannot, so without this the draw would be fair and the result would not.
 - An unused turn ends after 5 minutes. Joining again means a new place at the back.
-- Joining costs a small proof of work, fixed per account and run. An address may have 6 live bookings per run, paid or not, and 6 expired holds within 30 minutes mean a wait. Postgres checks both under the run lock.
+- Joining costs a small proof of work, fixed per account and run. An address may have 6 live bookings on a train, paid or not, and 6 expired holds within 30 minutes mean a wait. Postgres checks both, and the limits across trains (§6.6).
 - If Redis is lost, the queue is lost. New bookings pause and people rejoin; tickets of the lost queue are not accepted. Existing bookings are not affected.
 
 **People behind one shared address share these limits.** Mobile networks put many customers behind one IPv4 address, so they get fewer front places and may meet the limit of 6. Raising `FRONT_PLACES_PER_ADDRESS` helps them and helps bots.
@@ -350,11 +367,11 @@ erDiagram
 | Table | Key columns and constraints |
 |---|---|
 | `users` | Random ID, display name, recovery code hash, account type. Operators are not users. |
-| `trains`, `stations` | Order, distance, times |
+| `cities`, `trains`, `stations` | Name of each city; order, distance and times of the stops |
 | `runs` | Train, date, class, provider, `opens_at`, `closes_at`, `chart_at`, `charted_at`, `revision`, waitlist limit. Its status follows from the times, so no job has to open or close a run. |
 | `berths` | Run, coach, number, bay, type |
 | `bookings` | User, run, `legs`, status, fare in paise, `pay_by`, `hold_expires_at`, `wl_number`, `pnr`, terms version and time, idempotency key and request hash, keyed hash of the client address. One per user per run while `HELD`, `WL_OFFERED`, `WAITLISTED` or `BOOKED`. |
-| `passengers` | Name, age, gender |
+| `passengers` | Name, age, gender, wish, whether they need a lower berth, and the reason for their berth |
 | `allocations` | The constraints in §6.3 |
 | `payment_orders` | Provider, order ID (unique), amount, one marked current per booking |
 | `payments` | Provider payment ID (unique), amount, status |
@@ -374,13 +391,14 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 |---|---|
 | `POST /auth/guest`, `POST /auth/recover` | Create or recover a guest account |
 | `POST /api/runs/{id}/otp`, `.../otp/verify` | Simulated OTP |
-| `GET /api/stations`, `GET /api/search?from=&to=` | Stations; trains between two of them with fares and what is left. Up to a second old |
+| `GET /api/stations`, `GET /api/search?from=&to=&date=` | Cities; trains between two of them on a day, with fares and what is left. Up to a second old |
+| `GET /api/openings` | The next runs to go on sale |
 | `GET /api/bookings/{id}/ticket` | Your booking with its train, passengers and history |
-| `GET /api/runs`, `GET /api/runs/{id}` | Runs and status |
-| `GET /api/runs/{id}/status` | The queue and what is left, the same for everyone; cacheable for a second |
+| `GET /api/runs/{id}` | One run, its stops and its other class |
+| `GET /api/runs/{id}/status?from=&to=` | The queue and what is left for one journey, the same for everyone; cacheable for a second |
 | `GET /api/runs/{id}/availability?from=&to=` | Free berths and fare; advisory |
 | `POST` and `GET /api/runs/{id}/queue` | Join and get a ticket; take the turn with the ticket in `Queue-Ticket` |
-| `POST /api/runs/{id}/bookings` | Hold berths; needs `Idempotency-Key` |
+| `POST /api/runs/{id}/bookings` | Hold berths, chosen by the engine or picked; needs `Idempotency-Key` |
 | `POST /api/runs/{id}/waitlist` | Accept a waitlist offer; needs its own key |
 | `GET /api/bookings`, `GET /api/bookings/{id}`, `GET /api/pnr/{pnr}` | Owner only |
 | `POST /api/bookings/{id}/payment` | Record consent; create or return the order |
@@ -395,7 +413,7 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 
 **Idempotency:** the key is stored with the booking in one transaction, so a retry either waits for the first request or finds its result. Same key and body returns the same booking, even after admission has lapsed. Same key with a different body returns 422. Keys last as long as the booking.
 
-**Errors** use RFC 9457 with stable codes: `not_open`, `not_admitted`, `otp_required`, `agent_window`, `no_berths`, `waitlist_full`, `booking_changed`, `consent_required`, `payment_window_closed`, `idempotency_key_reused`, `booking_paused`. The full list is in `api/rail.yaml`.
+**Errors** use RFC 9457 with stable codes: `not_open`, `not_admitted`, `otp_required`, `agent_window`, `no_berths`, `waitlist_full`, `booking_changed`, `consent_required`, `payment_window_closed`, `idempotency_key_reused`, `booking_paused`, `account_limit`, `berths_taken`, `picking_closed`. The full list is in `api/rail.yaml`.
 
 Journeys use station **positions**, listed with each run.
 
@@ -522,14 +540,14 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
-`make guards` takes away 53 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+`make guards` takes away 63 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
 1. **Phase 11, done:** the engine alone at the rated admission rate, at three times that rate, and with the full crowd. Local results are in `docs/BENCHMARKS.md`.
 2. **Phase 16, done:** the rush at rated load. Every target in §15 that a load test can check was met in three of three hosted runs.
 3. **Phase 16, done:** the same crowd with the queue and without it. Without it, three targets are missed. Load shedding was removed with the old engine, where it gave a **higher** admitted P99 (117 ms against 83 ms). The queue now keeps the load down.
-4. **Phase 16, done:** best-fit against first-fit. Seat-legs sold are nearly equal; groups sit together more often.
+4. **Phase 16, done:** three ways to choose berths. Seat-legs sold are nearly equal; groups sit together more often, and people who need a lower berth get one.
 
 ## 17. Existing defects
 

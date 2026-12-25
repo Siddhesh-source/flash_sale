@@ -300,7 +300,7 @@ func (s *Store) TryDoubleSell(ctx context.Context, runID uuid.UUID, coach string
 		writes := &pgx.Batch{}
 		writes.Queue(`INSERT INTO users (id, display_name, recovery_hash) VALUES ($1, 'Second passenger', $2)`, b.UserID, hash[:])
 		queueHold(writes, run, HoldRequest{IdempotencyKey: "double sell", Passengers: []Passenger{{Name: "Second passenger", Age: 30, Gender: "X"}}},
-			hash[:], b, []berth{seat})
+			hash[:], b, []berth{seat}, []string{""})
 		err = tx.SendBatch(ctx, writes).Close()
 		var refusal *pgconn.PgError
 		switch {

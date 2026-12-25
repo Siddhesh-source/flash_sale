@@ -183,13 +183,14 @@ paths:
       parameters:
         - {name: from, in: query, required: true, description: Station code, schema: {type: string}}
         - {name: to, in: query, required: true, description: Station code, schema: {type: string}}
+        - {name: date, in: query, required: true, description: 'The day you leave, Indian time', schema: {type: string, format: date}}
       responses:
         '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Trains'}}}}
         '400': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
-  /api/runs:
+  /api/openings:
     get:
-      summary: List runs that are open or will open
+      summary: The next runs to go on sale, soonest first, with the server's clock
       responses:
         '200': {description: Success}
         '429': {$ref: '#/components/responses/Problem'}
@@ -216,9 +217,13 @@ paths:
   /api/runs/{id}/status:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
     get:
-      summary: The queue and what is left; the same for everyone and cacheable for a second
+      summary: The queue and what is left for a journey; the same for everyone and cacheable for a second
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: integer}}
+        - {name: to, in: query, required: true, schema: {type: integer}}
       responses:
         '200': {description: Success}
+        '400': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
         '503': {$ref: '#/components/responses/Problem'}
@@ -326,7 +331,7 @@ paths:
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 200}}
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [from, to, passengers], properties: {from: {type: integer}, to: {type: integer}, passengers: {type: array, minItems: 1, maxItems: 4, items: {$ref: '#/components/schemas/Passenger'}}}}}}
+        content: {application/json: {schema: {type: object, required: [from, to, passengers], properties: {from: {type: integer}, to: {type: integer}, passengers: {type: array, minItems: 1, maxItems: 4, items: {$ref: '#/components/schemas/Passenger'}}, berths: {type: array, items: {type: string}, description: 'One picked berth for each passenger, when nobody is waiting'}}}}}
       responses:
         '200': {description: This key was used before; here is that booking, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
         '201': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
@@ -458,13 +463,15 @@ components:
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
+        offer: {type: array, items: {type: string}, description: 'With berths_taken: berths to pick instead'}
         code:
           type: string
           enum: [unauthorized, forbidden, not_found, invalid_request, rate_limited, internal, not_ready,
                  bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
                  agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused,
                  consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature,
-                 waitlist_full, berths_available, chart_prepared, no_rush, nothing_booked, too_many_viewers]
+                 waitlist_full, berths_available, chart_prepared, no_rush, nothing_booked, too_many_viewers,
+                 account_limit, unknown_station, invalid_date, berths_taken, picking_closed]
     Account:
       type: object
       properties:
@@ -482,6 +489,14 @@ components:
         provider: {type: string, enum: [razorpay, fakepay]}
         origin_date: {type: string, format: date}
         status: {type: string, enum: [scheduled, open, closed, charted]}
+        classes:
+          type: array
+          description: Every class of this train on this date, for runs from the timetable
+          items:
+            type: object
+            properties:
+              run_id: {type: string, format: uuid}
+              class: {type: string, enum: [3A, SL]}
         opens_at: {type: string, format: date-time}
         closes_at: {type: string, format: date-time}
         chart_at: {type: string, format: date-time}
@@ -540,6 +555,12 @@ components:
                   gender: {type: string, enum: [F, M, X]}
                   berth: {type: string}
                   kind: {type: string, enum: [LB, MB, UB, SL, SU]}
+                  needs_lower: {type: boolean}
+                  wish: {type: string, enum: [lower, upper, side]}
+                  reason:
+                    type: string
+                    description: Why this berth. "apart" means such a berth was free, but only away from the party
+                    enum: [lower_by_age, lower_as_needed, lower_not_free, lower_apart, as_wished, wish_not_free, wish_apart]
             history:
               type: array
               description: Oldest first
@@ -598,6 +619,8 @@ components:
         name: {type: string}
         age: {type: integer, minimum: 0, maximum: 125}
         gender: {type: string, enum: [F, M, X]}
+        needs_lower: {type: boolean, description: Needs a lower berth; nobody asks why}
+        wish: {type: string, enum: [lower, upper, side]}
     Booking:
       type: object
       properties:
@@ -607,6 +630,7 @@ components:
         to: {type: integer}
         status: {type: string, enum: [held, wl_offered, waitlisted, booked, released, expired, cancelled, chart_cancelled]}
         berths: {type: array, items: {type: string}}
+        seating: {type: string, enum: [together, split, picked], description: How a party sits; absent for one person}
         fare_paise: {type: integer}
         pay_by: {type: string, format: date-time}
         pnr: {type: string}

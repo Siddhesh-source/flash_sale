@@ -25,7 +25,9 @@
         <button id="swap" type="button" aria-label="Swap the two stations">⇄</button>
         <label>To <select id="to" name="to"></select></label>
         <button class="main">Find trains</button>
+        <div id="dates" class="switch" role="group" aria-label="Day you leave"></div>
       </form>
+      <p id="next" class="next" hidden></p>
       <p id="found" role="status">Looking for trains…</p>
       <ol id="results" tabindex="-1"></ol>
       <div id="more" class="quiet"></div>

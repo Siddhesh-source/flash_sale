@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -43,6 +44,7 @@ type app struct {
 	db    *pgxpool.Pool
 	store *booking.Store
 	bank  *fakepay.Server
+	from  string // the address of everyone in this test
 	http.Handler
 }
 
@@ -78,7 +80,7 @@ func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client, rules waitingroo
 	require.NoError(t, err)
 	api := New(store, identity.NewUsers(db, testConfig.Secret), waitingroom.New(rdb, rules, testConfig.Secret), db.Ping,
 		cashier.New(store, client), []*razorpay.Client{client}, testConfig)
-	return app{t: t, db: db, store: store, bank: bank, Handler: api.Router()}
+	return app{t: t, db: db, store: store, bank: bank, from: fmt.Sprintf("10.%d.%d.%d:1", rand.IntN(256), rand.IntN(256), rand.IntN(256)), Handler: api.Router()}
 }
 
 // withoutRedis is the same app after Redis has gone away.
@@ -111,6 +113,7 @@ func (a app) call(method, path, token string, body any, headers ...string) reply
 		require.NoError(a.t, json.NewEncoder(&buf).Encode(body))
 	}
 	req := httptest.NewRequestWithContext(a.t.Context(), method, path, &buf)
+	req.RemoteAddr = a.from
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -312,42 +315,48 @@ func TestPublicViewsNameNobody(t *testing.T) {
 
 func TestSearchFindsTheTrainsThatGoThere(t *testing.T) {
 	a := newApp(t)
-	require.NoError(t, a.store.EnsureDemoRuns(t.Context(), "fakepay"))
+	require.NoError(t, a.store.KeepOnSale(t.Context(), "fakepay"))
 
 	places := a.call("GET", "/api/stations", "", nil)
 	assert.Contains(t, places.body, `{"code":"ST","name":"Surat"}`)
 
-	find := func(from, to string) (numbers []string, trains []foundTrain) {
-		r := a.call("GET", "/api/search?from="+from+"&to="+to, "", nil)
+	date := time.Now().In(booking.IST).AddDate(0, 0, 1).Format(time.DateOnly)
+	find := func(from, to string) (trains []foundTrain) {
+		r := a.call("GET", "/api/search?from="+from+"&to="+to+"&date="+date, "", nil)
 		require.Equal(t, http.StatusOK, r.status, r.body)
-		var body struct{ Trains []foundTrain }
+		var body searchResponse
 		require.NoError(t, json.Unmarshal([]byte(r.body), &body))
-		for _, tr := range body.Trains {
-			if !slices.Contains(numbers, tr.Number) {
-				numbers = append(numbers, tr.Number)
-			}
-		}
-		slices.Sort(numbers)
-		return numbers, body.Trains
+		assert.WithinDuration(t, time.Now(), body.AsOf, 5*time.Second)
+		return body.Trains
 	}
-	numbers, trains := find("ST", "KOTA")
-	assert.Equal(t, []string{"F101", "F212", "F318"}, numbers)
+	trains := find("BCT", "NDLS")
+	require.GreaterOrEqual(t, len(trains), 3)
 	for i, tr := range trains {
+		assert.Equal(t, date, tr.DepartsAt.In(booking.IST).Format(time.DateOnly), "the day you leave")
 		assert.True(t, tr.DepartsAt.Before(tr.ArrivesAt))
 		assert.True(t, i == 0 || !tr.DepartsAt.Before(trains[i-1].DepartsAt), "in order of departure")
 		for _, c := range tr.Classes {
 			v := a.call("GET", fmt.Sprintf("/api/runs/%s/availability?from=%d&to=%d", c.RunID, tr.From, tr.To), "", nil)
 			assert.EqualValues(t, v.json["free_berths"], c.FreeBerths)
 			assert.EqualValues(t, v.json["fare_paise"], c.FarePaise)
+			run := a.call("GET", "/api/runs/"+c.RunID.String(), "", nil)
+			assert.Len(t, run.json["classes"], len(tr.Classes), "a run knows its other classes")
 		}
 	}
-	numbers, _ = find("KOTA", "ST")
-	assert.Equal(t, []string{"F119"}, numbers, "only one train goes the other way")
-	numbers, _ = find("MTJ", "XX")
-	assert.Empty(t, numbers)
-	for _, bad := range []string{"", "?from=ST", "?from=ST&to=ST"} {
-		assertProblem(t, a.call("GET", "/api/search"+bad, "", nil), http.StatusBadRequest, "invalid_request")
+	assert.NotContains(t, a.call("GET", "/api/search?from=BCT&to=NDLS&date=2020-01-01", "", nil).body, "run_id")
+	for query, code := range map[string]string{
+		"from=ST&to=XX&date=" + date:   "unknown_station",
+		"to=ST&date=" + date:           "unknown_station",
+		"from=ST&to=ST&date=" + date:   "invalid_request",
+		"from=ST&to=KOTA":              "invalid_date",
+		"from=ST&to=KOTA&date=31-1-27": "invalid_date",
+	} {
+		assertProblem(t, a.call("GET", "/api/search?"+query, "", nil), http.StatusBadRequest, code)
 	}
+
+	next := a.call("GET", "/api/openings", "", nil)
+	assert.NotEmpty(t, next.json["openings"], next.body)
+	assert.NotEmpty(t, next.str("now"), "for the countdown")
 }
 
 func TestPNRIsForItsOwner(t *testing.T) {
@@ -404,7 +413,7 @@ func TestMetricsArePrivateAndAnonymous(t *testing.T) {
 	require.NoError(t, err)
 	text := fmt.Sprint(families)
 	assert.Contains(t, text, "/api/runs/{id}/queue")
-	for _, private := range []string{g.id, run, "192.0.2.1"} { // httptest's client address
+	for _, private := range []string{g.id, run, strings.TrimSuffix(a.from, ":1")} {
 		assert.NotContains(t, text, private)
 	}
 }
@@ -426,7 +435,7 @@ func TestWithoutRedisOnlyNewBookingsPause(t *testing.T) {
 	} {
 		assertProblem(t, r, http.StatusServiceUnavailable, "booking_paused")
 	}
-	for _, path := range []string{"/readyz", "/api/runs", "/api/runs/" + run + "/snapshot", "/api/bookings/" + b.str("id")} {
+	for _, path := range []string{"/readyz", "/api/runs/" + run + "/snapshot", "/api/bookings/" + b.str("id")} {
 		assert.Less(t, gone.call("GET", path, g.token, nil).status, 300, path)
 	}
 	assert.Equal(t, "released", gone.call("POST", "/api/bookings/"+b.str("id")+"/release", g.token, nil).str("status"))
@@ -648,20 +657,49 @@ func TestSessionOfALostAccount(t *testing.T) {
 	assertProblem(t, a.book(run, g, "k"), http.StatusUnauthorized, "unauthorized")
 }
 
+func TestPickingBerths(t *testing.T) {
+	a := newApp(t)
+	run := a.openRun()
+	pick := func(a app, g guest, key string, berths ...string) reply {
+		return a.call("POST", "/api/runs/"+run+"/bookings", g.token, map[string]any{
+			"from": 0, "to": 3, "berths": berths, "passengers": []map[string]any{{"name": "Asha", "age": 31, "gender": "F", "wish": "side"}},
+		}, "Idempotency-Key", key)
+	}
+	first, second := a.admittedGuest(run), a.admittedGuest(run)
+	b := pick(a, first, "k", "B1-9")
+	require.Equal(t, http.StatusCreated, b.status, b.body)
+	assert.Equal(t, "picked", b.str("seating"))
+	ticket := a.call("GET", "/api/bookings/"+b.str("id")+"/ticket", first.token, nil)
+	assert.Contains(t, ticket.body, `"wish":"side"`)
+
+	gone := pick(a, second, "k", "B1-9")
+	assertProblem(t, gone, http.StatusConflict, "berths_taken")
+	assert.Len(t, gone.json["offer"], 1, gone.body)
+
+	// The same server with a line that hardly moves, so somebody waits.
+	db, err := redis.ParseURL(os.Getenv("TEST_REDIS_URL"))
+	require.NoError(t, err)
+	slow := appWith(t, a.db, redis.NewClient(db), waitingroom.Rules{Rate: 0.001, Turn: time.Minute, FrontPerAddress: 4})
+	slow.join(run, slow.guest("Ravi"))
+	assertProblem(t, pick(slow, second, "k2", "B1-10"), http.StatusConflict, "picking_closed")
+	assert.Equal(t, http.StatusOK, pick(slow, first, "k", "B1-9").status, "a retry is not a new pick")
+	assert.Equal(t, http.StatusCreated, pick(slow, second, "k3").status, "the engine still chooses")
+}
+
 // The status is all a waiting page reads, so a cache must be able to give it to
 // everyone, and it must not name anyone.
 func TestStatusIsForEveryone(t *testing.T) {
 	a := newApp(t)
 	run := a.openRun()
-	path := "/api/runs/" + run + "/status"
+	path := "/api/runs/" + run + "/status?from=0&to=3"
 	g := a.admittedGuest(run)
 	require.Equal(t, http.StatusCreated, a.book(run, g, "k").status)
 	var s reply
 	require.Eventually(t, func() bool { // it may be a second old
 		s = a.call("GET", path, "", nil)
-		return s.status == http.StatusOK && s.json["free"].(map[string]any)["0-3"] == 71.0
+		return s.status == http.StatusOK && s.json["free_berths"] == 71.0
 	}, 3*time.Second, 50*time.Millisecond)
-	assert.Equal(t, 72.0, s.json["free"].(map[string]any)["3-6"])
+	assert.Equal(t, 72.0, a.call("GET", "/api/runs/"+run+"/status?from=3&to=6", "", nil).json["free_berths"])
 	assert.Equal(t, 10.0, s.json["waitlist_places"])
 	assert.NotContains(t, s.body, g.id)
 	assert.Equal(t, s.body, a.call("GET", path, g.token, nil).body)
@@ -669,7 +707,10 @@ func TestStatusIsForEveryone(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
 	assert.Equal(t, "public, max-age=1", rec.Header().Get("Cache-Control"))
-	assertProblem(t, a.call("GET", "/api/runs/"+uuid.NewString()+"/status", "", nil), http.StatusNotFound, "not_found")
+	assertProblem(t, a.call("GET", "/api/runs/"+uuid.NewString()+"/status?from=0&to=3", "", nil), http.StatusNotFound, "not_found")
+	for _, journey := range []string{"", "?from=3&to=3", "?from=0&to=7", "?from=-1&to=3", "?from=0&to=99999999999999999999"} {
+		assertProblem(t, a.call("GET", "/api/runs/"+run+"/status"+journey, "", nil), http.StatusBadRequest, "invalid_request")
+	}
 }
 
 func TestOnlyTrustedProxiesNameTheClient(t *testing.T) {

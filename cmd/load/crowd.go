@@ -66,9 +66,10 @@ type status struct {
 	seed []byte
 }
 
-// edge is one place of a CDN. It keeps the status for the second that the
-// server allows, and asks for a new one only when somebody wants it.
-type edge struct {
+// edge is one place of a CDN. It keeps the status of each journey for the
+// second that the server allows, and asks for a new one only when somebody
+// wants it.
+type edge [6][7]struct { // by from and to
 	mu     sync.Mutex
 	status status
 	read   time.Time
@@ -76,7 +77,7 @@ type edge struct {
 
 func (v *visitor) look(ctx context.Context) (status, error) {
 	v.polls.Add(1)
-	e := &v.edges[v.number%len(v.edges)]
+	e := &v.edges[v.number%len(v.edges)][v.from][v.to]
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if time.Since(e.read) < time.Second {
@@ -84,7 +85,7 @@ func (v *visitor) look(ctx context.Context) (status, error) {
 	}
 	v.fetches.Add(1)
 	var s status
-	took, err := v.call(ctx, "GET", v.server+"/api/runs/"+v.run.String()+"/status", nil, &s, "")
+	took, err := v.call(ctx, "GET", fmt.Sprintf("%s/api/runs/%s/status?from=%d&to=%d", v.server, v.run, v.from, v.to), nil, &s, "")
 	if err != nil {
 		return status{}, err
 	}
@@ -119,7 +120,7 @@ func (c *crowd) visitor(number int, address string, bot bool) *visitor {
 }
 
 func (v *visitor) fits(s status) bool {
-	return s.Free[fmt.Sprintf("%d-%d", v.from, v.to)] >= int(v.party)
+	return s.FreeBerths >= int(v.party)
 }
 
 // arrivers is how many visitors can be joining at the same moment.

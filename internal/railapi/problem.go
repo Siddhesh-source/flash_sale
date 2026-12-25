@@ -20,6 +20,8 @@ type problem struct {
 	Status int    `json:"status"`
 	Code   string `json:"code"`
 	Detail string `json:"detail,omitempty"`
+
+	Offer []string `json:"offer,omitempty"` // berths to hold instead of the picked ones
 }
 
 func (p problem) Error() string { return p.Code }
@@ -36,6 +38,7 @@ var (
 	errNotAdmitted   = newProblem(http.StatusForbidden, "not_admitted", "It is not your turn. Join the queue first.")
 	errOTPRequired   = newProblem(http.StatusForbidden, "otp_required", "Enter the one-time code first.")
 	errProof         = newProblem(http.StatusForbidden, "proof_required", "Solve the challenge from GET queue first.")
+	errPicking       = newProblem(http.StatusConflict, "picking_closed", "People are waiting for this train, so the engine chooses the berths. Book without picking.")
 	errBookingPaused = newProblem(http.StatusServiceUnavailable, "booking_paused", "New bookings are paused. Existing bookings are safe.")
 )
 
@@ -59,7 +62,8 @@ var known = []struct {
 	{booking.ErrBookingChanged, http.StatusConflict, "booking_changed", "This booking has just changed, so nothing was cancelled. Look at it again."},
 	{booking.ErrCharted, http.StatusConflict, "chart_prepared", "The chart is prepared, so this ticket cannot be cancelled any more."},
 	{booking.ErrAgentWindow, http.StatusForbidden, "agent_window", "Agents can book 30 minutes after opening."},
-	{booking.ErrTooManyHolds, http.StatusTooManyRequests, "hold_limit", "Too many bookings from your network on this train."},
+	{booking.ErrTooManyHolds, http.StatusTooManyRequests, "hold_limit", "Too many bookings from your network. Try again later."},
+	{booking.ErrAccountLimit, http.StatusConflict, "account_limit", "You have as many bookings as one account may have. Cancel one, or wait until a train leaves."},
 	{booking.ErrNoRush, http.StatusNotFound, "no_rush", "No rush is on right now."},
 	{booking.ErrNothingBooked, http.StatusConflict, "nothing_booked", "That berth has no ticket on it any more. Try another."},
 	{booking.ErrTerms, http.StatusUnprocessableEntity, "consent_required", "Accept the current refund terms first."},
@@ -75,7 +79,11 @@ var known = []struct {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var p problem
+	var taken booking.TakenError
 	switch {
+	case errors.As(err, &taken):
+		p = newProblem(http.StatusConflict, "berths_taken", "Someone else has just taken a berth you picked. Nothing is held.")
+		p.Offer = taken.Offer
 	case errors.As(err, &p):
 	case errors.Is(err, waitingroom.ErrUnavailable):
 		slog.WarnContext(r.Context(), "waiting room unavailable", "error", err)

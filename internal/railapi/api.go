@@ -62,17 +62,22 @@ type API struct {
 	clientKey []byte
 	ready     func(context.Context) error
 	feed      *feed
-	recent    recent[booking.Run]
-	statuses  recent[statusResponse]
-	snapshots recent[booking.Snapshot]
-	vacancies recent[booking.Vacancy]
+	summaries *booking.Summaries
+
+	recent    recent[uuid.UUID, booking.Run]
+	statuses  recent[uuid.UUID, runStatus]
+	snapshots recent[uuid.UUID, booking.Snapshot]
+	places    recent[string, []booking.Place]
+	opening   recent[string, []booking.Opening]
+	searches  recent[route, searchResponse]
 }
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
 	cash *cashier.Cashier, providers []*razorpay.Client, cfg Config) *API {
 	return &API{
 		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg, feed: newFeed(bookings),
-		cashier: cash, origins: scriptOrigins(providers),
+		summaries: booking.NewSummaries(bookings),
+		cashier:   cash, origins: scriptOrigins(providers),
 		sessions:  identity.NewSessions(cfg.Secret),
 		clientKey: identity.DeriveKey(cfg.Secret, "client address"),
 	}
@@ -127,7 +132,7 @@ func (a *API) Router() http.Handler {
 			r.Use(limit(newLimiter(120, 30)))
 			r.Get("/stations", handle(a.stations))
 			r.Get("/search", handle(a.search))
-			r.Get("/runs", handle(a.listRuns))
+			r.Get("/openings", handle(a.openings))
 			r.Get("/runs/{id}", handle(a.getRun))
 			r.Get("/runs/{id}/availability", handle(a.availability))
 			r.Get("/runs/{id}/snapshot", handle(a.snapshot))

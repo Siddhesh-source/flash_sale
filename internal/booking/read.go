@@ -26,6 +26,14 @@ type Run struct {
 	ClosesAt   time.Time `json:"closes_at"`
 	ChartAt    time.Time `json:"chart_at"`
 	Stations   []Station `json:"stations"`
+
+	Classes []RunClass `json:"classes,omitempty"` // every class of this train on this date
+}
+
+// RunClass names the run of a train in one class.
+type RunClass struct {
+	RunID uuid.UUID `json:"run_id"`
+	Class Class     `json:"class"`
 }
 
 // Station is one stop. A journey is written as two positions.
@@ -43,35 +51,23 @@ const selectRun = `
 	SELECT r.id, r.kind, t.name, t.number, r.class, r.provider, to_char(r.origin_date, 'YYYY-MM-DD'),
 	       CASE WHEN r.charted_at IS NOT NULL THEN 'charted'
 	            WHEN clock_timestamp() >= r.closes_at THEN 'closed'
-	            WHEN clock_timestamp() >= r.opens_at THEN 'open'
+	            WHEN clock_timestamp() >= r.opens_at AND r.has_berths THEN 'open'
 	            ELSE 'scheduled' END,
 	       r.opens_at, r.closes_at, r.chart_at,
-	       (SELECT json_agg(json_build_object('position', s.position, 'code', s.code, 'name', s.name,
+	       (SELECT json_agg(json_build_object('position', s.position, 'code', s.code, 'name', c.name,
 	                                          'distance_km', s.distance_km,
 	                                          'arrives_at', d.midnight + make_interval(mins => s.arrives_min),
 	                                          'departs_at', d.midnight + make_interval(mins => s.departs_min)) ORDER BY s.position)
-	        FROM stations s WHERE s.train_id = r.train_id)
+	        FROM stations s JOIN cities c USING (code) WHERE s.train_id = r.train_id),
+	       (SELECT json_agg(json_build_object('run_id', o.id, 'class', o.class) ORDER BY o.class) FROM runs o
+	        WHERE r.timetabled AND o.timetabled AND o.train_id = r.train_id AND o.origin_date = r.origin_date AND o.provider = r.provider)
 	FROM runs r JOIN trains t ON t.id = r.train_id
 	CROSS JOIN LATERAL (SELECT r.origin_date::timestamp AT TIME ZONE 'Asia/Kolkata' AS midnight) d `
 
 func scanRun(row pgx.CollectableRow) (Run, error) {
 	var r Run
-	err := row.Scan(&r.ID, &r.Kind, &r.Train, &r.Number, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
+	err := row.Scan(&r.ID, &r.Kind, &r.Train, &r.Number, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations, &r.Classes)
 	return r, err
-}
-
-// Runs lists visitor runs that are open or will open, soonest first.
-func (s *Store) Runs(ctx context.Context) ([]Run, error) {
-	rows, err := s.db.Query(ctx, selectRun+`WHERE r.kind = 'visitor' AND r.charted_at IS NULL AND r.closes_at > clock_timestamp()
-		ORDER BY r.opens_at, r.id LIMIT 100`)
-	if err != nil {
-		return nil, fmt.Errorf("list runs: %w", err)
-	}
-	runs, err := pgx.CollectRows(rows, scanRun)
-	if err != nil {
-		return nil, fmt.Errorf("list runs: %w", err)
-	}
-	return runs, nil
 }
 
 func (s *Store) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
@@ -190,51 +186,4 @@ func (s *Store) Repeat(ctx context.Context, req HoldRequest) (Booking, error) {
 		return Booking{}, ErrKeyReused
 	}
 	return b, nil
-}
-
-// Journey is the key for a pair of positions in a Vacancy.
-func Journey(from, to int) string { return fmt.Sprintf("%d-%d", from, to) }
-
-// Vacancy is what is left on a run, for everyone to see.
-type Vacancy struct {
-	Free           map[string]int   `json:"free"`  // berths free all the way, by journey, such as "0-3"
-	Fares          map[string]int64 `json:"fares"` // paise for one passenger
-	WaitlistPlaces int              `json:"waitlist_places"`
-}
-
-// Vacancy answers for every journey at once, so one answer serves everybody.
-func (s *Store) Vacancy(ctx context.Context, runID uuid.UUID) (Vacancy, error) {
-	v := Vacancy{Free: map[string]int{}, Fares: map[string]int64{}}
-	legs := 0
-	var class Class
-	var km []int // from the origin, by station
-	var berths []berth
-	reads := &pgx.Batch{}
-	reads.Queue(`SELECT leg_count, class,
-			(SELECT array_agg(distance_km ORDER BY position) FROM stations WHERE train_id = runs.train_id), greatest(waitlist_limit - (SELECT count(*) FROM bookings
-			WHERE run_id = $1 AND status IN ('wl_offered', 'waitlisted')), 0) FROM runs WHERE id = $1`, runID).
-		QueryRow(func(row pgx.Row) error { return row.Scan(&legs, &class, &km, &v.WaitlistPlaces) })
-	reads.Queue(selectBerths, runID).Query(func(rows pgx.Rows) (err error) {
-		berths, err = collectBerths(rows)
-		return err
-	})
-	if err := s.db.SendBatch(ctx, reads).Close(); errors.Is(err, pgx.ErrNoRows) {
-		return Vacancy{}, ErrNotFound
-	} else if err != nil {
-		return Vacancy{}, fmt.Errorf("read vacancy: %w", err)
-	}
-	for from := range legs {
-		for to := from + 1; to <= legs; to++ {
-			n := 0
-			for _, b := range berths {
-				if b.taken&legMask(from, to) == 0 {
-					n++
-				}
-			}
-			journey := Journey(from, to)
-			v.Free[journey] = n
-			v.Fares[journey] = s.rules.Tariffs[class].Fare(km[to]-km[from], 1)
-		}
-	}
-	return v, nil
 }

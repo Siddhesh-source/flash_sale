@@ -48,7 +48,7 @@ func run() error {
 	}
 	defer db.Close()
 	store := booking.New(db, booking.DefaultRules())
-	if err := store.EnsureDemoRuns(ctx, cfg.demoProvider); err != nil {
+	if err := store.KeepOnSale(ctx, cfg.demoProvider); err != nil {
 		return err
 	}
 
@@ -76,8 +76,8 @@ func run() error {
 		}
 		return err
 	})
-	go every(ctx, 10*time.Second, "keep demo runs open", func(ctx context.Context) error {
-		return store.EnsureDemoRuns(ctx, cfg.demoProvider)
+	go every(ctx, 10*time.Second, "keep runs on sale", func(ctx context.Context) error {
+		return store.KeepOnSale(ctx, cfg.demoProvider)
 	})
 
 	cash := cashier.New(store, cfg.providers...)

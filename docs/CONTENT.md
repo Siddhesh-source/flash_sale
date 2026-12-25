@@ -653,3 +653,24 @@ For "One berth, two passengers".
 - A seat map cannot show this product honestly: a berth is not free or taken, it is free *for you*. The plan colours each berth for your stretch, and a thin line inside it shows the whole route.
 - A first redesign in yellow looked like every other generated page and was thrown away. The original look came from the subject, a printed reservation chart, and that is why it stayed.
 - Diagram idea: one berth button enlarged, with Asha's part, Ravi's part, and the gap that is yours.
+
+### Field note, 2026-12-25: the database that remembered an empty table
+For "One berth, two passengers".
+- Holds over 100 trains got slower with every repeat: 650, 447, 278 a second. It looked like noise.
+- Every hold was reading the whole table of berths, 3.3 billion rows in all. The index was there. The plan had been made while the table was empty, when reading all of it is the best idea.
+- One `ANALYZE` after adding berths: 1,411 to 1,628 a second.
+- Lesson: a benchmark on a new database tests the first minutes of a release, and those matter.
+- Diagram idea: a librarian who learned the job on the day the library had one book.
+
+### Field note, 2026-12-25: a fair share that was not
+For the queue post.
+- A hundred trains must share one budget. The first version gave each its part when somebody looked. Looked at in turn, each run believed it was nearly alone.
+- The fix is a clock that all runs share. Each remembers where it stood and takes the difference.
+- Afterwards one of our guards could be removed and its test stayed green. The new design had moved the danger to another place, and the test still watched the old one.
+
+### Field note, 2026-12-25: what kindness costs
+For the inventory post.
+- Lower berths for people who need them went from 38% to 98.5% with 150 parties. The price was 0.16 points of seat-legs sold.
+- It is not better everywhere: when journeys cluster at the ends of a route, the old rule kept 2 to 3 points more groups together. We publish that row too.
+- Two hundred people tap one berth: one holds it, 199 get an offer of the nearest free one.
+- Diagram idea: one bay from the side, with a reason written on each berth.

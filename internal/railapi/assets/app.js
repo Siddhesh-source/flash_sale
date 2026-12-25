@@ -4,7 +4,7 @@
 import { $, h } from "./dom.js";
 import { call, className, clock, day, moment, now, Problem, refundWords, rupees, saved, session, shortTime, signIn, time } from "./api.js";
 import { drawChart } from "./chart.js";
-import { berthWords, CoachPlan, together } from "./coach.js";
+import { berthWords, CoachPlan, stateOf, together, whyWords } from "./coach.js";
 import { fits, locate } from "./draw.js";
 import { journeyLine } from "./line.js";
 import { follow, Grid } from "./live.js";
@@ -63,7 +63,7 @@ async function act(fn) {
 const joinQueue = () => act(async () => {
   if (!session.account) signIn(await call("/auth/guest", { method: "POST", body: { display_name: "Guest" } }));
   const at = `/api/runs/${run.id}/queue`;
-  status = await call(`/api/runs/${run.id}/status`, { shared: true });
+  status = await readStatus();
   const proof = await solve({ text: `${run.id}.${session.account.user_id}`, bits: status.proof_bits });
   const { ticket } = await call(at, { method: "POST", body: { proof } });
   saved.set(`ticket:${run.id}`, ticket);
@@ -71,6 +71,15 @@ const joinQueue = () => act(async () => {
   saved.drop(`ended:${run.id}`);
   saved.drop(`code:${run.id}`);
 });
+
+// The status is asked for the journey on the form, or for the whole route while
+// that makes no sense.
+async function readStatus() {
+  const [from, to] = journey.to > journey.from ? [journey.from, journey.to] : [0, run.stations.length - 1];
+  return { ...(await call(`/api/runs/${run.id}/status?from=${from}&to=${to}`, { shared: true })), journey: `${from}-${to}` };
+}
+// What is left for the journey on the form, once we know.
+const left = () => (status?.journey === journeyKey() ? status : null);
 
 const sendCode = async () => saved.set(`code:${run.id}`, (await call(`/api/runs/${run.id}/otp`, { method: "POST" })).code);
 
@@ -90,18 +99,25 @@ const book = (waitlist = false) => act(async () => {
   const slot = `attempt:${run.id}`;
   let attempt = saved.get(slot, null);
   if (!attempt) {
-    const passengers = journey.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender }));
-    attempt = { path: waitlist ? "waitlist" : "bookings", key: crypto.randomUUID(), body: { from: journey.from, to: journey.to, passengers } };
+    const passengers = journey.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender,
+      ...(p.needs_lower ? { needs_lower: true } : {}), ...(p.wish ? { wish: p.wish } : {}) }));
+    attempt = { path: waitlist ? "waitlist" : "bookings", key: crypto.randomUUID(), body: { from: journey.from, to: journey.to, passengers, ...(!waitlist && canPick() && picks.length === passengers.length ? { berths: picks } : {}) } };
     saved.set(slot, attempt);
   }
   try {
     await call(`/api/runs/${run.id}/${attempt.path ?? "bookings"}`, { method: "POST", body: attempt.body, headers: { "Idempotency-Key": attempt.key } });
     saved.drop(slot);
     saved.drop(`full:${run.id}`);
+    picks = [];
   } catch (e) {
     if (!["offline", "internal", "booking_paused", "rate_limited"].includes(e.code)) saved.drop(slot);
     if (e.code === "no_berths") saved.set(`full:${run.id}`, `${journey.from}-${journey.to}`);
     if (e.code === "no_berths") return; // the panel says so
+    if (e.code === "berths_taken") {
+      picks = e.offer ?? [];
+      throw new Problem(e.code, picks.length ? `${e.message} We marked the nearest free berths instead. Press Book to hold them.` : e.message);
+    }
+    if (e.code === "picking_closed") picks = [];
     if (e.code === "berths_available") saved.drop(`full:${run.id}`);
     throw e;
   }
@@ -135,8 +151,8 @@ const pay = (id) => act(async () => {
   const c = await call(`/api/bookings/${id}/payment`, { method: "POST", body: { terms_version: TERMS } });
   await loadScript(c.script);
   const checkout = new window.Razorpay({
-    key: c.key_id, order_id: c.order_id, amount: c.amount_paise, currency: c.currency, name: "Demo Express",
-    description: "Fictional train ticket",
+    key: c.key_id, order_id: c.order_id, amount: c.amount_paise, currency: c.currency, name: "Tatkal booking",
+    description: `${run.train}, fictional ticket`,
     handler: ({ razorpay_payment_id, razorpay_order_id, razorpay_signature }) => act(() =>
       call(`/api/bookings/${id}/payment/check`, { method: "POST", body: { razorpay_payment_id, razorpay_order_id, razorpay_signature } })),
     modal: { ondismiss: refresh },
@@ -160,8 +176,7 @@ const waitingNow = () => (status?.queue.lanes ?? []).reduce((n, l) => n + Math.m
 const early = () => Date.parse(run.opens_at) > now();
 const journeyKey = () => `${journey.from}-${journey.to}`;
 // Nothing left to try for: no berths for this party, and no waitlist place.
-const hopeless = () => Boolean(status) && journey.to > journey.from && !early()
-  && status.free[journeyKey()] < journey.passengers.length && !status.waitlist_places;
+const hopeless = () => Boolean(left()) && !early() && left().free_berths < journey.passengers.length && !left().waitlist_places;
 
 // Someone who only waits sends nothing but the shared status request, which a
 // cache can answer. Their own requests start when their turn comes.
@@ -170,7 +185,7 @@ async function readView() {
   let trouble = null;
   const id = run.id;
   try {
-    const next = await call(`/api/runs/${id}/status`, { shared: true });
+    const next = await readStatus();
     if (run.id === id) status = next;
   } catch (e) {
     trouble = e;
@@ -204,7 +219,7 @@ async function readView() {
     const mine = bookings.filter((b) => b.run_id === run.id);
     asked = id;
     const live = mine.find((b) => LIVE.includes(b.status));
-    if (live) return { name: live.status, booking: live, terms: live.status === "wl_offered" ? await waitlistTerms(live) : null };
+    if (live) return { name: live.status, booking: live, people: await peopleOf(live), terms: live.status === "wl_offered" ? await waitlistTerms(live) : null };
     const last = mine[0];
     const place = await findPlace();
     if (endOf(last) && saved.get(`ended:${run.id}`) !== last.id && (isOver() || ["absent", "lapsed", "admitted"].includes(place.state))) {
@@ -217,6 +232,15 @@ async function readView() {
   }
   if (trouble) throw trouble;
   return { name: isOver() ? "closed" : "plan" };
+}
+
+// Who has which berth, and why. It changes only with the booking's status.
+let people = { key: "" };
+async function peopleOf(b) {
+  if (!b.berths.length) return [];
+  const key = `${b.id} ${b.status}`;
+  if (people.key !== key) people = { key, list: (await call(`/api/bookings/${b.id}/ticket`)).passengers };
+  return people.list;
 }
 
 // How long until the page looks again. The spread keeps a crowd from asking in
@@ -238,6 +262,9 @@ function nextLook() {
 
 // Nobody can book in the first seconds of a turn, so that being fast wins nothing.
 const tooSoon = () => view.name === "admitted" && Date.parse(view.place.books_from) > now();
+
+// lookSoon looks again once the form has been left alone for a moment.
+const lookSoon = () => { clearTimeout(looking); looking = setTimeout(refresh, 300); };
 
 let looking = 0;
 let reading = 0;
@@ -261,7 +288,7 @@ async function look() {
   }
   if (turn !== reading || busy) return; // a newer read or an action took over
   view = next;
-  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, view.terms, quote, tooLate(), view.place?.verified, view.place?.checked, early(), hopeless(), tooSoon(), view.message, notice, saved.get(`code:${run.id}`, "")]);
+  const id = JSON.stringify([run.id, view.name, view.booking?.id, view.booking?.payment, view.past?.payment, view.terms, quote, tooLate(), view.place?.verified, view.place?.checked, early(), hopeless(), tooSoon(), view.message, notice, canPick(), saved.get(`code:${run.id}`, "")]);
   if (id !== shown) {
     shown = id;
     drawPanel();
@@ -318,6 +345,7 @@ const screens = {
       full && complete() ? waitlistOffer() : null,
       full || !complete() ? journeyForm("Book", () => book(), wait) : [
         h("p", {}, `${trip()}, ${journey.passengers.map((p) => p.name).join(", ")}`),
+        picksLine(),
         main("Book", () => book(), Boolean(wait)),
         wait ? h("p", { className: "quiet" }, wait) : null,
       ],
@@ -395,7 +423,34 @@ const startAgain = () => isOver() ? null : main("Start again", () => {
 });
 
 const berthList = () => h("div", { className: "berths" },
-  view.booking.berths.map((b) => h("p", {}, berthWords(b))), h("p", { className: "quiet" }, together(view.booking.berths)));
+  h("ul", {}, view.people.map((p) => h("li", {}, h("b", {}, berthWords(p.berth)), h("span", {}, p.name), whyWords(p) ? h("small", {}, whyWords(p)) : null))),
+  view.booking.seating === "split"
+    ? h("p", { className: "split" }, `${together(view.booking.berths)} No bay had room for all of you.`)
+    : h("p", { className: "quiet" }, together(view.booking.berths)));
+
+// Berths picked on the plan. While anyone waits the engine chooses, because
+// picking would only be a race for the same berths.
+let picks = [];
+const canPick = () => Boolean(status) && !early() && !isOver() && !waitingNow() && !isFull() && ["plan", "admitted"].includes(view.name) && journey.to > journey.from;
+
+function pick(berth) {
+  if (!canPick()) return;
+  if (picks.includes(berth)) picks = picks.filter((p) => p !== berth);
+  else picks = [...picks, berth].slice(-journey.passengers.length);
+  saved.drop(`attempt:${run.id}`);
+  plan.chosen = new Set(picks);
+  drawPicks();
+}
+
+const picksLine = () => h("div", { id: "picks", className: "picks" });
+function drawPicks() {
+  if (!$("picks")) return;
+  const missing = journey.passengers.length - picks.length;
+  $("picks").replaceChildren(...!canPick() ? [] : !picks.length
+    ? [h("p", { className: "quiet" }, "We seat you together and give lower berths to those who need them. Or pick free berths on the plan.")]
+    : [h("p", {}, "You picked ", h("b", {}, picks.map(berthWords).join(", ")), missing > 0 ? `. Pick ${missing} more, or we choose all of them.` : "."),
+      plain("Let us choose", () => { picks = []; saved.drop(`attempt:${run.id}`); drawPicks(); drawSoon(); $("panel").focus(); })]);
+}
 
 const extraRefund = () => view.booking.payment.extra_refund ? h("p", {}, `You paid twice. ${refundWords(view.booking.payment.extra_refund)}`) : null;
 
@@ -478,6 +533,7 @@ function drawPanel() {
   if (notice) panel.querySelector("h1").after(h("p", { className: "error", role: "alert" }, notice));
   if (view.past) panel.append(h("p", { className: "quiet" }, `Your earlier booking: ${refundWords(view.past.payment)}`));
   showFare();
+  drawPicks();
   if (focused) panel.focus({ preventScroll: true });
   announce(headline);
 }
@@ -502,7 +558,7 @@ function journeyForm(label, submit, wait = "") {
   const keep = () => { saved.set("journey", journey); saved.drop(`attempt:${run.id}`); };
   const redraw = () => { keep(); shown = ""; drawPanel(); showFare(); };
   const stops = (name, title) => h("label", {}, title,
-    h("select", { name, onchange: (e) => { journey[name] = Number(e.target.value); keepRoute(); keep(); check(); showFare(); drawStrip(); drawSoon(); } },
+    h("select", { name, onchange: (e) => { journey[name] = Number(e.target.value); picks = []; keepRoute(); keep(); check(); showFare(); drawPicks(); drawStrip(); drawSoon(); lookSoon(); } },
       run.stations.map((s) => h("option", { value: s.position, selected: s.position === journey[name] }, s.name))));
   const to = stops("to", "To");
   const check = () => to.querySelector("select").setCustomValidity(journey.to > journey.from ? "" : "Choose a station further along the line.");
@@ -513,7 +569,10 @@ function journeyForm(label, submit, wait = "") {
       h("label", {}, "Name", field("name", { maxLength: 60, autocomplete: "off" })),
       h("label", {}, "Age", field("age", { type: "number", min: 0, max: 125 })),
       h("label", {}, "Gender", h("select", { required: true, onchange: (e) => { p.gender = e.target.value; keep(); } },
-        [["", "Choose"], ["F", "Female"], ["M", "Male"], ["X", "Other"]].map(([value, text]) => h("option", { value, selected: value === p.gender }, text)))));
+        [["", "Choose"], ["F", "Female"], ["M", "Male"], ["X", "Other"]].map(([value, text]) => h("option", { value, selected: value === p.gender }, text)))),
+      h("label", { className: "wish" }, "Berth wish", h("select", { name: `wish${i}`, onchange: (e) => { p.wish = e.target.value; keep(); } },
+        [["", "Any"], ["lower", "Lower"], ["upper", "Upper"], ["side", "Side"]].map(([value, text]) => h("option", { value, selected: value === (p.wish ?? "") }, text)))),
+      h("label", { className: "needs" }, h("input", { type: "checkbox", name: `needs${i}`, checked: Boolean(p.needs_lower), onchange: (e) => { p.needs_lower = e.target.checked; keep(); } }), "Needs a lower berth"));
   });
   check();
   return h("form", { onsubmit: (e) => { e.preventDefault(); saved.drop(`full:${run.id}`); submit(); } },
@@ -521,8 +580,9 @@ function journeyForm(label, submit, wait = "") {
     people,
     h("div", { className: "row" },
       journey.passengers.length < 4 ? plain("Add a passenger", () => { journey.passengers.push({ name: "", age: "", gender: "" }); redraw(); }) : null,
-      journey.passengers.length > 1 ? plain("Remove the last one", () => { journey.passengers.pop(); redraw(); }) : null),
+      journey.passengers.length > 1 ? plain("Remove the last one", () => { journey.passengers.pop(); picks = picks.slice(0, journey.passengers.length); redraw(); drawSoon(); }) : null),
     h("p", { id: "fare", className: "quiet" }),
+    picksLine(),
     h("button", { className: "main", disabled: Boolean(wait) }, label),
     wait ? h("p", { className: "quiet" }, wait) : null);
 }
@@ -531,9 +591,9 @@ function showFare() {
   const { from, to } = journey;
   let text = "";
   if (to > from) {
-    text = status
-      ? `${status.free[journeyKey()]} berths free right now. ${rupees(status.fares[journeyKey()] * journey.passengers.length)} in all.`
-      : "Fare not available right now.";
+    text = left()
+      ? `${left().free_berths} berths free right now. ${rupees(left().fare_paise * journey.passengers.length)} in all.`
+      : status ? "Looking up the fare…" : "Fare not available right now.";
   }
   if ($("fare") && from === journey.from && to === journey.to) $("fare").textContent = text;
 }
@@ -548,20 +608,20 @@ let lastLeft = Infinity;
 function tick() {
   showFare();
   if (view.name === "queued" && $("ahead")) $("ahead").textContent = view.place.ahead.toLocaleString("en-IN");
-  if (view.name === "queued" && $("left")) $("left").textContent = `${status.free[journeyKey()] ?? 0} berths are free for your journey.`;
+  if (view.name === "queued" && $("left")) $("left").textContent = left() ? `${left().free_berths} berths are free for your journey.` : "";
   const el = $("clock");
   if (!el || !deadline()) return;
-  const left = Date.parse(deadline()) - now();
-  el.textContent = clock(left);
+  const rest = Date.parse(deadline()) - now();
+  el.textContent = clock(rest);
   const urgent = unpaid() || view.name === "admitted";
-  el.classList.toggle("late", urgent && left < 60_000);
+  el.classList.toggle("late", urgent && rest < 60_000);
   if (urgent) {
     for (const [ms, words] of [[300_000, "5 minutes left"], [120_000, "2 minutes left"], [30_000, "30 seconds left"]]) {
-      if (lastLeft > ms && left <= ms && left > ms - 5000) announce(words);
+      if (lastLeft > ms && rest <= ms && rest > ms - 5000) announce(words);
     }
   }
-  if (urgent && lastLeft > 0 && left <= 0) refresh();
-  lastLeft = left;
+  if (urgent && lastLeft > 0 && rest <= 0) refresh();
+  lastLeft = rest;
 }
 
 function announce(text) {
@@ -611,15 +671,21 @@ function drawSoon() {
       return;
     }
     const { from, to } = view.booking && LIVE.includes(view.booking.status) ? view.booking : journey;
-    if (to > from) plan.draw(run, grid, { from, to, mine });
+    const kept = picks.filter((p) => stateOf(grid.berths.get(p)?.taken ?? [], journey.from, journey.to) === "free");
+    if (kept.length < picks.length) {
+      picks = kept;
+      announce("A berth you picked was just taken.");
+      drawPicks();
+    }
+    if (to > from) plan.draw(run, grid, { from, to, mine, chosen: new Set(canPick() ? picks : []) });
   }, 120);
 }
 
 // The plan shows space, the chart shows time. Both draw the same grid.
-const plan = new CoachPlan($("grid"));
+const plan = new CoachPlan($("grid"), pick);
 let seen = saved.get("view", "plan");
 const KEYS = {
-  plan: [["free", "Free for you"], ["booked", "Taken on your stretch"], ["held", "Held"], ["yours", "Yours"]],
+  plan: [["free", "Free for you"], ["booked", "Taken on your stretch"], ["held", "Held"], ["chosen", "Your pick"], ["yours", "Yours"]],
   chart: [["swatch", "Free"], ["swatch booked", "Booked"], ["swatch held", "Held"], ["swatch yours", "Yours"]],
 };
 
@@ -659,18 +725,21 @@ async function drawNews() {
 
 // --- Frame ---
 
+// A day in India, as 2027-01-31.
+const dateIn = (at) => new Date(Date.parse(at) + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 // The strip says which train this is, and lets you change class.
 function drawStrip() {
   const { from, to } = journey.to > journey.from ? journey : { from: 0, to: run.stations.length - 1 };
   const [a, b] = [run.stations[from], run.stations[to]];
   $("run").replaceChildren(
     h("div", {}, h("p", { className: "name" }, run.train, " ", h("span", { className: "number" }, run.number)),
-      h("p", { className: "quiet" }, `${day(a.departs_at)}, ${a.name} ${shortTime(a.departs_at)} to ${b.name} ${shortTime(b.arrives_at)}`)),
+      h("p", { className: "quiet" }, `${day(a.departs_at)}, ${a.name} ${shortTime(a.departs_at)} to ${b.name} ${shortTime(b.arrives_at)}${day(a.departs_at) === day(b.arrives_at) ? "" : `, ${day(b.arrives_at)}`}`)),
     journeyLine(run.stations, from, to),
     h("div", { className: "switch", role: "group", ariaLabel: "Class" }, runs.map((r) => h("button", {
       type: "button", ariaPressed: String(r.id === run.id), title: className(r.class), onclick: () => choose(r),
     }, r.class === "3A" ? "3A" : "Sleeper"))),
-    h("a", { href: `/?from=${a.code}&to=${b.code}` }, "Change train"));
+    h("a", { href: `/?from=${a.code}&to=${b.code}&date=${dateIn(a.departs_at)}` }, "Change train"));
 }
 
 // Trains stop at different places, so the route is kept by station code and
@@ -691,6 +760,7 @@ function choose(r) {
   asked = "";
   notice = "";
   quote = null;
+  picks = [];
   shown = "";
   lastLeft = Infinity;
   history.replaceState(null, "", `/book?run=${r.id}`);
@@ -736,9 +806,8 @@ async function start() {
   if (asks.has("from") && asks.has("to")) saved.set("route", { from: asks.get("from"), to: asks.get("to") });
   try {
     const it = await call(`/api/runs/${wanted}`, { shared: true });
-    const all = (await call("/api/runs", { shared: true })).runs;
-    const other = all.find((r) => r.number === it.number && r.origin_date === it.origin_date && r.class !== it.class);
-    runs = [it, other].filter(Boolean).sort((a, b) => (a.class < b.class ? -1 : 1));
+    const others = (it.classes ?? []).filter((c) => c.run_id !== it.id);
+    runs = [it, ...(await Promise.all(others.map((c) => call(`/api/runs/${c.run_id}`, { shared: true }))))].sort((a, b) => (a.class < b.class ? -1 : 1));
     choose(it);
   } catch (e) {
     const lost = e.code === "not_found";

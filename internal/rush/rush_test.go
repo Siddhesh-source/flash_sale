@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -213,11 +212,9 @@ func TestFaultsAndRestartsNeverTouchVisitors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, charted)
 	assert.Equal(t, booking.Expired, status(held), "a chart ends every hold")
-	runs, err := s.Store.Runs(t.Context())
+	still, err := s.Store.GetRun(t.Context(), visitors)
 	require.NoError(t, err)
-	require.Len(t, runs, 1, "rush runs are not offered to visitors")
-	assert.Equal(t, visitors, runs[0].ID)
-	assert.Equal(t, "open", runs[0].Status)
+	assert.Equal(t, "open", still.Status, "a visitor run goes on")
 
 	next := s.openNow(t)
 	assert.NotEqual(t, run, next)
@@ -248,7 +245,7 @@ func TestDoubleSellIsRefusedAndLeavesNothing(t *testing.T) {
 	run := s.openNow(t)
 	users, err := s.Store.Bots(t.Context(), 1)
 	require.NoError(t, err)
-	_, err = s.Store.TryDoubleSell(t.Context(), run, "B1", 1)
+	_, err = s.Store.TryDoubleSell(t.Context(), run, "B1", 2)
 	assert.ErrorIs(t, err, booking.ErrNothingBooked)
 	b, err := s.Store.Hold(t.Context(), request(run, users[0], true))
 	require.NoError(t, err)
@@ -268,7 +265,7 @@ func TestDoubleSellIsRefusedAndLeavesNothing(t *testing.T) {
 		return n
 	}
 	before := count()
-	d, err := s.Store.TryDoubleSell(t.Context(), run, "B1", 1)
+	d, err := s.Store.TryDoubleSell(t.Context(), run, "B1", 2)
 	require.NoError(t, err)
 	assert.True(t, d.Refused)
 	assert.Equal(t, "berth_never_double_sold", d.Constraint)
@@ -277,32 +274,11 @@ func TestDoubleSellIsRefusedAndLeavesNothing(t *testing.T) {
 	// Without the constraint it must say so, or the button proves nothing.
 	_, err = db.Exec(t.Context(), `ALTER TABLE allocations DROP CONSTRAINT berth_never_double_sold`)
 	require.NoError(t, err)
-	d, err = s.Store.TryDoubleSell(t.Context(), run, "B1", 1)
+	d, err = s.Store.TryDoubleSell(t.Context(), run, "B1", 2)
 	require.NoError(t, err)
 	assert.False(t, d.Refused)
 	assert.Equal(t, before, count())
 	_, err = db.Exec(t.Context(), `ALTER TABLE allocations ADD CONSTRAINT berth_never_double_sold
 		EXCLUDE USING gist (berth_id WITH =, legs WITH &&) WHERE (active)`)
 	require.NoError(t, err)
-}
-
-func TestVisitorsAlwaysFindARunWithRoom(t *testing.T) {
-	s := newStage(t)
-	runs := func() []booking.Run {
-		require.NoError(t, s.Store.EnsureDemoRuns(t.Context(), "fakepay"))
-		runs, err := s.Store.Runs(t.Context())
-		require.NoError(t, err)
-		return runs
-	}
-	first := runs()
-	require.Len(t, first, 8, "four trains in two classes")
-	assert.Len(t, runs(), 8)
-	_, err := db.Exec(t.Context(), `DELETE FROM berths WHERE run_id = $1 AND number > 3`, first[0].ID)
-	require.NoError(t, err)
-	full := first[0]
-	successor := slices.IndexFunc(runs(), func(r booking.Run) bool {
-		return r.Number == full.Number && r.Class == full.Class && r.OriginDate > full.OriginDate
-	})
-	assert.NotEqual(t, -1, successor, "when a run is almost full, a later date goes on sale")
-	assert.Len(t, runs(), 9)
 }

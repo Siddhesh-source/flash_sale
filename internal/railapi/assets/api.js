@@ -22,9 +22,10 @@ export function signOut() {
 }
 
 export class Problem extends Error {
-  constructor(code, detail) {
+  constructor(code, detail, offer) {
     super(detail);
     this.code = code;
+    this.offer = offer; // berths to pick instead
   }
 }
 
@@ -49,7 +50,7 @@ export async function call(path, { method = "GET", body, headers = {}, shared = 
     signOut();
     throw new Problem("unauthorized", "Your session ended. Use your recovery code to get back in.");
   }
-  throw new Problem(reply?.code ?? "internal", reply?.detail ?? "Something went wrong. Try again.");
+  throw new Problem(reply?.code ?? "internal", reply?.detail ?? "Something went wrong. Try again.", reply?.offer);
 }
 
 const inIndia = (options) => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -44,23 +45,53 @@ func (s *Store) ExpireDue(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("find expired holds: %w", err)
 	}
 
-	ended := 0
-	var failures []error
-	for _, runID := range runs {
+	return s.eachRun(ctx, runs, "expire", func(tx pgx.Tx, runID uuid.UUID) (int, error) {
 		var changes []Change
-		err := s.change(ctx, runID, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
+		err := changeIn(ctx, tx, runID, &pgx.Batch{}, func(tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
 			var err error
 			changes, err = endBookings(ctx, tx, writes, Expired,
 				`WHERE k.run_id = $1 AND k.status IN ('held', 'wl_offered') AND k.hold_expires_at <= $2`, runID, run.now)
 			return changes, err
 		})
-		if err != nil {
-			failures = append(failures, fmt.Errorf("expire run %s: %w", runID, err))
-			continue
-		}
-		ended += len(changes)
+		return len(changes), err
+	})
+}
+
+const (
+	runsAtOnce  = 4
+	runPatience = "5s" // for the lock of one run; the job comes back to it
+)
+
+// eachRun does a job on every run, each in its own transaction, and adds up the
+// counts. It does a few at once and gives up on a run that stays locked, so one
+// slow run does not hold up hundreds of others.
+func (s *Store) eachRun(ctx context.Context, runs []uuid.UUID, job string, do func(pgx.Tx, uuid.UUID) (int, error)) (int, error) {
+	counts, failures := make([]int, len(runs)), make([]error, len(runs))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, runsAtOnce)
+	for i, id := range runs {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '`+runPatience+`'`); err != nil {
+					return err
+				}
+				var err error
+				counts[i], err = do(tx, id)
+				return err
+			})
+			if err != nil {
+				counts[i], failures[i] = 0, fmt.Errorf("%s run %s: %w", job, id, err)
+			}
+		})
 	}
-	return ended, errors.Join(failures...)
+	wg.Wait()
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	return total, errors.Join(failures...)
 }
 
 // endBookings queues the matching bookings to move to an ended status and free their

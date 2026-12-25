@@ -24,8 +24,8 @@ Current phase: **Phase 18**, live on AWS. It waits for the account, its opening 
 | 17 | A crowd of a million | Done (2026-12-25) | One run on a laptop with a stand-in Redis and a simulated CDN; every target met |
 | 18 | Live | Waiting for the owner's account | `docs/AWS.md` |
 | 19 | Design | Built, waiting for the owner to look (2026-12-25) | Trains, coach plan, trips and ticket as real pages; search and ticket endpoints; four trains |
-| 20 | 100 trains | Planned | |
-| 21 | Berth choice | Planned | |
+| 20 | 100 trains | Done (2026-12-25) | `timetable.txt`, `calendar.go`, limits and one admission budget across trains, search by date |
+| 21 | Berth choice | Done, two targets missed in the hardest demand (2026-12-25) | Exact choice, wishes, reasons, picked berths. Numbers in `docs/BENCHMARKS.md` |
 | 22 | Distributed rate limiter | Planned | |
 | 23 | Accounts | Planned | Needs a Google client and an email sender |
 | 24 | Product pages | Planned | After 19, 20 and 21 |
@@ -53,7 +53,6 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - The rush runs whether or not anyone watches. Starting only for viewers would save a small host some work.
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.
 - Grafana and Prometheus setup went with the old metrics. Phase 18 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
-- The limit per address is still counted per run, so four trains allow four times as much. Phase 20 closes it.
 - The rush page still names itself "Demo Express" and has no site navigation.
 - Bots with one address each still win about twice their share. Closing that gap needs proof that a person is one person, such as a checked phone number.
 - The queue was tested only with a stand-in Redis at 100,000 and more. Run it once with real Redis on the chosen host.
@@ -63,6 +62,7 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 ## Log
 
+- **2026-12-25, phases 20 and 21:** A hundred trains run every day, found by date, with a countdown to the next opening. Limits and the admission budget hold across trains. Berths are chosen by an exact search that puts parties together and gives lower berths to those who need them, and each passenger is told why. While nobody waits, people can pick berths themselves. Three problems were found on the way: the queue could save up turns over a long quiet spell; one guard had lost its test after the rewrite; and on a new database every hold read the whole table of berths. All tests pass on a new database, lint is clean, 63 of 63 guards are noticed (four in a second run), and every page is clean with axe at 320, 768 and 1440 px. Booked by hand up to the payment step. **Not done:** a payment through Razorpay on the new pages, a load run over HTTP across all trains (phase 26), and a check with uneven demand from real trips. Targets missed: groups in one bay with 1,000 parties for one coach, and lower berths when one party in five gives its berths back.
 - **2026-12-25, phase 19:** A first redesign in yellow was rejected and dropped. The original look stays, tighter. New: search over four fictional trains, a coach plan, a trips page and a ticket with its history, with the endpoints behind them. The repository and module are now `tatkal-booking-engine`. Search lists only runs of the configured provider, so a visitor is never offered pretend payment on a Razorpay site. Checked: all tests on a fresh database, lint, 53 of 53 guards, and every page with axe at 320, 768 and 1440 px. Booked by hand up to Razorpay's Test Mode window; the payment itself was completed only with fakepay, earlier the same day.
 - **2026-12-25, front door:** The README opens with a clip of a real rush, the recorded rush, four numbers and the refused double sale. Added a changelog, a new blog plan and full briefs for phases 18 to 29. Writing the briefs found two gaps: no phase owned traces and alarms (now phase 29), and limits across trains cannot rely on the lock of one run. The GitHub description, topics and first release wait for the owner.
 - **2026-12-25, next scope (approved):** The owner asked for accounts, 100 trains, a distributed rate limiter, a PDF ticket, a load test across trains and a landing page. `docs/PRODUCT.md` scopes them as phases 19 to 28. A critical review then added berth choice and a new interface, and fixed four flaws. A hiring review added an order of work: front door, release, full stack, depth, finish. The owner approved all eight decisions.
