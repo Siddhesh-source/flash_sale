@@ -629,3 +629,21 @@ For the build and launch post.
 - The usual production layout in Mumbai is about $113 a month. The NAT gateway alone is $41, about as much as the load balancer and both servers together ($39).
 - Surprise: CloudFront's private link wants a private subnet, a private subnet has no way out, and the payment provider has no IPv6. Three sensible choices that do not fit together.
 - Two price blogs disagreed about Mumbai. AWS publishes the full price list without an account.
+
+### Field note, 2026-12-25: the engine that never asked your age
+For the inventory post.
+- The engine could prove that no berth was sold twice, and could still give a passenger of 70 an upper berth beside a free lower one. Correct is not the same as good.
+- A trial put groups together more often (83.9% to 88.8%) and gave lower berths to nearly all who needed one (at most 78.1% to 98.3%). The price was 0.2 points of seat-legs sold.
+- Diagram idea: the same party in the same coach, placed by both rules.
+
+### Field note, 2026-12-25: the best part was behind the worst door
+For the launch post.
+- A reviewer's first line, the GitHub description, still described an engine that had been removed.
+- The recorded rush was online, and the README did not link it.
+- Lesson: review the first two minutes with the same care as the locks.
+
+### Field note, 2026-12-25: one lock per train is not enough for a hundred
+For "One berth, two passengers".
+- The limit per person was safe because every booking locked its train first. With two trains there are two locks, and both bookings can pass the same limit.
+- Found by writing the brief for the phase, before any code.
+- Diagram idea: two lanes, two trains, one person, both counting five.
