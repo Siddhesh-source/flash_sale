@@ -237,6 +237,8 @@ It should look like something from a good railway, and nobody should mistake it 
 
 ## 9. Look and feel
 
+> **Changed 2026-12-25 (D-101).** The owner rejected a redesign and kept the printed-chart look. The coach plan, the journey line and a tighter layout were built on it. Shared fonts, a dark theme and motion below are not planned now.
+
 ### What is wrong today
 
 I looked at the pages at 1440 px and 375 px.
@@ -358,8 +360,8 @@ Design comes first because it is cheap to change on paper. After that, correctne
 
 | # | Phase | Done when |
 |---|---|---|
-| 19 | **Design:** the trains page, the berth page and the ticket, as clickable pages with made-up data | You approve them on a phone and a laptop |
-| 20 | **100 trains:** seed file, dates, search API, caps and admission across trains | The random booking test runs on many trains together and finds no overlap |
+| 19 | **Design:** the trains page, the berth page and the ticket, as working pages on the current look, with four trains (D-101) | You approve them on a phone and a laptop |
+| 20 | **100 trains:** seed file, dates, search by date, caps and admission across trains | The random booking test runs on many trains together and finds no overlap |
 | 21 | **Berth choice:** bays, lower berths, preferences, reasons | The targets in §6 are met, or the misses are published |
 | 22 | **Distributed limiter** | The five proofs in §7 pass |
 | 23 | **Accounts:** Google, email code, guest upgrade, cookie sessions | The security review of sign-in has no serious finding |
@@ -445,11 +447,11 @@ I went through the first version as five sceptical readers. What changed:
 |---|---|
 | The GitHub description still described the removed engine | New text is drafted; the owner publishes it |
 | No topics and no website link | Drafted with it |
-| The README did not link the [recorded rush](https://siddhesh-source.github.io/flash_sale/) | Linked at the top |
+| The README did not link the [recorded rush](https://siddhesh-source.github.io/tatkal-booking-engine/) | Linked at the top |
 | No picture of the product | A clip of a rush, and the refused double sale |
 | [`BLOG.md`](BLOG.md) planned five posts about the old engine | Five posts about this one |
 | No release | [`CHANGELOG.md`](../CHANGELOG.md) is written; the tag waits for the owner |
-| The name `flash_sale` describes the old project | Kept. A rename would move the recorded page. The README explains it |
+| The name `flash_sale` describes the old project | Renamed to `tatkal-booking-engine` (D-102) |
 
 ### Why React after all
 

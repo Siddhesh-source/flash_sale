@@ -647,3 +647,9 @@ For "One berth, two passengers".
 - The limit per person was safe because every booking locked its train first. With two trains there are two locks, and both bookings can pass the same limit.
 - Found by writing the brief for the phase, before any code.
 - Diagram idea: two lanes, two trains, one person, both counting five.
+
+### Field note, 2026-12-25: the same berth, drawn twice
+For "One berth, two passengers".
+- A seat map cannot show this product honestly: a berth is not free or taken, it is free *for you*. The plan colours each berth for your stretch, and a thin line inside it shows the whole route.
+- A first redesign in yellow looked like every other generated page and was thrown away. The original look came from the subject, a printed reservation chart, and that is why it stayed.
+- Diagram idea: one berth button enlarged, with Asha's part, Ravi's part, and the gap that is yours.

@@ -658,3 +658,23 @@ Date: 2026-12-25 · Phase: 18 · Status: accepted by the owner
 Context: the owner wants no rushes or bookings deleted. Real email addresses arrive with sign-in.
 Decision: erase names, email addresses and contact fields 30 days after the journey, also inside saved webhooks. Keep bookings, amounts, IDs and hashes. Rushes run only while someone watches, so the disk grows with visitors.
 Why: the history stays complete, and nobody's details are kept without need.
+
+## D-101: Keep the printed chart, and add a coach plan to it
+Date: 2026-12-25 · Phase: 19 · Status: accepted by the owner
+Context: a yellow redesign with new fonts was built as a prototype. The owner found it generic and asked for the original look, more compact, with the new workflow in it.
+Options: (A) another redesign; (B) the original look with new pages; (C) the original pages only.
+Choice: B, built as working pages instead of a prototype, with four trains so that search has something to find.
+Why: the chart look is specific to the subject and already passed the checks. Working pages show more than made-up data.
+Consequences: system fonts stay. The coach plan is the first view and the chart the second. A hundred trains, dates and limits across trains stay in phase 20. Phase 24 moves these pages to React.
+
+## D-102: Call the repository tatkal-booking-engine
+Date: 2026-12-25 · Phase: 19 · Status: accepted by the owner, who asked for a better name
+Context: `flash_sale` named the removed project.
+Choice: `tatkal-booking-engine`, for the repository and the Go module. It matches the README title.
+Consequences: GitHub redirects the old repository address, but not the old address of the recorded rush.
+
+## D-103: Visitors pay with Razorpay, never with pretend money
+Date: 2026-12-25 · Phase: 19 · Status: decided by the owner
+Context: `fakepay` was the first thing in the README, and old runs that use it could still be offered.
+Choice: Razorpay Test Mode wherever a person pays. `fakepay` only for tests, CI, load runs and the bots of the opening rush, because Razorpay must not be load-tested.
+Consequences: search lists only runs of the configured provider. Trying the site needs a free Razorpay test key.

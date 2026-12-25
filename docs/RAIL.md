@@ -374,6 +374,8 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 |---|---|
 | `POST /auth/guest`, `POST /auth/recover` | Create or recover a guest account |
 | `POST /api/runs/{id}/otp`, `.../otp/verify` | Simulated OTP |
+| `GET /api/stations`, `GET /api/search?from=&to=` | Stations; trains between two of them with fares and what is left. Up to a second old |
+| `GET /api/bookings/{id}/ticket` | Your booking with its train, passengers and history |
 | `GET /api/runs`, `GET /api/runs/{id}` | Runs and status |
 | `GET /api/runs/{id}/status` | The queue and what is left, the same for everyone; cacheable for a second |
 | `GET /api/runs/{id}/availability?from=&to=` | Free berths and fare; advisory |
@@ -598,10 +600,10 @@ Three independent reviews on 2026-12-24: product and design (Claude), engineerin
 
 | Decision | Needed by | Default |
 |---|---|---|
-| Razorpay test keys and webhook secret, in `.env` only | End of phase 13 | Build and demo with `fakepay` |
+| Razorpay test keys and webhook secret, in `.env` only | End of phase 13 | Razorpay Test Mode for people, `fakepay` for tests and bots (D-103) |
 | Hosting for the API, Postgres and Redis | AWS chosen 2026-12-25; layout proposed in `docs/AWS.md` | Local demo plus recorded replay |
 | Official confirmation of rows marked "confirm" | Phase 15 | "Demo rule" label |
-| Product name | Phase 15 | Repo name stays `flash-sale` |
+| Product name | Phase 15 | Renamed to `tatkal-booking-engine` (D-102) |
 
 ## 21. A crowd of a million
 
