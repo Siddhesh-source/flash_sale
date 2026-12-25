@@ -16,10 +16,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/cashier"
-	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
 	"github.com/google/uuid"
 )
 

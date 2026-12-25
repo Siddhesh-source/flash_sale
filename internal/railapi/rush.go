@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 )
 
 func (a *API) currentRush(w http.ResponseWriter, r *http.Request) error {

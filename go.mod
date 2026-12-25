@@ -1,4 +1,4 @@
-module github.com/Siddhesh-source/flash-sale
+module github.com/Siddhesh-source/tatkal-booking-engine
 
 go 1.27.5
 

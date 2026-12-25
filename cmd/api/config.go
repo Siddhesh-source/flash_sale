@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
-	"github.com/Siddhesh-source/flash-sale/internal/railapi"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
-	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/railapi"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
 )
 
 type config struct {

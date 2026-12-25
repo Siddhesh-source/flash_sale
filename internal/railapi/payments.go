@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
 	"github.com/go-chi/chi/v5"
 )
 

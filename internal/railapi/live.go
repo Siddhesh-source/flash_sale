@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 	"github.com/google/uuid"
 )
 

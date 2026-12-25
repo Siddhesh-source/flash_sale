@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/admission"
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/identity"
-	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/admission"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )

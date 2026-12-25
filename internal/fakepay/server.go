@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
 )
 
 // KeyID is the public half of the API key. The secret is configured.

@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
 )
 
 func main() {
