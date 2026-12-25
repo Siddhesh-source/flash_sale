@@ -19,9 +19,74 @@ paths:
       responses:
         '204': {description: Success}
         '503': {$ref: '#/components/responses/Problem'}
+  /auth/session:
+    get:
+      summary: Who the session cookie belongs to, and the ways to sign in
+      responses:
+        '200': {description: 'Success. user is null when nobody is here', content: {application/json: {schema: {type: object, properties: {user: {$ref: '#/components/schemas/Account'}, ways: {type: array, items: {type: string, enum: [google, email]}}}}}}}
+  /auth/move:
+    post:
+      summary: Exchange a session that an older page stored for a cookie
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [token], properties: {token: {type: string}}}}}
+      responses:
+        '200': {description: 'Success, with a session cookie', content: {application/json: {schema: {$ref: '#/components/schemas/Account'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /auth/google:
+    get:
+      summary: Go to Google to sign in
+      parameters:
+        - {name: next, in: query, schema: {type: string}, description: 'A page of this site to return to'}
+      responses:
+        '303': {description: To another page}
+        '429': {$ref: '#/components/responses/Problem'}
+  /auth/google/callback:
+    get:
+      summary: Where Google sends people back
+      parameters:
+        - {name: state, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+      responses:
+        '303': {description: To another page}
+        '429': {$ref: '#/components/responses/Problem'}
+  /auth/email:
+    post:
+      summary: Email a sign-in code; the answer never tells whether the address has an account
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [email], properties: {email: {type: string, format: email}}}}}
+      responses:
+        '202': {description: 'On its way', content: {application/json: {schema: {type: object, properties: {id: {type: string, format: uuid}}}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /auth/email/verify:
+    post:
+      summary: Sign in with an emailed code
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [id, code], properties: {id: {type: string, format: uuid}, code: {type: string}}}}}
+      responses:
+        '200': {description: 'Success, with a session cookie', content: {application/json: {schema: {$ref: '#/components/schemas/Account'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /auth/sign-out:
+    post:
+      summary: End this session
+      responses:
+        '204': {description: Success}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
   /auth/guest:
     post:
-      summary: Create a guest account
+      summary: Start as a guest
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, required: [display_name], properties: {display_name: {type: string, maxLength: 80}, account_type: {type: string, enum: [person, agent], default: person}}}}}
@@ -31,7 +96,7 @@ paths:
         '429': {$ref: '#/components/responses/Problem'}
   /auth/recover:
     post:
-      summary: Open an account with its one-time recovery code
+      summary: Open a guest's bookings with a recovery code, here or in the account that is signed in
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, required: [recovery_code], properties: {recovery_code: {type: string}}}}}
@@ -45,12 +110,18 @@ paths:
       summary: Sign in as an operator
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [password], properties: {password: {type: string}}}}}
+        content: {application/json: {schema: {type: object, required: [password, code], properties: {password: {type: string}, code: {type: string, description: From the authenticator; each works once}}}}}
       responses:
-        '200': {description: Success}
+        '204': {description: 'Success, with an operator cookie'}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
+  /auth/operator/sign-out:
+    post:
+      summary: End the operator session in this browser
+      responses:
+        '204': {description: Success}
+        '403': {$ref: '#/components/responses/Problem'}
   /admin/runs:
     post:
       summary: Create a run
@@ -296,10 +367,12 @@ paths:
   /api/runs/{id}/otp:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
     post:
-      summary: Make a simulated one-time code
+      summary: Email a one-time code to people who signed in; show it to guests, or when email fails or is slow
       security: [{passenger: []}]
+      requestBody:
+        content: {application/json: {schema: {type: object, properties: {show: {type: boolean, description: The email has not come}}}}}
       responses:
-        '200': {description: Success}
+        '200': {description: 'sent_to with show_after_seconds, or simulated with code'}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
@@ -446,10 +519,66 @@ paths:
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
+  /api/account:
+    get:
+      summary: What we know about the caller, with their devices
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+    delete:
+      summary: Delete the account; bookings stay, without names
+      security: [{passenger: []}]
+      responses:
+        '204': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/account/data:
+    get:
+      summary: Download everything we keep about the caller
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/account/recovery-code:
+    post:
+      summary: Make a code that opens a guest's bookings on another device, once
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {type: object, properties: {recovery_code: {type: string}}}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/account/devices:
+    delete:
+      summary: Sign out everywhere
+      security: [{passenger: []}]
+      responses:
+        '204': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/account/devices/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    delete:
+      summary: Sign one device out
+      security: [{passenger: []}]
+      responses:
+        '204': {description: Success}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
-    passenger: {type: http, scheme: bearer, description: Token from /auth/guest or /auth/recover}
-    operator: {type: http, scheme: bearer, description: Token from /auth/operator}
+    passenger: {type: apiKey, in: cookie, name: __Host-session, description: Set by any way in}
+    operator: {type: apiKey, in: cookie, name: __Host-operator, description: Set by /auth/operator}
   responses:
     Problem:
       description: Refused, with a reason
@@ -466,19 +595,19 @@ components:
         offer: {type: array, items: {type: string}, description: 'With berths_taken: berths to pick instead'}
         code:
           type: string
-          enum: [unauthorized, forbidden, not_found, invalid_request, rate_limited, internal, not_ready,
+          enum: [unauthorized, not_found, invalid_request, rate_limited, internal, not_ready,
                  bad_recovery_code, not_open, not_admitted, proof_required, otp_required, wrong_code, code_expired,
                  agent_window, no_berths, already_booked, hold_limit, idempotency_key_reused, booking_paused,
                  consent_required, payment_window_closed, booking_changed, payment_unavailable, bad_signature,
                  waitlist_full, berths_available, chart_prepared, no_rush, nothing_booked, too_many_viewers,
-                 account_limit, unknown_station, invalid_date, berths_taken, picking_closed]
+                 account_limit, unknown_station, invalid_date, berths_taken, picking_closed,
+                 foreign_origin, email_down, email_on_its_way, too_many_codes, tickets_open]
     Account:
       type: object
       properties:
-        token: {type: string}
         user_id: {type: string, format: uuid}
         display_name: {type: string}
-        recovery_code: {type: string, description: Works once; recovering returns a new one}
+        account: {type: boolean, description: false for a guest}
     Run:
       type: object
       properties:

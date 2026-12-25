@@ -177,9 +177,8 @@ $("double-sell").onclick = async () => {
 
 // --- Operator ---
 
-let token = ""; // kept only until the page is closed
 const asOperator = (path, method, body) => call(path, {
-  method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+  method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body),
 });
 
 async function operate(fn) {
@@ -195,7 +194,7 @@ async function operate(fn) {
 $("sign-in").onsubmit = (e) => {
   e.preventDefault();
   operate(async () => {
-    token = (await call("/auth/operator", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: e.target.password.value }) })).token;
+    await call("/auth/operator", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: e.target.password.value, code: e.target.code.value.trim() }) });
     e.target.reset();
     e.target.hidden = true;
     $("controls").hidden = false;

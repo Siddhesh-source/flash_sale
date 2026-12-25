@@ -1,7 +1,7 @@
 // Your bookings on every train, and one of them in full.
 
 import { $, h } from "./dom.js";
-import { call, className, day, lasts, moment, now, refundWords, rupees, session, shortTime, signIn } from "./api.js";
+import { call, className, day, lasts, moment, now, refundWords, rupees, session, shortTime, whoAmI } from "./api.js";
 import { berthWords, together, whyWords } from "./coach.js";
 import { journeyLine } from "./line.js";
 
@@ -25,29 +25,13 @@ const HISTORY = {
   refunded: () => "Refund done",
 };
 
-function recover() {
-  const code = h("input", { name: "recovery", required: true, autocomplete: "off" });
-  const problem = h("p", { className: "error", role: "alert", hidden: true });
-  return h("form", {
-    className: "narrow",
-    onsubmit: async (e) => {
-      e.preventDefault();
-      try {
-        signIn(await call("/auth/recover", { method: "POST", body: { recovery_code: code.value } }));
-        show();
-      } catch (err) {
-        problem.textContent = err.message;
-        problem.hidden = false;
-      }
-    },
-  }, h("label", {}, "Booked on another device? Enter your recovery code", code), h("button", { className: "main" }, "Open my bookings"), problem);
-}
+const elsewhere = () => h("p", { className: "quiet" }, "Booked somewhere else? ", h("a", { href: "/account?next=/trips" }, "Sign in or use a recovery code"), ".");
 
 const nothing = () => [h("h1", {}, "No trips yet"), h("p", {}, "Tickets you book on this device appear here."), h("p", {}, h("a", { className: "main", href: "/" }, "Find a train"))];
 
 async function list() {
   const { bookings } = await call("/api/bookings");
-  if (!bookings.length) return nothing();
+  if (!bookings.length) return [...nothing(), elsewhere()];
   const ids = [...new Set(bookings.map((b) => b.run_id))];
   const runs = new Map(await Promise.all(ids.map(async (id) => [id, await call(`/api/runs/${id}`, { shared: true })])));
   const row = (b) => {
@@ -105,13 +89,14 @@ async function ticket(id) {
 async function show() {
   const id = wanted();
   try {
-    if (!session.account) return page.replaceChildren(...nothing(), recover());
+    await whoAmI();
+    if (!session.account) return page.replaceChildren(...nothing(), elsewhere());
     page.replaceChildren(...(id ? await ticket(id) : await list()));
     document.title = page.querySelector("h1").textContent;
   } catch (e) {
     const lost = e.code === "not_found" || e.code === "unauthorized";
     page.replaceChildren(h("h1", {}, lost ? "This trip is not here" : "We are having trouble"), h("p", { className: "error" }, e.message),
-      lost ? recover() : h("button", { type: "button", className: "main", onclick: show }, "Try again"));
+      lost ? elsewhere() : h("button", { type: "button", className: "main", onclick: show }, "Try again"));
   }
 }
 

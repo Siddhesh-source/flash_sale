@@ -216,7 +216,7 @@ func TestPageAndServerAgreeOnPlaces(t *testing.T) {
 	print := draw.Fingerprint(seed)
 	run := uuid.New()
 	queue := waitingroom.Line{Epoch: 5, Seed: hex.EncodeToString(seed), Fingerprint: hex.EncodeToString(print[:]),
-		Lanes: [2]waitingroom.Lane{{Drawn: 900_000, Late: 100, Line: 1000}, {Drawn: 50_000, Late: 10}}}
+		Lanes: [draw.Lanes]waitingroom.Lane{{Drawn: 900_000, Late: 100, Line: 1000}, {Drawn: 50_000, Late: 10}, {Drawn: 7000}}}
 	type place struct {
 		State string `json:"state"`
 		Ahead uint64 `json:"ahead"`
@@ -224,7 +224,7 @@ func TestPageAndServerAgreeOnPlaces(t *testing.T) {
 	var tickets []string
 	var want []place
 	for i := range 400 {
-		ticket := draw.Ticket{Run: run, User: uuid.New(), Epoch: 5, Lane: draw.Lane(i % 2)}
+		ticket := draw.Ticket{Run: run, User: uuid.New(), Epoch: 5, Lane: draw.Lane(i % draw.Lanes)}
 		if i%5 == 0 {
 			ticket.Late = uint32(i/40 + 1)
 		}
@@ -234,9 +234,7 @@ func TestPageAndServerAgreeOnPlaces(t *testing.T) {
 		p := place{State: "due"}
 		if at >= lane.Line {
 			p = place{State: "queued", Ahead: at - lane.Line}
-			if ticket.Lane == draw.Back {
-				p.Ahead += 900_000 + 100 - 1000
-			}
+			p.Ahead += []uint64{0, 899_100, 899_100 + 50_010}[ticket.Lane]
 		}
 		want = append(want, p)
 	}

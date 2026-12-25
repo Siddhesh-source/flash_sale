@@ -22,6 +22,7 @@ import (
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/admission"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakeid"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
@@ -36,7 +37,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var testConfig = Config{Secret: strings.Repeat("test secret ", 4), OperatorPassword: "operator password", ProofBits: 4, RunProvider: "fakepay"}
+var testConfig = Config{Secret: strings.Repeat("test secret ", 4), OperatorPassword: "operator password",
+	OperatorKey: []byte("sixteen bytes and more"), ProofBits: 4, RunProvider: "fakepay", PublicURL: "http://example.com"}
 
 // app is the real router over a real Postgres and Redis.
 type app struct {
@@ -45,6 +47,8 @@ type app struct {
 	store *booking.Store
 	bank  *fakepay.Server
 	from  string // the address of everyone in this test
+	asks  *fakeid.Server
+	post  *mailbox
 	http.Handler
 }
 
@@ -61,9 +65,14 @@ func newApp(t *testing.T) app {
 	db, err := pgxpool.New(t.Context(), dbURL)
 	require.NoError(t, err)
 	t.Cleanup(db.Close)
-	opts, err := redis.ParseURL(redisURL)
+	return appWith(t, db, redis.NewClient(newRedis(t)), testRules)
+}
+
+func newRedis(t *testing.T) *redis.Options {
+	t.Helper()
+	opts, err := redis.ParseURL(os.Getenv("TEST_REDIS_URL"))
 	require.NoError(t, err)
-	return appWith(t, db, redis.NewClient(opts), testRules)
+	return opts
 }
 
 var testRules = waitingroom.Rules{Rate: 1000, Turn: time.Minute, FrontPerAddress: 4}
@@ -78,9 +87,17 @@ func appWith(t *testing.T, db *pgxpool.Pool, rdb *redis.Client, rules waitingroo
 	client, err := razorpay.New(razorpay.Config{Name: "fakepay", URL: front.URL, KeyID: fakepay.KeyID, KeySecret: "key secret",
 		WebhookSecrets: []string{"hook secret"}, CheckoutScript: front.URL + "/checkout.js"})
 	require.NoError(t, err)
+	var asks *fakeid.Server
+	door := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asks.ServeHTTP(w, r) }))
+	t.Cleanup(door.Close)
+	asks, err = fakeid.New(door.URL, "client", "client secret")
+	require.NoError(t, err)
+	cfg, post := testConfig, &mailbox{}
+	cfg.Google = identity.NewGoogle(door.URL, "client", "client secret", cfg.PublicURL+"/auth/google/callback", cfg.Secret)
+	cfg.SendMail = post.send
 	api := New(store, identity.NewUsers(db, testConfig.Secret), waitingroom.New(rdb, rules, testConfig.Secret), db.Ping,
-		cashier.New(store, client), []*razorpay.Client{client}, testConfig)
-	return app{t: t, db: db, store: store, bank: bank, from: fmt.Sprintf("10.%d.%d.%d:1", rand.IntN(256), rand.IntN(256), rand.IntN(256)), Handler: api.Router()}
+		cashier.New(store, client), []*razorpay.Client{client}, cfg)
+	return app{t: t, db: db, store: store, bank: bank, asks: asks, post: post, from: fmt.Sprintf("10.%d.%d.%d:1", rand.IntN(256), rand.IntN(256), rand.IntN(256)), Handler: api.Router()}
 }
 
 // withoutRedis is the same app after Redis has gone away.
@@ -102,11 +119,22 @@ type reply struct {
 	status int
 	body   string
 	json   map[string]any
+	header http.Header
 }
 
 func (r reply) str(key string) string { s, _ := r.json[key].(string); return s }
 
-func (a app) call(method, path, token string, body any, headers ...string) reply {
+// cookie returns a cookie as the browser sends it back, or "" if it was not set.
+func (r reply) cookie(name string) string {
+	for _, c := range (&http.Response{Header: r.header}).Cookies() {
+		if c.Name == name && c.MaxAge > 0 {
+			return c.Name + "=" + c.Value
+		}
+	}
+	return ""
+}
+
+func (a app) call(method, path, cookies string, body any, headers ...string) reply {
 	a.t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -114,29 +142,29 @@ func (a app) call(method, path, token string, body any, headers ...string) reply
 	}
 	req := httptest.NewRequestWithContext(a.t.Context(), method, path, &buf)
 	req.RemoteAddr = a.from
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if cookies != "" {
+		req.Header.Set("Cookie", cookies)
 	}
 	for i := 0; i < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
 	rec := httptest.NewRecorder()
 	a.ServeHTTP(rec, req)
-	r := reply{status: rec.Code, body: rec.Body.String()}
+	r := reply{status: rec.Code, body: rec.Body.String(), header: rec.Header()}
 	_ = json.Unmarshal(rec.Body.Bytes(), &r.json)
 	return r
 }
 
 type guest struct {
-	token, id, recovery string
-	tickets             map[string]string // by run
+	token, id string            // the token is the whole cookie
+	tickets   map[string]string // by run
 }
 
 func (a app) guest(name string) guest {
 	a.t.Helper()
 	r := a.call("POST", "/auth/guest", "", map[string]string{"display_name": name})
 	require.Equal(a.t, http.StatusCreated, r.status, r.body)
-	return guest{r.str("token"), r.str("user_id"), r.str("recovery_code"), map[string]string{}}
+	return guest{r.cookie(sessionCookie), r.str("user_id"), map[string]string{}}
 }
 
 func (a app) join(run string, g guest) reply {
@@ -213,7 +241,7 @@ func TestANameOpensNoAccount(t *testing.T) {
 	first, second := a.guest("admin"), a.guest("admin")
 	assert.NotEqual(t, first.id, second.id)
 	newRun := map[string]any{"class": "3A", "coaches": 1, "opens_in_seconds": 60}
-	assertProblem(t, a.call("POST", "/admin/runs", first.token, newRun), http.StatusForbidden, "forbidden")
+	assertProblem(t, a.call("POST", "/admin/runs", first.token, newRun), http.StatusUnauthorized, "unauthorized")
 
 	// Sessions use a key derived from the secret, not the secret itself.
 	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256"}`)) + "." +
@@ -221,10 +249,10 @@ func TestANameOpensNoAccount(t *testing.T) {
 	mac := hmac.New(sha256.New, []byte(testConfig.Secret))
 	mac.Write([]byte(claims))
 	forged := claims + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	assertProblem(t, a.call("GET", "/api/bookings", forged, nil), http.StatusUnauthorized, "unauthorized")
+	assertProblem(t, a.call("GET", "/api/bookings", sessionCookie+"="+forged, nil), http.StatusUnauthorized, "unauthorized")
 
 	assertProblem(t, a.call("POST", "/auth/operator", "", map[string]string{"password": "wrong"}), http.StatusUnauthorized, "unauthorized")
-	operator := a.call("POST", "/auth/operator", "", map[string]string{"password": testConfig.OperatorPassword}).str("token")
+	operator := a.operator()
 	created := a.call("POST", "/admin/runs", operator, newRun)
 	assert.Equal(t, http.StatusCreated, created.status, created.body)
 	assert.Equal(t, "scheduled", created.str("status"))
@@ -234,11 +262,13 @@ func TestANameOpensNoAccount(t *testing.T) {
 func TestRecoveryCodeWorksOnce(t *testing.T) {
 	a := newApp(t)
 	g := a.admittedGuest(a.openRun())
-	r := a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": strings.ToLower(g.recovery)})
+	code := a.call("POST", "/api/account/recovery-code", g.token, nil).str("recovery_code")
+	require.NotEmpty(t, code)
+	r := a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": strings.ToLower(code)})
 	require.Equal(t, http.StatusOK, r.status, r.body)
 	assert.Equal(t, g.id, r.str("user_id"))
-	assert.NotEqual(t, g.recovery, r.str("recovery_code"))
-	r = a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": g.recovery})
+	assert.NotEmpty(t, r.cookie(sessionCookie))
+	r = a.call("POST", "/auth/recover", "", map[string]string{"recovery_code": code})
 	assertProblem(t, r, http.StatusUnauthorized, "bad_recovery_code")
 }
 
@@ -558,10 +588,10 @@ func TestWebhookIsSavedOnlyWhenSigned(t *testing.T) {
 func TestMoneyRoutesAreForOperators(t *testing.T) {
 	a := newApp(t)
 	g := a.guest("Asha")
-	op := a.call("POST", "/auth/operator", "", map[string]string{"password": testConfig.OperatorPassword}).str("token")
+	op := a.operator()
 	resolve := "/admin/money/" + uuid.NewString() + "/resolve"
 	for _, r := range [][2]string{{"GET", "/admin/money"}, {"POST", "/admin/money/compare"}, {"POST", resolve}} {
-		assertProblem(t, a.call(r[0], r[1], g.token, nil), http.StatusForbidden, "forbidden")
+		assertProblem(t, a.call(r[0], r[1], g.token, nil), http.StatusUnauthorized, "unauthorized")
 	}
 	assert.Equal(t, http.StatusOK, a.call("GET", "/admin/money", op, nil).status)
 	compared := a.call("POST", "/admin/money/compare", op, nil)
@@ -609,7 +639,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 	require.NoError(t, err)
 	var want []string
 	path := ""
-	line := regexp.MustCompile(`(?m)^(?:  (/\S*)|    (get|post|put)):`)
+	line := regexp.MustCompile(`(?m)^(?:  (/\S*)|    (get|post|put|delete)):`)
 	for _, m := range line.FindAllStringSubmatch(string(spec), -1) {
 		if m[1] != "" {
 			path = m[1]
@@ -620,7 +650,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 	api := New(nil, nil, nil, func(context.Context) error { return nil }, nil, nil, testConfig)
 	var got []string
 	require.NoError(t, chi.Walk(api.Router().(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if !slices.Contains([]string{"/assets/*", "/", "/book", "/trips", "/rush"}, route) {
+		if !slices.Contains([]string{"/assets/*", "/", "/book", "/trips", "/account", "/rush"}, route) {
 			got = append(got, method+" "+route)
 		}
 		return nil
@@ -652,7 +682,9 @@ func TestSessionOfALostAccount(t *testing.T) {
 	a := newApp(t)
 	run := a.openRun()
 	g := a.admittedGuest(run)
-	_, err := a.db.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, g.id)
+	_, err := a.db.Exec(t.Context(), `DELETE FROM sessions WHERE user_id = $1`, g.id)
+	require.NoError(t, err)
+	_, err = a.db.Exec(t.Context(), `DELETE FROM users WHERE id = $1`, g.id)
 	require.NoError(t, err)
 	assertProblem(t, a.book(run, g, "k"), http.StatusUnauthorized, "unauthorized")
 }

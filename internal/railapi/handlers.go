@@ -3,7 +3,6 @@ package railapi
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/admission"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
-	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -24,72 +22,6 @@ func (a *API) readiness(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
-}
-
-type accountResponse struct {
-	Token        string    `json:"token"`
-	UserID       uuid.UUID `json:"user_id"`
-	DisplayName  string    `json:"display_name"`
-	RecoveryCode string    `json:"recovery_code"`
-}
-
-func (a *API) writeAccount(w http.ResponseWriter, status int, u identity.User) error {
-	token, err := a.sessions.ForUser(u)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, status, accountResponse{Token: token, UserID: u.ID, DisplayName: u.DisplayName, RecoveryCode: u.RecoveryCode})
-}
-
-func (a *API) createGuest(w http.ResponseWriter, r *http.Request) error {
-	var body struct {
-		DisplayName string `json:"display_name"`
-		AccountType string `json:"account_type"`
-	}
-	if err := readJSON(w, r, &body); err != nil {
-		return err
-	}
-	if body.AccountType == "" {
-		body.AccountType = "person"
-	}
-	u, err := a.users.New(body.DisplayName, body.AccountType)
-	if err != nil {
-		return err
-	}
-	return a.writeAccount(w, http.StatusCreated, u)
-}
-
-func (a *API) recoverGuest(w http.ResponseWriter, r *http.Request) error {
-	var body struct {
-		RecoveryCode string `json:"recovery_code"`
-	}
-	if err := readJSON(w, r, &body); err != nil {
-		return err
-	}
-	u, err := a.users.Recover(r.Context(), body.RecoveryCode)
-	if err != nil {
-		return err
-	}
-	return a.writeAccount(w, http.StatusOK, u)
-}
-
-func (a *API) signInOperator(w http.ResponseWriter, r *http.Request) error {
-	var body struct {
-		Password string `json:"password"`
-	}
-	if err := readJSON(w, r, &body); err != nil {
-		return err
-	}
-	// Hashing first makes the lengths equal, so the comparison leaks neither.
-	want, got := sha256.Sum256([]byte(a.cfg.OperatorPassword)), sha256.Sum256([]byte(body.Password))
-	if a.cfg.OperatorPassword == "" || subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
-		return errUnauthorized
-	}
-	token, err := a.sessions.ForOperator()
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 
 func (a *API) createRun(w http.ResponseWriter, r *http.Request) error {
@@ -212,7 +144,8 @@ func (a *API) joinQueue(w http.ResponseWriter, r *http.Request) error {
 	if !admission.ValidProof(c.Text, body.Proof, c.Bits) {
 		return errProof
 	}
-	ticket, err := a.room.Join(r.Context(), run.ID, userID(r), hex.EncodeToString(a.addressHash(r)[:12]), run.OpensAt, run.ClosesAt)
+	s, _ := sessionFrom(r.Context())
+	ticket, err := a.room.Join(r.Context(), run.ID, s.UserID, !s.Account, hex.EncodeToString(a.addressHash(r)[:12]), run.OpensAt, run.ClosesAt)
 	if err != nil {
 		return err
 	}
@@ -246,10 +179,25 @@ func (a *API) bookableRun(r *http.Request) (booking.Run, error) {
 	return run, nil
 }
 
+// mailWait is how long people wait for an email before they may see the code on
+// the page instead. A turn lasts five minutes.
+const mailWait = 20 * time.Second
+
+// sendCode emails the code to people who signed in. Guests have no address, so
+// they see it on the page. So does anyone whose email fails or is slow, because
+// a turn must not run out while a mail server thinks.
 func (a *API) sendCode(w http.ResponseWriter, r *http.Request) error {
 	run, err := a.bookableRun(r)
 	if err != nil {
 		return err
+	}
+	var body struct {
+		Show bool `json:"show"` // the email has not come
+	}
+	if r.ContentLength != 0 {
+		if err := readJSON(w, r, &body); err != nil {
+			return err
+		}
 	}
 	// Codes are for people whose turn it is, so waiting costs nothing here too.
 	p, err := a.room.Turn(r.Context(), run.ID, userID(r))
@@ -259,9 +207,34 @@ func (a *API) sendCode(w http.ResponseWriter, r *http.Request) error {
 	if p.State != waitingroom.Admitted {
 		return errNotAdmitted
 	}
-	code, err := a.room.SendCode(r.Context(), run.ID, userID(r))
+	s, _ := sessionFrom(r.Context())
+	to := ""
+	if s.Account && a.cfg.SendMail != nil {
+		if to, err = a.users.Email(r.Context(), s.UserID); err != nil {
+			return err
+		}
+	}
+	if to != "" && body.Show {
+		waited, err := a.room.CodeSent(r.Context(), run.ID, s.UserID, mailWait)
+		if err != nil {
+			return err
+		}
+		if !waited {
+			return errWaitForMail
+		}
+		to = ""
+	}
+	code, err := a.room.SendCode(r.Context(), run.ID, s.UserID)
 	if err != nil {
 		return err
+	}
+	if to != "" {
+		err := a.sendMail(r.Context(), to, "Your booking code is "+code, "Your turn has come. Your one-time code is "+code+
+			".\n\nIt works for five minutes, for one train only.\n\nThis is a demonstration with fictional trains.")
+		if err == nil {
+			return writeJSON(w, http.StatusOK, map[string]any{"sent_to": to, "show_after_seconds": int(mailWait.Seconds())})
+		}
+		return writeJSON(w, http.StatusOK, map[string]any{"simulated": true, "code": code, "email_failed": true})
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{"simulated": true, "code": code})
 }
@@ -281,7 +254,7 @@ func (a *API) checkCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s, _ := sessionFrom(r.Context())
-	if err := a.users.Save(r.Context(), s); err != nil {
+	if err := a.users.Save(r.Context(), s, device(r)); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -435,21 +408,29 @@ func (a *API) ticket(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	t, err := a.bookings.Ticket(r.Context(), id, userID(r))
+	t, err := a.ticketOf(r, id)
 	if err != nil {
 		return err
+	}
+	return writeJSON(w, http.StatusOK, t)
+}
+
+func (a *API) ticketOf(r *http.Request, id uuid.UUID) (ticketResponse, error) {
+	t, err := a.bookings.Ticket(r.Context(), id, userID(r))
+	if err != nil {
+		return ticketResponse{}, err
 	}
 	run, err := a.recent.get(r.Context(), t.Booking.RunID, a.bookings.GetRun)
 	if err != nil {
-		return err
+		return ticketResponse{}, err
 	}
 	money, err := a.bookings.MoneyFor(r.Context(), id)
 	if err != nil {
-		return err
+		return ticketResponse{}, err
 	}
 	out, m := present(t.Booking), money[id]
 	out.Payment = &m
-	return writeJSON(w, http.StatusOK, ticketResponse{bookingResponse: out, Run: run, Passengers: t.Seats, History: t.History})
+	return ticketResponse{bookingResponse: out, Run: run, Passengers: t.Seats, History: t.History}, nil
 }
 
 func (a *API) release(w http.ResponseWriter, r *http.Request) error {

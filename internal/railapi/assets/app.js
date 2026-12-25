@@ -1,8 +1,8 @@
 // The page shows one state at a time, always taken from the server. Only the
-// session, the journey form and an unanswered booking attempt are kept here.
+// queue ticket, the journey form and an unanswered booking attempt are kept here.
 
 import { $, h } from "./dom.js";
-import { call, className, clock, day, moment, now, Problem, refundWords, rupees, saved, session, shortTime, signIn, time } from "./api.js";
+import { call, className, clock, day, moment, now, Problem, refundWords, rupees, saved, session, shortTime, signIn, time, whoAmI } from "./api.js";
 import { drawChart } from "./chart.js";
 import { berthWords, CoachPlan, stateOf, together, whyWords } from "./coach.js";
 import { fits, locate } from "./draw.js";
@@ -81,7 +81,10 @@ async function readStatus() {
 // What is left for the journey on the form, once we know.
 const left = () => (status?.journey === journeyKey() ? status : null);
 
-const sendCode = async () => saved.set(`code:${run.id}`, (await call(`/api/runs/${run.id}/otp`, { method: "POST" })).code);
+// The code goes by email to people who signed in. show asks for it on the page,
+// when the email is slow.
+const sendCode = async (show = false) => saved.set(`code:${run.id}`,
+  { ...(await call(`/api/runs/${run.id}/otp`, { method: "POST", ...(show ? { body: { show } } : {}) })), at: now() });
 
 const checkCode = (code) => act(async () => {
   try {
@@ -305,6 +308,11 @@ const trip = () => `${station(journey.from)} to ${station(journey.to)}`;
 
 const FULL = "No berths are left for your journey, and the waitlist is full. You can leave now. A berth may still come free if someone does not pay.";
 
+// Said before joining, because a place in the queue cannot change lanes.
+const asGuest = () => session.account?.account || !session.ways.length ? null
+  : h("p", { className: "quiet" }, "When a train is busy, people who signed in go first. ",
+    h("a", { href: `/account?next=${encodeURIComponent(location.pathname + location.search)}` }, "Sign in"), ", or go on as a guest.");
+
 const screens = {
   plan: () => {
     const soon = early();
@@ -314,6 +322,7 @@ const screens = {
         ? "Join now if you like. Everyone who joins before opening gets a random place, so there is no need to be first."
         : waitingNow() ? "Join the queue and book when it is your turn." : "Nobody is waiting. A one-time code comes next, then your berths."),
       hopeless() ? h("p", {}, FULL) : null,
+      asGuest(),
       soon ? h("p", { className: "clock", id: "clock" }) : null,
       journeyForm(soon || waitingNow() ? "Join the queue" : "Continue", joinQueue),
     ];
@@ -540,15 +549,23 @@ function drawPanel() {
 
 function codeStep() {
   if (view.place.verified) return [h("p", { className: "quiet" }, "One-time code checked.")];
-  const code = saved.get(`code:${run.id}`, "");
+  const sent = saved.get(`code:${run.id}`, {});
+  const slow = sent.sent_to ? plain("No email yet? Show the code here", () => act(() => sendCode(true))) : null;
+  if (slow) {
+    const wait = sent.at + 1000 * sent.show_after_seconds + 500 - now();
+    slow.hidden = wait > 0;
+    setTimeout(() => { slow.hidden = false; }, wait);
+  }
   const input = h("input", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, required: true, name: "code" });
   return [
     h("form", { onsubmit: (e) => { e.preventDefault(); checkCode(input.value.trim()); } },
-      h("p", {}, code ? `Simulated message: your code is ${code}.` : "Ask for a new code to go on."),
+      h("p", {}, sent.sent_to ? `We sent a code to ${sent.sent_to}.`
+        : sent.email_failed ? `We could not send the email, so here is your code: ${sent.code}.`
+        : sent.code ? `Simulated message: your code is ${sent.code}.` : "Ask for a new code to go on."),
       h("label", {}, "One-time code", input),
       h("div", { className: "row" },
         h("button", { className: "plain" }, "Check code"),
-        plain("Send a new code", () => act(sendCode)))),
+        plain("Send a new code", () => act(() => sendCode())), slow)),
   ];
 }
 
@@ -773,30 +790,20 @@ function choose(r) {
 }
 
 function drawAccount() {
-  if (session.account) {
-    $("account").replaceChildren(h("p", {}, "Your recovery code is ", h("code", {}, session.account.recovery_code),
-      ". Keep it to open this booking on another device. It works once."));
-    return;
-  }
-  const code = h("input", { name: "recovery", required: true, autocomplete: "off" });
-  const problem = h("p", { className: "error", role: "alert", hidden: true });
-  $("account").replaceChildren(h("form", {
-    onsubmit: async (e) => {
-      e.preventDefault();
-      try {
-        signIn(await call("/auth/recover", { method: "POST", body: { recovery_code: code.value } }));
-        shown = "";
-        refresh();
-      } catch (err) {
-        problem.textContent = err.message;
-        problem.hidden = false;
-      }
-    },
-  }, h("label", {}, "Booked on another device? Enter your recovery code", code), h("button", { className: "plain" }, "Open my booking"), problem));
+  const { account } = session;
+  $("account").replaceChildren(h("p", {}, ...!account
+    ? ["Booked somewhere else? ", h("a", { href: "/account" }, "Sign in or use a recovery code"), "."]
+    : account.account ? [`Signed in as ${account.display_name}. `, h("a", { href: "/account" }, "Your account"), "."]
+      : ["You are booking as a guest. ", h("a", { href: "/account" }, "Sign in or make a recovery code"), " to open your bookings on another device."]));
 }
 
 async function start() {
-  drawAccount();
+  try {
+    await whoAmI();
+  } catch (e) {
+    panel.replaceChildren(h("h1", {}, "We are having trouble"), h("p", { className: "error" }, e.message), main("Try again", start));
+    return;
+  }
   const asks = new URLSearchParams(location.search);
   const wanted = asks.get("run");
   if (!wanted) {

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
@@ -43,12 +42,18 @@ var assets embed.FS
 type Config struct {
 	Secret           string // signs sessions, challenges and address hashes
 	OperatorPassword string // empty turns operator sign-in off
+	OperatorKey      []byte // of the operator's authenticator app
 	ProofBits        int    // work needed to join a queue; one more doubles it
 	RunProvider      string // who takes payment on runs an operator creates
 
 	// TrustedProxies may name the client in X-Forwarded-For. From anyone else
 	// the header is ignored, or a bot could have a new address each time.
 	TrustedProxies []netip.Prefix
+
+	PublicURL string           // where people reach this site, without a slash at the end
+	Google    *identity.Google // nil turns this way in off
+	// SendMail sends one message. nil turns email codes off.
+	SendMail func(ctx context.Context, to, subject, text string) error
 }
 
 type API struct {
@@ -60,6 +65,7 @@ type API struct {
 	room      *waitingroom.Room
 	cfg       Config
 	clientKey []byte
+	foreign   *http.CrossOriginProtection
 	ready     func(context.Context) error
 	feed      *feed
 	summaries *booking.Summaries
@@ -74,12 +80,15 @@ type API struct {
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
 	cash *cashier.Cashier, providers []*razorpay.Client, cfg Config) *API {
+	foreign := http.NewCrossOriginProtection()
+	foreign.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeError(w, r, errForeign) }))
 	return &API{
 		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg, feed: newFeed(bookings),
 		summaries: booking.NewSummaries(bookings),
 		cashier:   cash, origins: scriptOrigins(providers),
 		sessions:  identity.NewSessions(cfg.Secret),
 		clientKey: identity.DeriveKey(cfg.Secret, "client address"),
+		foreign:   foreign,
 	}
 }
 
@@ -88,7 +97,7 @@ func (a *API) Close() { a.feed.close() }
 
 func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
-	r.Use(a.realAddress, middleware.RequestID, observe, recoverPanics, a.secureHeaders)
+	r.Use(a.realAddress, middleware.RequestID, observe, recoverPanics, a.secureHeaders, a.foreign.Handler)
 
 	files, err := fs.Sub(assets, "assets")
 	if err != nil {
@@ -106,6 +115,7 @@ func (a *API) Router() http.Handler {
 	})
 	r.Get("/book", page("book.html"))
 	r.Get("/trips", page("trips.html"))
+	r.Get("/account", page("account.html"))
 	r.Get("/rush", page("rush.html"))
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -114,11 +124,19 @@ func (a *API) Router() http.Handler {
 	// Guests on one shared network count as one address here.
 	r.With(limit(newLimiter(30, 1))).Post("/auth/guest", handle(a.createGuest))
 	secrets := limit(newLimiter(5, 0.1))
+	r.Get("/auth/session", handle(a.whoAmI))
+	r.With(secrets).Post("/auth/move", handle(a.moveSession))
 	r.With(secrets).Post("/auth/recover", handle(a.recoverGuest))
-	r.With(secrets).Post("/auth/operator", handle(a.signInOperator))
+	r.With(limit(newLimiter(20, 0.5))).Get("/auth/google", a.startGoogle)
+	r.With(limit(newLimiter(20, 0.5))).Get("/auth/google/callback", a.finishGoogle)
+	r.With(limit(newLimiter(5, 0.1))).Post("/auth/email", handle(a.emailCode))
+	r.With(limit(newLimiter(10, 0.2))).Post("/auth/email/verify", handle(a.checkEmailCode))
+	r.With(limit(newLimiter(10, 0.5))).Post("/auth/sign-out", handle(a.signOut))
+	r.With(limit(newLimiter(5, 0.1))).Post("/auth/operator", handle(a.signInOperator))
+	r.Post("/auth/operator/sign-out", handle(a.signOutOperator))
 	r.Post("/webhooks/{provider}", handle(a.webhook)) // the signature is the only way in
 	r.Route("/admin", func(r chi.Router) {
-		r.Use(a.operator)
+		r.Use(a.signedIn(operatorCookie))
 		r.Post("/runs", handle(a.createRun))
 		r.Get("/money", handle(a.moneyToWatch))
 		r.Post("/money/{id}/resolve", handle(a.resolveReview))
@@ -142,9 +160,11 @@ func (a *API) Router() http.Handler {
 			r.With(limit(newLimiter(5, 0.5))).Post("/runs/{id}/double-sell", handle(a.doubleSell))
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(a.passenger, limit(newLimiter(30, 5)))
+			r.Use(a.signedIn(sessionCookie), limit(newLimiter(30, 5)))
 			r.Get("/runs/{id}/queue", handle(a.queuePosition))
 			r.Post("/runs/{id}/queue", handle(a.joinQueue))
+
+			r = r.With(a.notSignedOut) // everything below reads the database anyway
 			r.Post("/runs/{id}/otp/verify", handle(a.checkCode))
 			r.With(limit(newLimiter(5, 0.1))).Post("/runs/{id}/otp", handle(a.sendCode))
 			r.Post("/runs/{id}/bookings", handle(a.book(false)))
@@ -159,6 +179,12 @@ func (a *API) Router() http.Handler {
 			r.Post("/bookings/{id}/cancel", handle(a.cancel))
 			r.Get("/pnr/{pnr}", handle(a.byPNR))
 			r.Get("/notifications", handle(a.notifications))
+			r.Get("/account", handle(a.account))
+			r.Delete("/account", handle(a.deleteAccount))
+			r.Post("/account/recovery-code", handle(a.newRecoveryCode))
+			r.With(limit(newLimiter(3, 0.05))).Get("/account/data", handle(a.download))
+			r.Delete("/account/devices", handle(a.endAllDevices))
+			r.Delete("/account/devices/{id}", handle(a.endDevice))
 		})
 	})
 	return r
@@ -211,34 +237,6 @@ func sessionFrom(ctx context.Context) (identity.Session, bool) {
 func userID(r *http.Request) uuid.UUID {
 	s, _ := sessionFrom(r.Context())
 	return s.UserID
-}
-
-// signedIn reads the Authorization header only. A token in a URL would end up
-// in logs and browser history.
-func (a *API) signedIn(allowed func(identity.Session) bool, refusal error) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			s, err := a.sessions.Parse(token)
-			if err != nil {
-				writeError(w, r, errUnauthorized)
-				return
-			}
-			if !allowed(s) {
-				writeError(w, r, refusal)
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, s)))
-		})
-	}
-}
-
-func (a *API) passenger(next http.Handler) http.Handler {
-	return a.signedIn(func(s identity.Session) bool { return !s.Operator }, errUnauthorized)(next)
-}
-
-func (a *API) operator(next http.Handler) http.Handler {
-	return a.signedIn(func(s identity.Session) bool { return s.Operator }, errForbidden)(next)
 }
 
 // observe logs and counts each request by route pattern. Neither the log nor

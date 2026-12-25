@@ -21,23 +21,17 @@ import (
 
 var ErrBadTicket = errors.New("the ticket is not valid")
 
-// Lane is which part of the crowd a ticket is in. The back lane moves only when
-// nobody is left in the front lane.
+// Lane is which part of the crowd a ticket is in. A lane moves only when nobody
+// is left in the lanes before it. A guest starts one lane back, and so does each
+// ticket beyond the places one address can have.
 type Lane byte
 
 const (
-	Front Lane = iota
-	Back       // beyond the number of front places one address can have
+	Front  Lane = iota // signed in
+	Middle             // a guest, or signed in from a crowded address
+	Back               // a guest from a crowded address
+	Lanes  = 3
 )
-
-// LaneFor puts the first tickets of an address in the front lane. nth counts
-// from 1. People who share a network are moved back, never refused.
-func LaneFor(nth, perAddress int64) Lane {
-	if nth > perAddress {
-		return Back
-	}
-	return Front
-}
 
 // Ticket is a visitor's part in the queue for one run.
 type Ticket struct {

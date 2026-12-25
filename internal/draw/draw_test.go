@@ -67,7 +67,10 @@ func crowd(run uuid.UUID, visitors, botAddresses int, perAddress int64) (all []v
 			v.shared, nth = true, int64((i-bots)%20)+1
 		}
 		id := sha256.Sum256(binary.BigEndian.AppendUint64([]byte("visitor"), uint64(i)))
-		v.ticket = Ticket{Run: run, User: uuid.UUID(id[:16]), Lane: LaneFor(nth, perAddress)}
+		v.ticket = Ticket{Run: run, User: uuid.UUID(id[:16])}
+		if nth > perAddress {
+			v.ticket.Lane = Middle
+		}
 		if v.ticket.Lane == Front {
 			front++
 		}

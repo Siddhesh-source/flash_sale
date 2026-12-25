@@ -17,14 +17,19 @@ const secret = "a test secret that is long enough"
 func TestSessionRoundTrip(t *testing.T) {
 	s := NewSessions(secret)
 	id := uuid.New()
-	token, err := s.ForUser(User{ID: id})
+	started, token, err := s.ForUser(User{ID: id, Account: true})
 	require.NoError(t, err)
 	session, err := s.Parse(token)
 	require.NoError(t, err)
 	assert.Equal(t, id, session.UserID)
-	assert.False(t, session.Operator)
+	assert.Equal(t, started, session)
+	assert.True(t, session.Account)
 
-	token, err = s.ForOperator()
+	again, _, err := s.ForUser(User{ID: id})
+	require.NoError(t, err)
+	assert.NotEqual(t, started.ID, again.ID, "every session has an ID of its own")
+
+	_, token, err = s.ForOperator()
 	require.NoError(t, err)
 	session, err = s.Parse(token)
 	require.NoError(t, err)
@@ -33,13 +38,13 @@ func TestSessionRoundTrip(t *testing.T) {
 
 func TestSessionRefusesForgeries(t *testing.T) {
 	s := NewSessions(secret)
-	token, err := s.ForUser(User{ID: uuid.New()})
+	_, token, err := s.ForUser(User{ID: uuid.New()})
 	require.NoError(t, err)
 	_, signature, _ := strings.Cut(token, ".")
 	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"operator":true,"exp":99999999999}`))
-	expired, err := s.sign(Session{UserID: uuid.New(), Expires: 1})
+	expired, err := seal(s.key, Session{ID: uuid.New(), UserID: uuid.New(), Expires: 1})
 	require.NoError(t, err)
-	other, err := NewSessions("another secret entirely").ForOperator()
+	_, other, err := NewSessions("another secret entirely").ForOperator()
 	require.NoError(t, err)
 	// Sessions use a key derived from the secret, so another use of the same
 	// secret cannot make one.

@@ -7,18 +7,36 @@ export const saved = {
   drop: (key) => localStorage.removeItem(`rail:${key}`),
 };
 
-export const session = { account: saved.get("account", null), onchange: () => {} };
+// Who is here, as the server told us. The session itself is a cookie that no
+// script can read.
+export const session = { account: null, ways: [], onchange: () => {} };
 
 export function signIn(account) {
+  // A place in a queue belongs to one user, so it is of no use to another.
+  if (account && saved.get("whose", account.user_id) !== account.user_id) forget(["ticket:", "print:", "code:"]);
+  if (account) saved.set("whose", account.user_id);
   session.account = account;
-  saved.set("account", account);
   session.onchange();
 }
 
-export function signOut() {
-  session.account = null;
-  saved.drop("account");
-  session.onchange();
+// forget removes what this browser keeps: everything, or what starts so.
+export function forget(starts = [""]) {
+  for (const key of Object.keys(localStorage)) {
+    if (starts.some((s) => key.startsWith(`rail:${s}`))) localStorage.removeItem(key);
+  }
+}
+
+// whoAmI asks who the cookie belongs to. Older pages kept the session where any
+// script could read it: that one is exchanged for a cookie and removed.
+export async function whoAmI() {
+  const old = saved.get("account", null);
+  if (old) {
+    await call("/auth/move", { method: "POST", body: { token: old.token } }).catch((e) => { if (e.code === "offline") throw e; });
+    saved.drop("account");
+  }
+  const { user, ways } = await call("/auth/session");
+  session.ways = ways;
+  signIn(user);
 }
 
 export class Problem extends Error {
@@ -34,11 +52,10 @@ export const now = () => Date.now() + clockOffset;
 
 // call sends the session, unless the answer is shared and a cache may give it.
 export async function call(path, { method = "GET", body, headers = {}, shared = false } = {}) {
-  if (session.account && !shared) headers.Authorization = `Bearer ${session.account.token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+    res = await fetch(path, { method, headers, credentials: shared ? "omit" : "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   } catch {
     throw new Problem("offline", "We could not reach the server. Your booking, if any, is safe.");
   }
@@ -47,8 +64,8 @@ export async function call(path, { method = "GET", body, headers = {}, shared = 
   const reply = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.ok) return reply;
   if (res.status === 401 && session.account && path.startsWith("/api/")) {
-    signOut();
-    throw new Problem("unauthorized", "Your session ended. Use your recovery code to get back in.");
+    signIn(null);
+    throw new Problem("unauthorized", "You are signed out. Sign in on the Account page to go on.");
   }
   throw new Problem(reply?.code ?? "internal", reply?.detail ?? "Something went wrong. Try again.", reply?.offer);
 }

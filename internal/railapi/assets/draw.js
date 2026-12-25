@@ -12,7 +12,6 @@ export async function locate(ticket, queue) {
   const fields = new DataView(raw.buffer);
   if (fields.getUint32(32) !== queue.epoch) return { state: "due" };
   if (!queue.seed) return { state: "waiting" };
-  const [front] = queue.lanes;
   const lane = queue.lanes[raw[36]];
   const late = fields.getUint32(37);
   let place = lane.drawn + late - 1;
@@ -22,7 +21,7 @@ export async function locate(ticket, queue) {
     place = Number((new DataView(mac).getBigUint64(0) * BigInt(lane.drawn)) >> 64n);
   }
   if (place < lane.line) return { state: "due" };
-  const before = raw[36] ? front.drawn + front.late - front.line : 0;
+  const before = queue.lanes.slice(0, raw[36]).reduce((n, l) => n + l.drawn + l.late - l.line, 0);
   return { state: "queued", ahead: place - lane.line + before };
 }
 

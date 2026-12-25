@@ -32,7 +32,10 @@ func newProblem(status int, code, detail string) problem {
 
 var (
 	errUnauthorized  = newProblem(http.StatusUnauthorized, "unauthorized", "Sign in first.")
-	errForbidden     = newProblem(http.StatusForbidden, "forbidden", "This needs an operator session.")
+	errOperator      = newProblem(http.StatusUnauthorized, "unauthorized", "The password or the code is wrong. Each code works once.")
+	errForeign       = newProblem(http.StatusForbidden, "foreign_origin", "This request came from another site.")
+	errEmailDown     = newProblem(http.StatusServiceUnavailable, "email_down", "We cannot send email right now. Use Google, or go on as a guest and sign in later.")
+	errWaitForMail   = newProblem(http.StatusConflict, "email_on_its_way", "Give the email a few more seconds.")
 	errRateLimited   = newProblem(http.StatusTooManyRequests, "rate_limited", "Too many requests. Wait a moment.")
 	errTooSoon       = newProblem(http.StatusForbidden, "too_soon", "Booking starts a few seconds into your turn, so that being fast wins nothing.")
 	errNotAdmitted   = newProblem(http.StatusForbidden, "not_admitted", "It is not your turn. Join the queue first.")
@@ -73,6 +76,11 @@ var known = []struct {
 	{cashier.ErrBadSignature, http.StatusUnauthorized, "bad_signature", "The signature does not match."},
 	{identity.ErrInvalid, http.StatusBadRequest, "invalid_request", ""},
 	{identity.ErrBadCode, http.StatusUnauthorized, "bad_recovery_code", "That code is wrong or was already used."},
+	{identity.ErrUnauthorized, http.StatusUnauthorized, "unauthorized", "You are signed out. Sign in again."},
+	{identity.ErrNotStored, http.StatusNotFound, "not_found", "We keep nothing about you yet."},
+	{identity.ErrEmailCode, http.StatusUnprocessableEntity, "wrong_code", "That code is wrong, used or too old. Ask for a new one if it was the last try."},
+	{identity.ErrTooManyEmails, http.StatusTooManyRequests, "too_many_codes", "Too many codes were sent. Try again in an hour, use Google, or go on as a guest."},
+	{booking.ErrTicketsOpen, http.StatusConflict, "tickets_open", "You still have a ticket or a hold on a train that has not left. Cancel it or travel first."},
 	{waitingroom.ErrWrongCode, http.StatusUnprocessableEntity, "wrong_code", "That code is wrong."},
 	{waitingroom.ErrNoCode, http.StatusConflict, "code_expired", "Ask for a new code."},
 }

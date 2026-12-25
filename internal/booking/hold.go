@@ -205,7 +205,7 @@ type holdState struct {
 // Ending a booking needs neither lock, because it only lowers the counts.
 func (s *Store) queueReads(reads *pgx.Batch, req HoldRequest) *holdState {
 	st := &holdState{}
-	reads.Queue(`SELECT account_type = 'agent' FROM users WHERE id = $1 FOR NO KEY UPDATE`, req.UserID).
+	reads.Queue(`SELECT account_type = 'agent' FROM users WHERE id = $1 AND closed_at IS NULL FOR NO KEY UPDATE`, req.UserID).
 		QueryRow(func(row pgx.Row) error {
 			err := row.Scan(&st.agent)
 			st.account = err == nil
