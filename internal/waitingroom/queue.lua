@@ -12,7 +12,7 @@
 --
 -- A line never moves past the last ticket, and a run joins the clock only once
 -- somebody waits, so a quiet spell cannot save up turns for a later burst. The
--- back lane gets only what the front lane leaves. When most people have gone
+-- front lane goes first, and each lane gets only what those before it leave. When most people have gone
 -- home and few turns are taken, the line doubles its speed every ten seconds,
 -- or those still waiting would sit behind empty places. Lines move whenever
 -- anyone calls this script, so there is no worker to crash.
@@ -28,18 +28,25 @@ if action == 'join' and redis.call('EXISTS', meta) == 0 then
   redis.call('HSET', meta, 'opens_at', ARGV[3], 'epoch', ARGV[4], 'gone_at', ARGV[5])
   redis.call('PEXPIREAT', meta, ARGV[5])
 end
-local fields = redis.call('HMGET', meta, 'opens_at', 'epoch', 'clock', 'line0', 'line1', 'drawn0', 'drawn1', 'late0', 'late1', 'boost', 'step_at', 'taken')
+local fields = redis.call('HMGET', meta, 'opens_at', 'epoch', 'clock', 'line0', 'line1', 'line2',
+  'drawn0', 'drawn1', 'drawn2', 'late0', 'late1', 'late2', 'boost', 'step_at', 'taken')
 local opens = tonumber(fields[1] or '')
 if not opens then
   return {0}
 end
 local epoch = tonumber(fields[2])
-local line = {tonumber(fields[4] or '0'), tonumber(fields[5] or '0')}
-local drawn = {tonumber(fields[6] or '0'), tonumber(fields[7] or '0')}
-local late = {tonumber(fields[8] or '0'), tonumber(fields[9] or '0')}
-local boost = tonumber(fields[10] or '1')
+local boost, stepped = tonumber(fields[13] or '1'), fields[14]
+local line, drawn, late = {}, {}, {}
+for i = 1, 3 do
+  line[i], drawn[i], late[i] = tonumber(fields[3 + i] or '0'), tonumber(fields[6 + i] or '0'), tonumber(fields[9 + i] or '0')
+end
 local function waiting()
-  return now >= opens and (line[1] < drawn[1] + late[1] or line[2] < drawn[2] + late[2])
+  for i = 1, 3 do
+    if now >= opens and line[i] < drawn[i] + late[i] then
+      return true
+    end
+  end
+  return false
 end
 
 -- Move the share clock.
@@ -55,25 +62,27 @@ redis.call('ZREMRANGEBYSCORE', busy, '-inf', now - 40000)
 local sharing, due = redis.call('ZSCORE', busy, meta), 0
 if sharing then
   due = math.max(0, clock - tonumber(fields[3] or clock)) * boost
-elseif waiting() and not fields[11] then
+elseif waiting() and not stepped then
   due = math.min(now - opens, 40000) / 1000 * budget / (redis.call('ZCARD', busy) + 1)
 end
 if due > 0 then
-  for i = 1, 2 do
+  for i = 1, 3 do
     local moved = math.max(0, math.min(drawn[i] + late[i] - line[i], due))
     line[i], due = line[i] + moved, due - moved
   end
-  redis.call('HSET', meta, 'line0', string.format('%.6f', line[1]), 'line1', string.format('%.6f', line[2]))
+  redis.call('HSET', meta, 'line0', string.format('%.6f', line[1]), 'line1', string.format('%.6f', line[2]), 'line2', string.format('%.6f', line[3]))
 end
 
 local lane, nth = 0, 0
 if action == 'join' then
-  -- KEYS[4] counts the tickets of this address, ARGV[6] is how many go in front.
+  -- A guest starts one lane back, and so does each ticket of an address beyond
+  -- the first ARGV[6]. KEYS[4] counts those, apart for guests and accounts, or
+  -- guests could use up the places of everyone on their network.
   local count = redis.call('INCR', KEYS[4])
   if count == 1 then
     redis.call('PEXPIREAT', KEYS[4], ARGV[5])
   end
-  lane = count > tonumber(ARGV[6]) and 1 or 0
+  lane = tonumber(ARGV[7]) + (count > tonumber(ARGV[6]) and 1 or 0)
   if now < opens then
     drawn[lane + 1] = redis.call('HINCRBY', meta, 'drawn' .. lane, 1)
   else
@@ -83,7 +92,7 @@ if action == 'join' then
 end
 
 redis.call('HSET', meta, 'clock', string.format('%.6f', clock))
-local step_at, taken = tonumber(fields[11] or now), tonumber(fields[12] or '0')
+local step_at, taken = tonumber(stepped or now), tonumber(fields[15] or '0')
 if waiting() then
   if not sharing then -- people begin to wait now, so few turns were taken for a good reason
     step_at, taken, boost = now, 0, 1
@@ -145,4 +154,5 @@ if action == 'turn' then
   return {epoch, tonumber(ends), now}
 end
 
-return {epoch, now >= opens and 1 or 0, drawn[1], late[1], math.floor(line[1]), drawn[2], late[2], math.floor(line[2]), math.ceil(rate * boost)}
+return {epoch, now >= opens and 1 or 0, math.ceil(rate * boost), drawn[1], late[1], math.floor(line[1]),
+  drawn[2], late[2], math.floor(line[2]), drawn[3], late[3], math.floor(line[3])}

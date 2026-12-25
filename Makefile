@@ -4,7 +4,7 @@ GO := go
 -include .env
 export
 
-.PHONY: run run-fakepay rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
+.PHONY: run run-fakepay run-fakeid rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
 
 ## run: run the booking server and its page (see docs/PAYMENTS.md for its settings)
 run:
@@ -13,6 +13,10 @@ run:
 ## run-fakepay: run the pretend payment provider
 run-fakepay:
 	$(GO) run ./cmd/fakepay
+
+## run-fakeid: run a pretend Google for trying sign-in
+run-fakeid:
+	$(GO) run ./cmd/fakeid
 
 ## rush: send 1,000 simulated clients at a new train and check that no berth is sold twice
 rush:

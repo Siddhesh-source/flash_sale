@@ -104,7 +104,7 @@ type visitor struct {
 	*crowd
 	number          int
 	address         string
-	token, ticket   string
+	cookie, ticket  string
 	next            time.Time // when to look at the status again
 	place           uint64    // in its lane, once the draw is known
 	lane            draw.Lane
@@ -277,8 +277,8 @@ func (v *visitor) decide(ctx context.Context, now time.Time) bool {
 		return true
 	}
 	ahead := v.place - lane[v.lane].Line
-	if v.lane == draw.Back {
-		ahead += lane[0].Drawn + lane[0].Late - lane[0].Line
+	for _, before := range lane[:v.lane] {
+		ahead += before.Drawn + before.Late - before.Line
 	}
 	v.next = now.Add(spread(v.delay(s, ahead)))
 	return false
@@ -348,8 +348,8 @@ func (v *visitor) call(ctx context.Context, method, url string, body, into any, 
 		if at != "" {
 			req.Header.Set("Queue-Ticket", at)
 		}
-		if v.token != "" {
-			req.Header.Set("Authorization", "Bearer "+v.token)
+		if v.cookie != "" && strings.HasPrefix(url, v.server) {
+			req.Header.Set("Cookie", v.cookie)
 		}
 		if key != "" {
 			req.Header.Set("Idempotency-Key", key)
@@ -396,6 +396,11 @@ func (v *visitor) call(ctx context.Context, method, url string, body, into any, 
 			}
 			continue
 		}
+		for _, c := range res.Cookies() {
+			if c.Name == "__Host-session" {
+				v.cookie = c.Name + "=" + c.Value
+			}
+		}
 		if into == nil || len(answer) == 0 {
 			return took, nil
 		}
@@ -438,14 +443,12 @@ func (v *visitor) arrive(ctx context.Context) (string, error) {
 		return "did not join, the status said full", nil
 	}
 	var account struct {
-		Token string `json:"token"`
-		User  string `json:"user_id"`
+		User string `json:"user_id"`
 	}
 	opened, err := v.call(ctx, "POST", v.server+"/auth/guest", map[string]string{"display_name": "Simulated"}, &account, "")
 	if err != nil {
 		return "", err
 	}
-	v.token = account.Token
 	proof := admission.Solve(v.run.String()+"."+account.User, s.ProofBits)
 	var at struct {
 		State  string `json:"state"`

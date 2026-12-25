@@ -164,6 +164,15 @@ func (s *Store) List(ctx context.Context, userID uuid.UUID) ([]Booking, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Booking, error) { return scanBooking(row) })
 }
 
+// AllOf returns the IDs of every booking of a user, newest first.
+func (s *Store) AllOf(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.db.Query(ctx, `SELECT id FROM bookings WHERE user_id = $1 ORDER BY created_at DESC, id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list all bookings: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
 // ByPNR finds a user's own ticket.
 func (s *Store) ByPNR(ctx context.Context, pnr string, userID uuid.UUID) (Booking, error) {
 	return scanBooking(s.db.QueryRow(ctx, selectBooking+`WHERE k.pnr = $1 AND k.user_id = $2`, pnr, userID))

@@ -478,9 +478,11 @@ func (s *Store) EventsToApply(ctx context.Context, limit int) ([]Event, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
 }
 
-// EventDone marks a webhook applied, or records why it could not be read.
+// EventDone marks a webhook applied, or records why it could not be read. The
+// body of an applied one goes, because it may hold the payer's email and phone.
 func (s *Store) EventDone(ctx context.Context, e Event, problem string) error {
-	_, err := s.db.Exec(ctx, `UPDATE payment_events SET processed_at = clock_timestamp(), last_error = $3
+	_, err := s.db.Exec(ctx, `UPDATE payment_events SET processed_at = clock_timestamp(), last_error = $3,
+			body = CASE WHEN $3 = '' THEN ''::bytea ELSE body END
 		WHERE provider = $1 AND event_id = $2`, e.Provider, e.ID, problem)
 	if err != nil {
 		return fmt.Errorf("finish payment event: %w", err)

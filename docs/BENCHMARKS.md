@@ -285,3 +285,14 @@ What this does not show:
 | 10,000, one each | 10 s | 98 | 22 (22%) |
 
 The limits do not stop bots. They make them buy addresses. With an address each, bots are still about twice as lucky as people, because they press the button first when the pause ends. The two runs without the pause also had about 1% of requests refused, because the load tool opened too many connections at once; their raw files were not kept.
+
+## Guests in one lane or three (2026-12-25)
+
+900 people and 100 bots, all guests, arrive over five seconds for one coach of 72 berths. The bots share two addresses. One laptop, `cmd/load`, fakepay and a stand-in Redis, two runs each.
+
+| Guests wait in | Berths won by 900 people | Berths won by 100 bots |
+|---|---:|---:|
+| One lane, whatever their address | 88 and 91 | 11 and 12 |
+| Three lanes, a crowded address behind the others | 104 and 103 | 4 and 0 |
+
+No berth was sold twice and no payment was lost in any run. Two runs of a small crowd show the direction, not a precise rate.

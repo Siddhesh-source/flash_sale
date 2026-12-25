@@ -26,7 +26,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem;
 .sandbox { margin-left: auto; color: var(--ink-soft); font-size: .875rem; }
 header a.train { color: var(--ink); text-decoration: none; }
 .pages { display: flex; gap: 0 1.25rem; }
-.pages a { display: inline-flex; align-items: center; min-height: 2.75rem; border-block: 3px solid transparent; text-decoration: none; }
+.pages a { display: inline-flex; white-space: nowrap; align-items: center; min-height: 2.75rem; border-block: 3px solid transparent; text-decoration: none; }
 .pages a:hover { text-decoration: underline; text-underline-offset: .2em; }
 .pages a[aria-current] { border-bottom-color: var(--go); color: var(--ink); }
 
@@ -108,6 +108,7 @@ footer form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; mar
 footer code { color: var(--ink); font: 1rem var(--mono); overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .sandbox { margin-left: 0; }
+  .pages { gap: 0 .875rem; }
   .line { grid-template-columns: 3.75rem 1.5rem minmax(0, 1fr); }
   h1 { font-size: 1.625rem; }
   .stops .track span:nth-last-child(2) { display: none; } /* no room beside the last one */
@@ -277,3 +278,13 @@ a.main:hover { background: var(--ink); }
   body > header, .back, .history, .skip { display: none; }
   .ticket { border: 0; }
 }
+
+.account > p, footer p { max-width: 62ch; }
+.account > p, .account > .row { margin-top: .75rem; }
+.account .narrow { margin-top: 1rem; }
+.account + footer h2 { color: var(--ink); }
+.account + footer p { margin-top: .5rem; }
+.devices { max-width: 44rem; margin-top: .5rem; padding: 0; list-style: none; }
+.devices li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.5rem; border-bottom: 1px solid var(--rule); }
+.devices li span:first-child { flex: 1 1 14rem; }
+.account form .plain { justify-self: start; }

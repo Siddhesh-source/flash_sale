@@ -258,16 +258,18 @@ Berths do not change after booking, so a long journey can be refused although ea
 
 - Joining returns a signed ticket. Nothing is kept per waiting person: Redis holds a few counts per run, a count per address, and a turn for those who took theirs.
 - Everyone who joins before opening gets a random place, so arriving early or by script gives no advantage. The place follows from the ticket and a seed. The seed's fingerprint is public from the start and the seed from opening, so every page works out its own place and checks the draw. People who join after opening come behind, in order of arrival.
-- The first 4 tickets of an address are in the front lane. The rest are in the back lane, which moves only when the front lane is empty. Nobody is refused. An IPv6 address counts by its /64.
+- There are three lanes, and each moves only when those before it are empty. People who signed in start in the front lane and guests in the middle one. Tickets beyond the first 4 of an address go one lane further back. Guests and accounts are counted apart. Nobody is refused. An IPv6 address counts by its /64.
 - A page that waits reads only the public status, which is the same for everyone and may be cached for a second. It asks for itself once its place has come up.
 - **All trains share one budget** of people per second (`ADMISSION_RATE`). Each train with people waiting gets an equal part, and a train nobody waits for gets none. This needs one Redis primary, not a cluster.
 - The line never moves past the last ticket, so a quiet spell cannot save up admissions for a burst.
 - When most people have left, few turns are taken. The line then doubles its speed every ten seconds, or the last ones would wait behind empty places. Turns given out stay below one and a half times the rate, after a short burst.
-- Booking always requires a turn and a checked one-time code. The code is sent when the turn starts, and the account is saved when the code is right.
+- Booking always requires a turn and a checked one-time code. The code is sent when the turn starts, by email to people who signed in and on the page to guests, and the account is saved when the code is right.
 - Nobody can book in the first 10 seconds of a turn. A bot books in milliseconds and a person cannot, so without this the draw would be fair and the result would not.
 - An unused turn ends after 5 minutes. Joining again means a new place at the back.
 - Joining costs a small proof of work, fixed per account and run. An address may have 6 live bookings on a train, paid or not, and 6 expired holds within 30 minutes mean a wait. Postgres checks both, and the limits across trains (§6.6).
 - If Redis is lost, the queue is lost. New bookings pause and people rejoin; tickets of the lost queue are not accepted. Existing bookings are not affected.
+
+- **Guests wait behind people who signed in.** A new guest is free, so front places for guests would be front places for bots. The page says so before they join.
 
 **People behind one shared address share these limits.** Mobile networks put many customers behind one IPv4 address, so they get fewer front places and may meet the limit of 6. Raising `FRONT_PLACES_PER_ADDRESS` helps them and helps bots.
 
@@ -366,7 +368,10 @@ erDiagram
 
 | Table | Key columns and constraints |
 |---|---|
-| `users` | Random ID, display name, recovery code hash, account type. Operators are not users. |
+| `users` | Random ID, display name, account type; for an account its address and when it was checked; for a guest a recovery code hash; when it was closed. Operators are not users. |
+| `identities` | Provider and its ID for the person (primary key), user |
+| `sessions` | User, kind of browser, last use, when it ended |
+| `email_codes`, `operator_codes` | Keyed hash of a code, attempts, use; authenticator codes already used |
 | `cities`, `trains`, `stations` | Name of each city; order, distance and times of the stops |
 | `runs` | Train, date, class, provider, `opens_at`, `closes_at`, `chart_at`, `charted_at`, `revision`, waitlist limit. Its status follows from the times, so no job has to open or close a run. |
 | `berths` | Run, coach, number, bay, type |
@@ -375,7 +380,7 @@ erDiagram
 | `allocations` | The constraints in §6.3 |
 | `payment_orders` | Provider, order ID (unique), amount, one marked current per booking |
 | `payments` | Provider payment ID (unique), amount, status |
-| `payment_events` | Provider and event ID (primary key), raw body, processed time |
+| `payment_events` | Provider and event ID (primary key), processed time, raw body until it is applied |
 | `refunds` | Payment (unique), amount, status, attempt, provider refund ID. Never more than the payment. |
 | `run_events` | `(run_id, revision)` primary key, public changes |
 | `notifications` | User, booking, kind; unique per cause |
@@ -389,8 +394,13 @@ Fares are computed on the server and fixed at hold time. Times are stored in UTC
 
 | Method and path | Purpose |
 |---|---|
-| `POST /auth/guest`, `POST /auth/recover` | Create or recover a guest account |
-| `POST /api/runs/{id}/otp`, `.../otp/verify` | Simulated OTP |
+| `POST /auth/guest`, `POST /auth/recover` | Start as a guest; open a guest's bookings with a recovery code |
+| `GET /auth/session` | Who the cookie belongs to, and the ways to sign in |
+| `GET /auth/google`, `.../callback` | Sign in with Google |
+| `POST /auth/email`, `.../verify` | Sign in with an emailed code |
+| `GET` and `DELETE /api/account`, `GET /api/account/data` | Your account; delete it; download it |
+| `DELETE /api/account/devices`, `.../{id}`, `POST /auth/sign-out` | Sign out everywhere, on one device, here |
+| `POST /api/runs/{id}/otp`, `.../otp/verify` | One-time code of a turn: by email, or simulated on the page |
 | `GET /api/stations`, `GET /api/search?from=&to=&date=` | Cities; trains between two of them on a day, with fares and what is left. Up to a second old |
 | `GET /api/openings` | The next runs to go on sale |
 | `GET /api/bookings/{id}/ticket` | Your booking with its train, passengers and history |
@@ -493,13 +503,17 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 ## 14. Security and privacy
 
-- **Guest accounts** get a random server-made ID. The name is only a label, so typing someone's name does not open their account. Recovery uses a one-time code.
-- **Operators** sign in with a separate credential.
+- **Guests** get a random server-made ID. The name is only a label, so typing someone's name opens nothing. A guest can make a recovery code, which works once.
+- **Accounts** are opened with Google (OpenID Connect with state, nonce and PKCE) or a code by email: six digits, ten minutes, five tries, one use, stored as a keyed hash. The answer is the same whether or not an account exists.
+- **Accounts join** by the provider's ID. An address joins two ways in only when nobody else can ever get it, which we accept for checked `@gmail.com` addresses alone.
+- **Sessions** are signed `HttpOnly`, `Secure`, `SameSite=Lax` cookies with a row in `sessions`. Joining and waiting read only the signature; every other passenger route checks that the session has not ended. Changes from other sites are refused by their `Origin`.
+- **Operators** sign in with a password and an authenticator code, each code once. Their cookie is separate and lasts eight hours.
+- **Deleting an account** removes the name, address, devices and passenger names. Bookings and payments stay. It is refused while a ticket or hold is open.
 - **Startup refuses** default secrets, `rzp_live_` keys, and `fakepay` on visitor runs unless `DEMO_PROVIDER=fakepay` asks for it.
 - **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Request limits are kept in each process, so they work without Redis; several replicas each allow their own share. Behind a proxy, the real client address must reach the API (phase 17).
 - **Tokens** are never accepted in URLs. WebSockets check the origin and use a short-lived, single-use ticket.
 - **Card and UPI details** go only to the provider's Checkout.
-- **Personal data** stays out of logs, metrics, the audit log and public events. Passenger details and raw payment bodies are erased 30 days after the run; IDs and hashes remain.
+- **Personal data** stays out of logs, metrics, the audit log and public events. The body of a payment webhook is dropped once it is applied. Passenger details should go 30 days after the run; that job is not built yet.
 - The site asks visitors not to enter real details.
 - A content security policy allows only our origin and Razorpay. `/metrics` and operator routes are private. CI scans dependencies and secrets.
 
@@ -540,7 +554,7 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
-`make guards` takes away 63 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+`make guards` takes away 87 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
@@ -641,7 +655,7 @@ flowchart LR
 2. **A draw that anyone can check.** The seed's fingerprint is published before joining starts, and the seed at opening. A place is worked out from the seed and the ticket.
 3. **One public status for everyone:** how far the line has moved, what is still free for each journey, and whether the waitlist is full. Browsers work out the rest.
 4. **People leave early.** When a journey is sold out and the waitlist is full, the page says so without a turn.
-5. **Bots need addresses.** Each address gets 4 places in the front lane; more go to the back lane, and nobody is refused. Paid bookings count towards the limit per address too.
+5. **Bots need addresses.** Each address gets 4 places in a lane; more go one lane back, and nobody is refused. Paid bookings count towards the limit per address too.
 6. **Postgres still decides who gets a berth.** Nothing in §6 changes.
 
 | Target, at 1,000,000 simulated visitors, a tenth of them bots | |

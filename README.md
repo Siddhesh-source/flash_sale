@@ -17,7 +17,7 @@ A Go and PostgreSQL booking engine for 100 fictional Tatkal trains, and a crowd 
 | **0** berths sold twice, **0** captured payments lost | 1,000,000 simulated visitors, one laptop |
 | **47 ms** to hold a berth, P99 | in the same run |
 | **About 20 requests a second** caused by waiting | the same with 10,000 and with 1,000,000 visitors |
-| **63 safety checks**, each removed once | a test failed every time |
+| **87 safety checks**, each removed once | a test failed every time |
 
 The conditions are in [A crowd of a million](#a-crowd-of-a-million).
 
@@ -92,7 +92,7 @@ export RAZORPAY_KEY_ID=rzp_test_... RAZORPAY_KEY_SECRET=...   # from your Razorp
 make run                 # page and API on http://localhost:8080
 ```
 
-Find a train, enter the simulated code, hold a berth and pay in Razorpay Test Mode. No real money moves, and the server refuses live keys. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) has the setup.
+Find a train, enter the one-time code, hold a berth and pay in Razorpay Test Mode. No real money moves, and the server refuses live keys. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) has the setup.
 
 Thousands of bots cannot pay through Razorpay, so they pay `fakepay`, a pretend provider that speaks the same protocol. Tests, load runs and the opening rush use it. Visitors do not.
 
@@ -103,7 +103,9 @@ make run-fakepay &
 make run
 ```
 
-Open <http://localhost:8080/rush> to watch 600 bots rush a train of their own every few minutes. Press "Try to sell a berth twice" to see Postgres refuse. With `OPERATOR_PASSWORD` set, you can also lose payment messages, fail payments and stop holds from expiring.
+Open <http://localhost:8080/rush> to watch 600 bots rush a train of their own every few minutes. Press "Try to sell a berth twice" to see Postgres refuse. Signed in as an operator, you can also lose payment messages, fail payments and stop holds from expiring.
+
+Without Google and mail settings, everyone books as a guest. To try Google sign-in without Google, run `make run-fakeid` and set `GOOGLE_ISSUER=http://127.0.0.1:8092` with any client ID and secret.
 
 The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.0.1:9091`, not on the public port.
 
@@ -114,7 +116,10 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 | `DATABASE_URL` | Postgres; required |
 | `SESSION_SECRET` | Signs sessions; required |
 | `REDIS_URL` [`redis://localhost:6379`] | The queue |
-| `OPERATOR_PASSWORD` | Operator sign-in; off when unset |
+| `OPERATOR_PASSWORD`, `OPERATOR_TOTP_SECRET` | Operator sign-in with an authenticator app; off when unset, and never one without the other |
+| `PUBLIC_URL` [`http://localhost:8080`] | Where people reach the site. A proxy must pass this host on unchanged |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign-in with Google. Allow `PUBLIC_URL` + `/auth/google/callback` as a redirect address in the Google console |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | Codes by email, over TLS only |
 | `API_ADDR` [`:8080`], `METRICS_ADDR` [`127.0.0.1:9091`] | Where to listen |
 | `DATABASE_CONNS` [`20`] | Warm database connections |
 | `ADMISSION_RATE` [`100`] | People admitted from the queue each second, for all trains together |
@@ -135,6 +140,7 @@ make verify    # build, vet, tests and lint
 ```
 cmd/api          server, page and background jobs
 cmd/fakepay      pretend payment provider with its own ledger
+cmd/fakeid       pretend Google, for trying sign-in on one machine
 cmd/rush         command-line rush against the engine
 cmd/record       saves one rush for the static site
 cmd/load         sends a crowd through a running server
@@ -145,7 +151,7 @@ internal/railapi     HTTP API, live events and pages
 internal/rush        the bots on the rush screen
 internal/waitingroom the queue: counts in Redis, turns
 internal/draw        signed tickets and the draw for places
-internal/identity    guest accounts and sessions
+internal/identity    guests, accounts, sessions and operators
 migrations           schema, applied on startup
 ```
 

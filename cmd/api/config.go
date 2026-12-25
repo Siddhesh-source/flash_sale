@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/mail"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/railapi"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
@@ -24,6 +27,55 @@ type config struct {
 	providers             []*razorpay.Client
 	demoProvider          string
 	rushBots              int
+}
+
+// signIn reads the ways in. Each is off when it is not set up, and guests need
+// none of them.
+func (cfg *config) signIn(getenv func(string) string, errs *[]error) {
+	fail := func(format string, args ...any) { *errs = append(*errs, fmt.Errorf(format, args...)) }
+	cfg.api.PublicURL = strings.TrimSuffix(getenv("PUBLIC_URL"), "/")
+	if cfg.api.PublicURL == "" {
+		cfg.api.PublicURL = "http://localhost:8080"
+	}
+	if !secureURL(cfg.api.PublicURL) {
+		fail("PUBLIC_URL must start with https, except on this machine")
+	}
+	if id := getenv("GOOGLE_CLIENT_ID"); id != "" {
+		issuer := getenv("GOOGLE_ISSUER") // set only for the pretend provider
+		if issuer == "" {
+			issuer = identity.GoogleIssuer
+		} else if u, err := url.Parse(issuer); err != nil || !loopback(u) {
+			fail("GOOGLE_ISSUER is for a pretend provider on this machine only")
+		}
+		if getenv("GOOGLE_CLIENT_SECRET") == "" {
+			fail("GOOGLE_CLIENT_SECRET must be set with GOOGLE_CLIENT_ID")
+		}
+		cfg.api.Google = identity.NewGoogle(issuer, id, getenv("GOOGLE_CLIENT_SECRET"), cfg.api.PublicURL+"/auth/google/callback", cfg.api.Secret)
+	}
+	if getenv("SMTP_HOST") != "" {
+		sender := mail.Sender{Host: getenv("SMTP_HOST"), Port: getenv("SMTP_PORT"), User: getenv("SMTP_USER"), Password: getenv("SMTP_PASSWORD"), From: getenv("EMAIL_FROM")}
+		if err := sender.Check(); err != nil {
+			*errs = append(*errs, err)
+		}
+		cfg.api.SendMail = sender.Send
+	}
+	if cfg.api.OperatorPassword != "" {
+		key, err := identity.AuthenticatorKey(getenv("OPERATOR_TOTP_SECRET"))
+		if err != nil {
+			fail("OPERATOR_TOTP_SECRET %w; it is the second factor that goes with OPERATOR_PASSWORD, for example from: openssl rand 20 | base32", err)
+		}
+		cfg.api.OperatorKey = key
+	}
+}
+
+func loopback(u *url.URL) bool {
+	ip, err := netip.ParseAddr(u.Hostname())
+	return u.Hostname() == "localhost" || err == nil && ip.IsLoopback()
+}
+
+func secureURL(text string) bool {
+	u, err := url.Parse(text)
+	return err == nil && u.Host != "" && u.Path == "" && (u.Scheme == "https" || u.Scheme == "http" && loopback(u))
 }
 
 // loadConfig refuses secrets that are missing, short or copied from an
@@ -65,6 +117,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 			ProofBits:        int(number("PROOF_BITS", 14, 1, 24)),
 		},
 	}
+	cfg.signIn(getenv, &errs)
 	for _, text := range strings.FieldsFunc(getenv("TRUSTED_PROXIES"), func(c rune) bool { return c == ',' || c == ' ' }) {
 		p, err := netip.ParsePrefix(text)
 		if err != nil || p.Bits() == 0 {

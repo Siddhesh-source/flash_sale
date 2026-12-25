@@ -46,7 +46,7 @@ func join(t *testing.T, r *Room, run uuid.UUID, opens time.Time, address ...stri
 		address = []string{g.user.String()}
 	}
 	var err error
-	g.ticket, err = r.Join(t.Context(), run, g.user, address[0], opens, time.Now().Add(time.Hour))
+	g.ticket, err = r.Join(t.Context(), run, g.user, false, address[0], opens, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	return g
 }
@@ -240,13 +240,48 @@ func TestCrowdedAddressWaitsBehind(t *testing.T) {
 	}
 	line, err := r.Line(t.Context(), run)
 	require.NoError(t, err)
-	assert.Equal(t, [2]Lane{{Drawn: 14}, {Drawn: 6}}, line.Lanes)
+	assert.Equal(t, [draw.Lanes]Lane{{Drawn: 14}, {Drawn: 6}}, line.Lanes)
 	require.Eventually(t, func() bool {
 		in := admitted(t, r, run, bots[4:])
 		if in > 0 {
 			assert.Equal(t, 10, admitted(t, r, run, people), "nobody passes the front lane")
 		}
 		return in == 6
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// Making guests is free, so they never pass anyone who signed in, and they use
+// up none of the front places of their network. Among guests, a crowded address
+// waits behind the others, or bots would win by making many guests.
+func TestGuestsWaitBehindAccounts(t *testing.T) {
+	r := newRoom(t, 20, time.Minute)
+	run, opens := uuid.New(), time.Now().Add(300*time.Millisecond)
+	var guests, accounts []guest
+	for i := range 21 {
+		g, address := guest{user: uuid.New()}, "one address"
+		if i == 20 {
+			address = "another"
+		}
+		var err error
+		g.ticket, err = r.Join(t.Context(), run, g.user, true, address, opens, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		guests = append(guests, g)
+	}
+	for range 4 {
+		accounts = append(accounts, join(t, r, run, opens, "one address"))
+	}
+	line, err := r.Line(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, [draw.Lanes]Lane{{Drawn: 4}, {Drawn: 5}, {Drawn: 16}}, line.Lanes)
+	require.Eventually(t, func() bool {
+		in := admitted(t, r, run, guests)
+		if in > 0 {
+			assert.Equal(t, 4, admitted(t, r, run, accounts), "accounts go first")
+		}
+		if admitted(t, r, run, guests[4:20]) > 0 {
+			assert.Equal(t, 1, admitted(t, r, run, guests[20:]), "the crowd goes last")
+		}
+		return in == 21
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
@@ -261,7 +296,7 @@ func TestTurnIsTakenOnceAndLapses(t *testing.T) {
 	time.Sleep(350 * time.Millisecond)
 	assert.Equal(t, Lapsed, enter(t, r, run, g).State)
 
-	again, err := r.Join(t.Context(), run, g.user, "a", opens, time.Now().Add(time.Hour))
+	again, err := r.Join(t.Context(), run, g.user, false, "a", opens, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	g.ticket = again
 	require.Eventually(t, func() bool { return enter(t, r, run, g).State == Admitted }, time.Second, 5*time.Millisecond, "a new ticket gives a new turn")

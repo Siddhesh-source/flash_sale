@@ -69,7 +69,7 @@ type Rules struct {
 	Rate            float64       // people admitted per second, to all runs together
 	Turn            time.Duration // time to book once admitted
 	Pause           time.Duration // start of a turn in which nobody can book, so that speed wins nothing
-	FrontPerAddress int           // tickets of one address in the front lane
+	FrontPerAddress int           // tickets of one address before the rest go a lane back
 }
 
 type Room struct {
@@ -95,14 +95,19 @@ func (r *Room) seed(run uuid.UUID) []byte {
 	return h.Sum(nil)
 }
 
-// Join gives a ticket. address is a hash of where the request came from.
-func (r *Room) Join(ctx context.Context, run, user uuid.UUID, address string, opensAt, closesAt time.Time) (string, error) {
+// Join gives a ticket. address is a hash of where the request came from. A guest
+// costs nothing to make, so guests start one lane behind people who signed in.
+func (r *Room) Join(ctx context.Context, run, user uuid.UUID, guest bool, address string, opensAt, closesAt time.Time) (string, error) {
 	epoch, err := rand.Int(rand.Reader, big.NewInt(math.MaxUint32))
 	if err != nil {
 		return "", fmt.Errorf("start queue: %w", err)
 	}
-	got, err := r.call(ctx, 3, []string{key(run, "meta"), r.busy, r.shared, key(run, "from:"+address)}, "join", r.rules.Rate, opensAt.UnixMilli(),
-		epoch.Int64()+1, closesAt.Add(time.Hour).UnixMilli(), r.rules.FrontPerAddress)
+	from, first := "from:", draw.Front
+	if guest {
+		from, first = "guests:", draw.Middle
+	}
+	got, err := r.call(ctx, 3, []string{key(run, "meta"), r.busy, r.shared, key(run, from+address)}, "join", r.rules.Rate, opensAt.UnixMilli(),
+		epoch.Int64()+1, closesAt.Add(time.Hour).UnixMilli(), r.rules.FrontPerAddress, int(first))
 	if err != nil {
 		return "", err
 	}
@@ -120,11 +125,11 @@ type Lane struct {
 // Line is the whole queue of a run. It is public: with it, anyone can work out
 // the place of a ticket they hold.
 type Line struct {
-	Epoch       uint32  `json:"epoch"` // 0 until someone joins
-	Fingerprint string  `json:"fingerprint"`
-	Seed        string  `json:"seed,omitempty"` // once booking is open
-	Lanes       [2]Lane `json:"lanes"`
-	PerSecond   int64   `json:"per_second"` // how fast the line moves now
+	Epoch       uint32           `json:"epoch"` // 0 until someone joins
+	Fingerprint string           `json:"fingerprint"`
+	Seed        string           `json:"seed,omitempty"` // once booking is open
+	Lanes       [draw.Lanes]Lane `json:"lanes"`
+	PerSecond   int64            `json:"per_second"` // how fast the line moves now
 }
 
 // Waiting reports whether anyone has a ticket whose turn has not come.
@@ -135,16 +140,16 @@ func (l Line) Waiting() bool {
 func (r *Room) Line(ctx context.Context, run uuid.UUID) (Line, error) {
 	print := draw.Fingerprint(r.seed(run))
 	line := Line{Fingerprint: hex.EncodeToString(print[:])}
-	got, err := r.call(ctx, 9, []string{key(run, "meta"), r.busy, r.shared}, "look", r.rules.Rate)
+	got, err := r.call(ctx, 12, []string{key(run, "meta"), r.busy, r.shared}, "look", r.rules.Rate)
 	if err != nil || got == nil {
 		return line, err
 	}
 	line.Epoch = uint32(got[0])
 	for i := range line.Lanes {
-		n := got[2+3*i:]
+		n := got[3+3*i:]
 		line.Lanes[i] = Lane{Drawn: uint64(n[0]), Late: uint64(n[1]), Line: uint64(n[2])}
 	}
-	line.PerSecond = got[8]
+	line.PerSecond = got[2]
 	if got[1] == 1 {
 		line.Seed = hex.EncodeToString(r.seed(run))
 	}
@@ -223,8 +228,18 @@ func (r *Room) call(ctx context.Context, want int, keys []string, args ...any) (
 	return got, nil
 }
 
-// SendCode makes a one-time code. This sandbox sends no messages, so the
-// caller shows the code on screen and says that it is simulated.
+// CodeSent reports whether a code was made at least this long ago and still
+// works.
+func (r *Room) CodeSent(ctx context.Context, run, user uuid.UUID, ago time.Duration) (bool, error) {
+	left, err := r.rdb.PTTL(ctx, key(run, "code:"+user.String())).Result()
+	if err != nil {
+		return false, unavailable(err)
+	}
+	return left > 0 && left <= codeLife-ago, nil
+}
+
+// SendCode makes a one-time code. The caller sends it, or shows it on screen and
+// says that it is simulated.
 func (r *Room) SendCode(ctx context.Context, run, user uuid.UUID) (string, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
