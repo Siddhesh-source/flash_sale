@@ -116,6 +116,25 @@ make bench
 
 A long journey is 4 legs or more. **Best fit does not sell noticeably more.** Its real gain is that groups sit together more often.
 
+### Berth choice, a design probe
+
+Measured on 2026-12-25 on the same laptop, with a throwaway prototype that is not in the repository. It guides a plan (`docs/PRODUCT.md` §6) and describes **nothing that is built**.
+
+2,000 simulated trains for each row, 6 legs, random journeys, parties of 1 to 4. Each passenger needs a lower berth with a chance of 15%. "Today" is `chooseBerths`. The prototype puts a party in one bay first, then gives lower berths to those who need them.
+
+| Demand | Choice | Seat-legs sold | Long journeys served | Groups in one bay | Lower berth when needed |
+|---|---|---:|---:|---:|---:|
+| 75 parties, 1 coach | today | 78.95% | 75.96% | 85.01% | 78.93% |
+| 75 parties, 1 coach | prototype | 78.44% | 74.82% | 92.63% | 99.30% |
+| 150 parties, 1 coach | today | 89.87% | 38.85% | 83.91% | 78.07% |
+| 150 parties, 1 coach | prototype | 89.68% | 38.18% | 88.81% | 98.33% |
+| 1,000 parties, 1 coach | today | 99.95% | 5.84% | 83.92% | 77.33% |
+| 1,000 parties, 1 coach | prototype | 99.95% | 5.74% | 86.32% | 97.85% |
+| 300 parties, 2 coaches | today | 90.68% | 39.25% | 87.70% | 78.55% |
+| 300 parties, 2 coaches | prototype | 90.63% | 38.87% | 89.44% | 99.23% |
+
+The last column counts lower berths in the party, whoever gets them. Today's code does not match them to people, so its real figure is lower. The clock was too coarse to compare speed.
+
 ### Rated load, hosted
 
 Measured on 2026-12-24 at commit 6df40e4. Raw results: [`docs/results/2026-12-24`](results/2026-12-24).
