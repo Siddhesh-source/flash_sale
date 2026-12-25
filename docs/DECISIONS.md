@@ -730,3 +730,61 @@ Context: on a new database each hold read the whole table of berths, because con
 Options: (A) wait for autovacuum; (B) `ANALYZE` in the transaction that adds berths; (C) force custom plans.
 Choice: B. Holds over 100 trains went from 278 to 650 a second to 1,411 to 1,628.
 Why: A leaves the first minutes slow. C plans every query again, under the lock.
+
+## D-112: What happens to a guest who signs in
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Context: a guest may hold a berth, wait in a queue or have tickets when they sign in.
+Choice, case by case:
+
+| Case | What happens |
+|---|---|
+| No account yet | The guest becomes the account. The ID stays, so bookings, holds and a place in a queue stay |
+| The account exists | Bookings and messages move to it, the guest is closed and its sessions end. A place in a queue is not moved |
+| Both have a booking on one train | Both are kept, because both were promised. The account cannot make a third |
+| Two guests (a recovery code used in a browser that has a guest) | The guest in the browser moves into the one the code opens |
+| A booking is on its way at that moment | Moving locks the runs, then the users, as a hold does. The booking is either moved or finds the guest closed |
+| The guest was never saved | It is saved first, so that there is a row to lock |
+
+Why: nothing people hold may be lost, and nothing may stay with a guest nobody can open. A test signs in while bookings arrive.
+
+## D-113: Signed cookies, checked against the database only where it is read anyway
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Options: (A) an opaque ID, read from the database on each request; (B) a signed cookie alone; (C) a signed cookie, and a `sessions` row that can end it.
+Choice: C. Joining and waiting read only the signature. Every other passenger route asks the database.
+Why: a crowd of a million must not cost a million reads, and signing out must work.
+Consequences: a session that was signed out can still wait in a queue, but cannot book. Operator sessions have no row; they last eight hours, and only a new `SESSION_SECRET` ends them early.
+
+## D-114: Which addresses join accounts
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Choice: an account is found by the provider's ID. Google and an email code open the same account only for a checked `@gmail.com` address.
+Why: a company can give the address of someone who left to someone new. Google documents that its `email_verified` is not proof of who owns such an address today.
+Consequences: a person with a company address gets one account for each way in. Joining two accounts by hand is for later.
+
+## D-115: Recovery codes only when asked for
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Choice: a guest makes a recovery code on the account page. It is no longer part of every new guest, and accounts have none.
+Why: a code nobody asked for is a secret nobody looks after.
+
+## D-116: Guests wait one lane back
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Options: (A) all guests in the back lane; (B) a third lane: a guest starts one lane back, and so does each ticket beyond the first four of an address.
+Choice: B. Guests and accounts at one address are counted apart, so guests cannot use up a neighbour's places. The page says so before they join.
+Why: a new guest is free, so front places for guests would be front places for bots. A was built first, and a small crowd showed its fault: with every guest in one lane, the limit per address does nothing. With 50 bots on each of two addresses, 100 bots won 11 and 12 berths under A, and 4 and 0 under B (`docs/BENCHMARKS.md`).
+Consequences: a crowd of guests alone behaves as it did in `docs/BENCHMARKS.md`. Phase 26 measures a mixed one.
+
+## D-117: A turn code by email, with a way out
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Choice: people who signed in get the code of their turn by email. If the mail server refuses it, the page shows the code and says why. After 20 seconds they can ask to see it.
+Why: a turn lasts five minutes, and a slow mail server must not cost someone a berth. The code proves little here: the person has signed in already.
+
+## D-118: Operators need an authenticator
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Options: (A) a library; (B) RFC 6238 in 10 lines, held against its published examples.
+Choice: B. Each code works once, on every server. The API refuses to start with a password and no authenticator secret.
+
+## D-119: Applied webhooks lose their body
+Date: 2026-12-25 · Phase: 23 · Status: accepted
+Context: the security review of sign-in found that deleting an account left the payer's email and phone in saved webhooks.
+Options: (A) search them when an account is deleted; (B) drop the body once it is applied.
+Choice: B. The event ID stays, so a repeat is still noticed. A body we could not read is kept until someone has looked.
+Why: a refund can arrive after the account is gone, and A would miss it.

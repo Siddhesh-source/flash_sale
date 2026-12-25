@@ -10,7 +10,8 @@ The first version that sells a train from the first click to the ticket.
 - **Payments.** Razorpay Test Mode, and a pretend provider that loses, repeats and delays messages. Each captured payment ends as a ticket, a waitlist place or a refund.
 - **Waitlist, cancellation and charting.** A berth that comes free goes to the next party that fits, in the same transaction.
 - **A queue for a crowd.** Places come from a draw that every browser can check. Waiting adds no load on the server.
+- **Accounts.** Sign in with Google or a code by email, or stay a guest. A guest who signs in keeps every hold and ticket. See your devices, download your data, delete your account.
 - **The rush screen.** Bots rush a train live, and anyone can try to sell a berth twice.
-- **Proof.** One million simulated visitors on one laptop, and 63 guards that must each fail a test when removed. See `docs/BENCHMARKS.md`.
+- **Proof.** One million simulated visitors on one laptop, and 87 guards that must each fail a test when removed. See `docs/BENCHMARKS.md`.
 
-Known limits: guest accounts only, no public deployment, and request limits that count per server.
+Known limits: no public deployment, and request limits that count per server.

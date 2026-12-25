@@ -35,6 +35,8 @@ These follow from how the code works today. They matter more than the new screen
 
 ## 3. Accounts
 
+> **Built** (phase 23). [`RAIL.md` §14](RAIL.md#14-security-and-privacy) describes it, and D-112 to D-119 say what changed on the way: guests now start one of three lanes back.
+
 | Way in | For whom |
 |---|---|
 | **Google** (OpenID Connect, authorization code with PKCE) | Most people |

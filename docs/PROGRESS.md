@@ -27,7 +27,7 @@ Current phase: **Phase 18**, live on AWS. It waits for the account, its opening 
 | 20 | 100 trains | Done (2026-12-25) | `timetable.txt`, `calendar.go`, limits and one admission budget across trains, search by date |
 | 21 | Berth choice | Done, two targets missed in the hardest demand (2026-12-25) | Exact choice, wishes, reasons, picked berths. Numbers in `docs/BENCHMARKS.md` |
 | 22 | Distributed rate limiter | Planned | |
-| 23 | Accounts | Planned | Needs a Google client and an email sender |
+| 23 | Accounts | Built (2026-12-25) | `internal/identity`, `internal/mail`, `cmd/fakeid`, `/account`. Open: the redirect address in the Google console, then one sign-in with real Google and one real email |
 | 24 | Product pages | Planned | After 19, 20 and 21 |
 | 25 | PDF, verify page, email | Planned | |
 | 26 | Load across all trains | Planned | After 22 and 23 |
@@ -43,12 +43,14 @@ New plan in `docs/BLOG.md`: five posts about this engine, all with evidence read
 
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
-- **Later:** real identity-provider integration, refresh tokens and key rotation.
+- **Later:** key rotation for sessions.
 - **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
 
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
-- Raw webhook bodies are kept for good; `docs/RAIL.md` §14 wants them erased 30 days after the run.
+- Passenger details are kept until the account is deleted; `docs/RAIL.md` §14 wants them erased 30 days after the run.
+- Join two accounts by hand, and end operator sessions one by one.
+- Someone can use up the five email codes an address gets each hour. Google still works for its owner.
 - Rush runs are kept for good, about 25 an hour while a server runs. Phase 18 runs them only while someone watches.
 - The rush runs whether or not anyone watches. Starting only for viewers would save a small host some work.
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.

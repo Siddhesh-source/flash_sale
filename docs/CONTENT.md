@@ -674,3 +674,16 @@ For the inventory post.
 - It is not better everywhere: when journeys cluster at the ends of a route, the old rule kept 2 to 3 points more groups together. We publish that row too.
 - Two hundred people tap one berth: one holds it, 199 get an offer of the nearest free one.
 - Diagram idea: one bay from the side, with a reason written on each berth.
+
+### Field note, 2026-12-25: the guest who signs in with a berth in hand
+For a post about accounts.
+- Signing in looks like a form and is a data migration: holds, tickets, messages and a place in a queue belong to someone who is about to stop existing.
+- Moving bookings takes the same locks in the same order as booking. A test signs in while bookings arrive, and none stayed behind.
+- "Verified email" from Google does not mean that this person owns the address today. We join accounts only for gmail.com.
+- Diagram idea: two people with the same company address, a year apart.
+
+### Field note, 2026-12-25: delete my account, and the copy nobody thought of
+For a post about accounts.
+- Names, addresses and devices were gone after deletion, and a test proved it. The test looked at the tables we had thought of.
+- The review asked where else an email could be. Payment webhooks carry what the payer typed at checkout, and we kept every one for good.
+- We now drop the body when it is applied. Data we do not have needs no deletion.
