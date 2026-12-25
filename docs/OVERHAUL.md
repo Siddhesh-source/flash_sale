@@ -360,7 +360,7 @@ These are the guardrails behind every phase in `prompt.md`.
 | Real Stripe integration (superseded: the owner approved Razorpay Test Mode on 2026-12-24, see `docs/RAIL.md` §8) | Needs an external account; the simulator tests *more* edge cases (duplicates, reordering) deterministically. |
 | Kubernetes and Helm | Docker Compose plus one free deploy is enough to show the deployment story. |
 | Multi-tenancy, analytics, SDKs, gRPC | Features that widen the project without deepening the story. |
-| React frontend | The UI is a window onto the backend, not a product. |
+| React frontend | The UI is a window onto the backend, not a product. **Changed on 2026-12-25:** approved for the new pages (D-098). |
 
 ---
 

@@ -628,3 +628,33 @@ Options: (A) one small server for about $14 to $18 a month; (B) the same with a 
 Proposal: A all the time, and C for single days to measure.
 Why: only A lasts six months on the credit. C is what a real service would use, and a day of it costs about $4.
 Consequences: the demo has one point of failure and says so. The account ends with the Free plan unless it is upgraded.
+
+## D-097: Choose berths for people first
+Date: 2026-12-25 · Phase: 21 · Status: accepted by the owner
+Context: berths are chosen by the tightest gap. Age and kind of berth are ignored, and about one group in six is split over bays.
+Options: (A) keep it; (B) one bay first, then lower berths for those who need them, then the tightest gap; (C) let everyone pick from a map.
+Proposal: B always, and C only when no queue is open.
+Why: in a trial B raised groups in one bay from 83.9% to 88.8% and needed lower berths from at most 78.1% to 98.3%. It sold 0.2 points less. Picking from a map in a rush wastes turns on berths that are already gone.
+Consequences: slightly fewer long journeys are served. The trial used random demand and must be repeated with uneven demand.
+
+## D-098: Build the new pages in React and TypeScript
+Date: 2026-12-25 · Phase: 24 · Status: accepted by the owner; changes `docs/OVERHAUL.md` §10
+Context: the owner wants the project to show full-stack skill as well as backend skill. The pages are plain JavaScript.
+Options: (A) Go templates and plain modules; (B) React and TypeScript, built to files the Go binary serves; (C) Next.js with its own server.
+Proposal: B, with types generated from `api/rail.yaml`.
+Why: A shows no TypeScript or component work. C adds a second server for pages that need none.
+Consequences: a second build and its dependencies. Working pages are rewritten, so the old ones stay until the new ones pass the same checks.
+
+## D-099: Go live before adding features
+Date: 2026-12-25 · Phase: 18 to 29 · Status: accepted by the owner
+Context: the engine is proven, but nobody can open it. The product plan has eleven more phases.
+Options: (A) build the product, then release; (B) release one train now, then build.
+Decision: B, in five steps: front door, live, full stack, depth, finish. Each step can be the last.
+Why: a link to one working train says more than a plan for a hundred, and a release forces the operational work early.
+Consequences: the first public version has the old pages. They are replaced in phase 24.
+
+## D-100: Names and contact details are erased, bookings are kept
+Date: 2026-12-25 · Phase: 18 · Status: accepted by the owner
+Context: the owner wants no rushes or bookings deleted. Real email addresses arrive with sign-in.
+Decision: erase names, email addresses and contact fields 30 days after the journey, also inside saved webhooks. Keep bookings, amounts, IDs and hashes. Rushes run only while someone watches, so the disk grows with visitors.
+Why: the history stays complete, and nobody's details are kept without need.

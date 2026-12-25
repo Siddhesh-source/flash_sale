@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **Phase 18**, release (`docs/RAIL.md` §18). Phase 17 is done. The owner chose AWS; the plan is in `docs/AWS.md` and nothing is built yet. Open from phase 15: the comprehension test, which needs five people. Open from phase 13: three sandbox checklist steps that need a person to pay. Scope: `docs/RAIL.md`. Prompts: `prompt.md`.
+Current phase: **Phase 18**, live on AWS. It waits for the account, its opening date and a new Razorpay test key. The plan for phases 18 to 29, and their order, is `docs/PRODUCT.md` §12 and §16; the briefs are in `prompt.md`. Open from phase 15: the comprehension test, which needs five people. Open from phase 13: three sandbox checklist steps that need a person to pay.
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
@@ -22,19 +22,22 @@ Current phase: **Phase 18**, release (`docs/RAIL.md` §18). Phase 17 is done. Th
 | 15 | Live events and the rush screen | Done except the comprehension test (2026-12-24) | `internal/rush`, `internal/railapi/live.go`, `/rush`, `cmd/record`, `site/` |
 | 16 | Proof and benchmarks | Done | Every rated-load target met in three hosted runs |
 | 17 | A crowd of a million | Done (2026-12-25) | One run on a laptop with a stand-in Redis and a simulated CDN; every target met |
-| 18 | Production readiness and release | Planned | AWS, see `docs/AWS.md` |
+| 18 | Live | Waiting for the owner's account | `docs/AWS.md` |
+| 19 | Design | Planned | Next if 18 waits |
+| 20 | 100 trains | Planned | |
+| 21 | Berth choice | Planned | |
+| 22 | Distributed rate limiter | Planned | |
+| 23 | Accounts | Planned | Needs a Google client and an email sender |
+| 24 | Product pages | Planned | After 19, 20 and 21 |
+| 25 | PDF, verify page, email | Planned | |
+| 26 | Load across all trains | Planned | After 22 and 23 |
+| 27 | Landing page | Planned | After 26, because it quotes its numbers |
+| 28 | Extras | Planned | |
+| 29 | Operate it | Planned | |
 
 ## Blog status
 
-Phase 4 is complete: expiry, reconciliation, transactional outbox delivery and the payment simulator are implemented and covered by real-service regression tests when `TEST_DATABASE_URL` and `TEST_REDIS_URL` are set.
-
-| Post | Status |
-|---|---|
-| 1. Seven ways my flash sale oversold | Draft ready; publish after phases 3 and 4 |
-| 2. One state machine, enforced twice | Outline and diagrams |
-| 3. The safety net that oversold | Outline and diagrams |
-| 4. Proving it never oversells | Outline and diagrams |
-| 5. 50,000 users, 1,000 items | Outline and diagrams |
+New plan in `docs/BLOG.md`: five posts about this engine, all with evidence ready and none drafted yet.
 
 ## Later
 
@@ -46,7 +49,7 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
 - Raw webhook bodies are kept for good; `docs/RAIL.md` §14 wants them erased 30 days after the run.
-- Rush runs are kept for good, about 25 an hour while a server runs. Phase 18 needs a rule for deleting old ones that the payment comparison can live with.
+- Rush runs are kept for good, about 25 an hour while a server runs. Phase 18 runs them only while someone watches.
 - The rush runs whether or not anyone watches. Starting only for viewers would save a small host some work.
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.
 - Grafana and Prometheus setup went with the old metrics. Phase 18 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
@@ -59,6 +62,8 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 ## Log
 
+- **2026-12-25, front door:** The README opens with a clip of a real rush, the recorded rush, four numbers and the refused double sale. Added a changelog, a new blog plan and full briefs for phases 18 to 29. Writing the briefs found two gaps: no phase owned traces and alarms (now phase 29), and limits across trains cannot rely on the lock of one run. The GitHub description, topics and first release wait for the owner.
+- **2026-12-25, next scope (approved):** The owner asked for accounts, 100 trains, a distributed rate limiter, a PDF ticket, a load test across trains and a landing page. `docs/PRODUCT.md` scopes them as phases 19 to 28. A critical review then added berth choice and a new interface, and fixed four flaws. A hiring review added an order of work: front door, release, full stack, depth, finish. The owner approved all eight decisions.
 - **2026-12-25, phase 18 (planning):** Wrote `docs/AWS.md`: three layouts with Mumbai prices, the work before going live, and a day of measuring on a production layout. A deployment on Cloudflare, Render and Neon was built on a local branch and dropped.
 - **2026-12-25, phase 17 (done):** The queue now uses the draw. Joining returns a signed ticket, waiting pages read one cacheable status, and accounts are saved at the first turn. A million simulated visitors went through one laptop: nothing sold twice, no payment lost, hold P99 47 ms, and waiting cost the server about 20 requests a second, as it did with 10,000. Three problems came up. Slow Redis mixed up replies (a known defect in go-redis, now upgraded; CI scans for such defects). The line crawled past people who had left, so it now speeds up. Bots with an address each took 45% of the holds; a ten-second pause in each turn brought that to 22%. All 53 guards are noticed by a test. Redis was a stand-in and the CDN was simulated.
 - **2026-12-24, phase 17 (in progress):** The release moved to phase 18, and the owner asked for a crowd of a million first. `internal/draw` gives everyone a place without storing anything. In simulated draws with a million visitors, bots on 20 addresses win none of the first 300 places. Next: use it in the queue, publish the status, then test over HTTP at 10,000, 100,000 and 1,000,000.
