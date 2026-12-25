@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/draw"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/draw"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"

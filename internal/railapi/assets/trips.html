@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>My trips</title>
+    <meta name="description" content="Your tickets on fictional trains." />
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#page">Skip to your trips</a>
+    <header>
+      <a class="train" href="/">Tatkal booking</a>
+      <nav class="pages" aria-label="Pages">
+        <a href="/">Trains</a>
+        <a href="/trips" aria-current="page">My trips</a>
+        <a href="/rush">Opening rush</a>
+      </nav>
+      <p class="sandbox">Fictional trains. Please do not enter real details.</p>
+    </header>
+    <main id="page" class="mine" tabindex="-1">
+      <p role="status">Looking up your trips…</p>
+      <noscript>This page needs JavaScript.</noscript>
+    </main>
+    <script src="/assets/trips.js" type="module"></script>
+  </body>
+</html>

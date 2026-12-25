@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
-	"github.com/Siddhesh-source/flash-sale/internal/testdb"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/testdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -160,11 +160,16 @@ func makeDue(ctx context.Context) error {
 // workUntil runs the worker by hand until done reports true.
 func (s shop) workUntil(done func() bool) {
 	s.t.Helper()
-	require.Eventually(s.t, func() bool {
+	// A plain loop, and not require.Eventually: that checks in a goroutine which
+	// can outlive the test, and its failure would then stop every other test.
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		require.NoError(s.t, makeDue(s.t.Context()))
 		_ = s.Work(s.t.Context()) // faults make some calls fail; the next pass tries again
-		return done()
-	}, 10*time.Second, 20*time.Millisecond)
+		if done() {
+			return
+		}
+	}
+	require.Fail(s.t, "the worker did not get there in time")
 }
 
 func (s shop) assertBalanced() {

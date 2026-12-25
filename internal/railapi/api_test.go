@@ -18,14 +18,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/admission"
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/cashier"
-	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
-	"github.com/Siddhesh-source/flash-sale/internal/identity"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
-	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
-	"github.com/Siddhesh-source/flash-sale/migrations"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/admission"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
+	"github.com/Siddhesh-source/tatkal-booking-engine/migrations"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -310,6 +310,46 @@ func TestPublicViewsNameNobody(t *testing.T) {
 	assertProblem(t, a.call("POST", "/api/bookings/"+b.str("id")+"/release", stranger.token, nil), http.StatusNotFound, "not_found")
 }
 
+func TestSearchFindsTheTrainsThatGoThere(t *testing.T) {
+	a := newApp(t)
+	require.NoError(t, a.store.EnsureDemoRuns(t.Context(), "fakepay"))
+
+	places := a.call("GET", "/api/stations", "", nil)
+	assert.Contains(t, places.body, `{"code":"ST","name":"Surat"}`)
+
+	find := func(from, to string) (numbers []string, trains []foundTrain) {
+		r := a.call("GET", "/api/search?from="+from+"&to="+to, "", nil)
+		require.Equal(t, http.StatusOK, r.status, r.body)
+		var body struct{ Trains []foundTrain }
+		require.NoError(t, json.Unmarshal([]byte(r.body), &body))
+		for _, tr := range body.Trains {
+			if !slices.Contains(numbers, tr.Number) {
+				numbers = append(numbers, tr.Number)
+			}
+		}
+		slices.Sort(numbers)
+		return numbers, body.Trains
+	}
+	numbers, trains := find("ST", "KOTA")
+	assert.Equal(t, []string{"F101", "F212", "F318"}, numbers)
+	for i, tr := range trains {
+		assert.True(t, tr.DepartsAt.Before(tr.ArrivesAt))
+		assert.True(t, i == 0 || !tr.DepartsAt.Before(trains[i-1].DepartsAt), "in order of departure")
+		for _, c := range tr.Classes {
+			v := a.call("GET", fmt.Sprintf("/api/runs/%s/availability?from=%d&to=%d", c.RunID, tr.From, tr.To), "", nil)
+			assert.EqualValues(t, v.json["free_berths"], c.FreeBerths)
+			assert.EqualValues(t, v.json["fare_paise"], c.FarePaise)
+		}
+	}
+	numbers, _ = find("KOTA", "ST")
+	assert.Equal(t, []string{"F119"}, numbers, "only one train goes the other way")
+	numbers, _ = find("MTJ", "XX")
+	assert.Empty(t, numbers)
+	for _, bad := range []string{"", "?from=ST", "?from=ST&to=ST"} {
+		assertProblem(t, a.call("GET", "/api/search"+bad, "", nil), http.StatusBadRequest, "invalid_request")
+	}
+}
+
 func TestPNRIsForItsOwner(t *testing.T) {
 	a := newApp(t)
 	run := a.openRun()
@@ -424,6 +464,18 @@ func TestPayAndGetATicketWithoutRedis(t *testing.T) {
 	assert.Regexp(t, `^DEMO-[2-9A-HJ-NP-Z]{6}$`, ticket.str("pnr"))
 	assert.Equal(t, "paid", ticket.json["payment"].(map[string]any)["state"])
 	assert.Equal(t, ticket.str("pnr"), gone.call("GET", "/api/pnr/"+ticket.str("pnr"), g.token, nil).str("pnr"))
+	full := gone.call("GET", at+"/ticket", g.token, nil)
+	require.Equal(t, http.StatusOK, full.status, full.body)
+	seat := full.json["passengers"].([]any)[0].(map[string]any)
+	assert.Equal(t, "Asha Secret", seat["name"])
+	assert.Equal(t, full.json["berths"].([]any)[0], seat["berth"])
+	assert.Equal(t, "F101", full.json["run"].(map[string]any)["number"])
+	var steps []any
+	for _, s := range full.json["history"].([]any) {
+		steps = append(steps, s.(map[string]any)["kind"])
+	}
+	assert.Equal(t, []any{"reserved", "paid"}, steps)
+	assertProblem(t, gone.call("GET", at+"/ticket", stranger.token, nil), http.StatusNotFound, "not_found")
 	assertProblem(t, gone.call("POST", at+"/payment", g.token, map[string]string{"terms_version": booking.TermsVersion}), http.StatusConflict, "booking_changed")
 	for _, secret := range []string{ticket.str("pnr"), order, r.PaymentID} {
 		assert.NotContains(t, a.call("GET", "/api/runs/"+run+"/snapshot", "", nil).body, secret)
@@ -559,7 +611,7 @@ func TestContractListsEveryRoute(t *testing.T) {
 	api := New(nil, nil, nil, func(context.Context) error { return nil }, nil, nil, testConfig)
 	var got []string
 	require.NoError(t, chi.Walk(api.Router().(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if route != "/assets/*" && route != "/" && route != "/rush" {
+		if !slices.Contains([]string{"/assets/*", "/", "/book", "/trips", "/rush"}, route) {
 			got = append(got, method+" "+route)
 		}
 		return nil

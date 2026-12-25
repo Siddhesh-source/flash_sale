@@ -23,7 +23,7 @@ Current phase: **Phase 18**, live on AWS. It waits for the account, its opening 
 | 16 | Proof and benchmarks | Done | Every rated-load target met in three hosted runs |
 | 17 | A crowd of a million | Done (2026-12-25) | One run on a laptop with a stand-in Redis and a simulated CDN; every target met |
 | 18 | Live | Waiting for the owner's account | `docs/AWS.md` |
-| 19 | Design | Planned | Next if 18 waits |
+| 19 | Design | Built, waiting for the owner to look (2026-12-25) | Trains, coach plan, trips and ticket as real pages; search and ticket endpoints; four trains |
 | 20 | 100 trains | Planned | |
 | 21 | Berth choice | Planned | |
 | 22 | Distributed rate limiter | Planned | |
@@ -53,7 +53,8 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - The rush runs whether or not anyone watches. Starting only for viewers would save a small host some work.
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.
 - Grafana and Prometheus setup went with the old metrics. Phase 18 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
-- A passenger with a confirmed ticket finds it after the run closes only through its link. A list of their bookings would help.
+- The limit per address is still counted per run, so four trains allow four times as much. Phase 20 closes it.
+- The rush page still names itself "Demo Express" and has no site navigation.
 - Bots with one address each still win about twice their share. Closing that gap needs proof that a person is one person, such as a checked phone number.
 - The queue was tested only with a stand-in Redis at 100,000 and more. Run it once with real Redis on the chosen host.
 - The CDN needs a cache rule for `/api/runs/*/status` and `/snapshot`; JSON is not cached by default. Check that it keeps an answer for one second.
@@ -62,6 +63,7 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 
 ## Log
 
+- **2026-12-25, phase 19:** A first redesign in yellow was rejected and dropped. The original look stays, tighter. New: search over four fictional trains, a coach plan, a trips page and a ticket with its history, with the endpoints behind them. The repository and module are now `tatkal-booking-engine`. Search lists only runs of the configured provider, so a visitor is never offered pretend payment on a Razorpay site. Checked: all tests on a fresh database, lint, 53 of 53 guards, and every page with axe at 320, 768 and 1440 px. Booked by hand up to Razorpay's Test Mode window; the payment itself was completed only with fakepay, earlier the same day.
 - **2026-12-25, front door:** The README opens with a clip of a real rush, the recorded rush, four numbers and the refused double sale. Added a changelog, a new blog plan and full briefs for phases 18 to 29. Writing the briefs found two gaps: no phase owned traces and alarms (now phase 29), and limits across trains cannot rely on the lock of one run. The GitHub description, topics and first release wait for the owner.
 - **2026-12-25, next scope (approved):** The owner asked for accounts, 100 trains, a distributed rate limiter, a PDF ticket, a load test across trains and a landing page. `docs/PRODUCT.md` scopes them as phases 19 to 28. A critical review then added berth choice and a new interface, and fixed four flaws. A hiring review added an order of work: front door, release, full stack, depth, finish. The owner approved all eight decisions.
 - **2026-12-25, phase 18 (planning):** Wrote `docs/AWS.md`: three layouts with Mumbai prices, the work before going live, and a day of measuring on a production layout. A deployment on Cloudflare, Render and Neon was built on a local branch and dropped.

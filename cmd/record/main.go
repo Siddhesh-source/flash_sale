@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 )
 
 type message struct {

@@ -7,15 +7,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/cashier"
-	"github.com/Siddhesh-source/flash-sale/internal/fakepay"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
-	"github.com/Siddhesh-source/flash-sale/internal/testdb"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/testdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -294,9 +295,14 @@ func TestVisitorsAlwaysFindARunWithRoom(t *testing.T) {
 		return runs
 	}
 	first := runs()
-	require.Len(t, first, 2)
-	assert.Len(t, runs(), 2)
+	require.Len(t, first, 8, "four trains in two classes")
+	assert.Len(t, runs(), 8)
 	_, err := db.Exec(t.Context(), `DELETE FROM berths WHERE run_id = $1 AND number > 3`, first[0].ID)
 	require.NoError(t, err)
-	assert.Len(t, runs(), 3, "a run that is almost full gets a successor")
+	full := first[0]
+	successor := slices.IndexFunc(runs(), func(r booking.Run) bool {
+		return r.Number == full.Number && r.Class == full.Class && r.OriginDate > full.OriginDate
+	})
+	assert.NotEqual(t, -1, successor, "when a run is almost full, a later date goes on sale")
+	assert.Len(t, runs(), 9)
 }

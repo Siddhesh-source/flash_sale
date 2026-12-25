@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/draw"
-	"github.com/Siddhesh-source/flash-sale/internal/identity"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/draw"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )

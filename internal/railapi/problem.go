@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/cashier"
-	"github.com/Siddhesh-source/flash-sale/internal/identity"
-	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
 )
 
 // problem is an RFC 9457 error. Clients branch on Code, which never changes.

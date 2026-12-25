@@ -17,6 +17,7 @@ type Run struct {
 	ID         uuid.UUID `json:"id"`
 	Kind       Kind      `json:"kind"`
 	Train      string    `json:"train"`
+	Number     string    `json:"number"`
 	Class      Class     `json:"class"`
 	Provider   string    `json:"provider"` // who takes the payment
 	OriginDate string    `json:"origin_date"`
@@ -33,30 +34,36 @@ type Station struct {
 	Code       string `json:"code"`
 	Name       string `json:"name"`
 	DistanceKm int    `json:"distance_km"`
+
+	ArrivesAt time.Time `json:"arrives_at"`
+	DepartsAt time.Time `json:"departs_at"`
 }
 
 const selectRun = `
-	SELECT r.id, r.kind, t.name, r.class, r.provider, to_char(r.origin_date, 'YYYY-MM-DD'),
+	SELECT r.id, r.kind, t.name, t.number, r.class, r.provider, to_char(r.origin_date, 'YYYY-MM-DD'),
 	       CASE WHEN r.charted_at IS NOT NULL THEN 'charted'
 	            WHEN clock_timestamp() >= r.closes_at THEN 'closed'
 	            WHEN clock_timestamp() >= r.opens_at THEN 'open'
 	            ELSE 'scheduled' END,
 	       r.opens_at, r.closes_at, r.chart_at,
 	       (SELECT json_agg(json_build_object('position', s.position, 'code', s.code, 'name', s.name,
-	                                          'distance_km', s.distance_km) ORDER BY s.position)
+	                                          'distance_km', s.distance_km,
+	                                          'arrives_at', d.midnight + make_interval(mins => s.arrives_min),
+	                                          'departs_at', d.midnight + make_interval(mins => s.departs_min)) ORDER BY s.position)
 	        FROM stations s WHERE s.train_id = r.train_id)
-	FROM runs r JOIN trains t ON t.id = r.train_id `
+	FROM runs r JOIN trains t ON t.id = r.train_id
+	CROSS JOIN LATERAL (SELECT r.origin_date::timestamp AT TIME ZONE 'Asia/Kolkata' AS midnight) d `
 
 func scanRun(row pgx.CollectableRow) (Run, error) {
 	var r Run
-	err := row.Scan(&r.ID, &r.Kind, &r.Train, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
+	err := row.Scan(&r.ID, &r.Kind, &r.Train, &r.Number, &r.Class, &r.Provider, &r.OriginDate, &r.Status, &r.OpensAt, &r.ClosesAt, &r.ChartAt, &r.Stations)
 	return r, err
 }
 
 // Runs lists visitor runs that are open or will open, soonest first.
 func (s *Store) Runs(ctx context.Context) ([]Run, error) {
 	rows, err := s.db.Query(ctx, selectRun+`WHERE r.kind = 'visitor' AND r.charted_at IS NULL AND r.closes_at > clock_timestamp()
-		ORDER BY r.opens_at, r.id LIMIT 20`)
+		ORDER BY r.opens_at, r.id LIMIT 100`)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}
@@ -185,6 +192,9 @@ func (s *Store) Repeat(ctx context.Context, req HoldRequest) (Booking, error) {
 	return b, nil
 }
 
+// Journey is the key for a pair of positions in a Vacancy.
+func Journey(from, to int) string { return fmt.Sprintf("%d-%d", from, to) }
+
 // Vacancy is what is left on a run, for everyone to see.
 type Vacancy struct {
 	Free           map[string]int   `json:"free"`  // berths free all the way, by journey, such as "0-3"
@@ -221,7 +231,7 @@ func (s *Store) Vacancy(ctx context.Context, runID uuid.UUID) (Vacancy, error) {
 					n++
 				}
 			}
-			journey := fmt.Sprintf("%d-%d", from, to)
+			journey := Journey(from, to)
 			v.Free[journey] = n
 			v.Fares[journey] = s.rules.Tariffs[class].Fare(km[to]-km[from], 1)
 		}

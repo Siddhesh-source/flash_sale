@@ -2,79 +2,31 @@
 // session, the journey form and an unanswered booking attempt are kept here.
 
 import { $, h } from "./dom.js";
+import { call, className, clock, day, moment, now, Problem, refundWords, rupees, saved, session, shortTime, signIn, time } from "./api.js";
 import { drawChart } from "./chart.js";
+import { berthWords, CoachPlan, together } from "./coach.js";
 import { fits, locate } from "./draw.js";
+import { journeyLine } from "./line.js";
 import { follow, Grid } from "./live.js";
 
 const panel = $("panel");
 
-const saved = {
-  get: (key, fallback) => JSON.parse(localStorage.getItem(`rail:${key}`) ?? "null") ?? fallback,
-  set: (key, value) => localStorage.setItem(`rail:${key}`, JSON.stringify(value)),
-  drop: (key) => localStorage.removeItem(`rail:${key}`),
-};
-
-let account = saved.get("account", null);
-let journey = saved.get("journey", { from: 0, to: 6, passengers: [{ name: "", age: "", gender: "" }] });
-let runs = [];
+let journey = saved.get("journey", { from: 0, to: 1, passengers: [{ name: "", age: "", gender: "" }] });
+let runs = []; // this train on this date, one run per class
 let run = null; // the run on screen
 let status = null; // the queue and what is left, the same for everyone
 let view = {}; // what the panel shows
 let shown = ""; // identifies the panel already drawn
 let notice = ""; // an error to show once in the panel
-let clockOffset = 0; // server clock minus ours
 let busy = false;
 
-const now = () => Date.now() + clockOffset;
-const rupees = (paise) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
-const time = (at) => new Intl.DateTimeFormat("en-IN", { timeStyle: "medium", timeZone: "Asia/Kolkata", hour12: false }).format(new Date(at));
-const day = (date) => new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date));
 const station = (position) => run.stations[position].name;
-const clock = (ms) => {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  const two = (n) => String(n).padStart(2, "0");
-  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+
+// signedIn runs after a sign-in, a recovery or a session that ended.
+session.onchange = () => {
+  if (!session.account) asked = "";
+  drawAccount();
 };
-
-class Problem extends Error {
-  constructor(code, detail) {
-    super(detail);
-    this.code = code;
-  }
-}
-
-async function call(path, { method = "GET", body, headers = {}, shared = false } = {}) {
-  if (account && !shared) headers.Authorization = `Bearer ${account.token}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  let res;
-  try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
-  } catch {
-    throw new Problem("offline", "We could not reach the server. Your booking, if any, is safe.");
-  }
-  const date = Date.parse(res.headers.get("Date"));
-  if (date) clockOffset = Math.abs(date - Date.now()) > 2000 ? date - Date.now() : 0;
-  const reply = res.status === 204 ? null : await res.json().catch(() => null);
-  if (res.ok) return reply;
-  if (res.status === 401 && account && path.startsWith("/api/")) {
-    signOut();
-    throw new Problem("unauthorized", "Your session ended. Use your recovery code below to get back in.");
-  }
-  throw new Problem(reply?.code ?? "internal", reply?.detail ?? "Something went wrong. Try again.");
-}
-
-function signIn(reply) {
-  account = reply;
-  saved.set("account", account);
-  drawAccount();
-}
-
-function signOut() {
-  account = null;
-  asked = "";
-  saved.drop("account");
-  drawAccount();
-}
 
 // Finds a string whose hash, with the challenge, starts with enough zero bits.
 async function solve({ text, bits }) {
@@ -109,10 +61,10 @@ async function act(fn) {
 }
 
 const joinQueue = () => act(async () => {
-  if (!account) signIn(await call("/auth/guest", { method: "POST", body: { display_name: "Guest" } }));
+  if (!session.account) signIn(await call("/auth/guest", { method: "POST", body: { display_name: "Guest" } }));
   const at = `/api/runs/${run.id}/queue`;
   status = await call(`/api/runs/${run.id}/status`, { shared: true });
-  const proof = await solve({ text: `${run.id}.${account.user_id}`, bits: status.proof_bits });
+  const proof = await solve({ text: `${run.id}.${session.account.user_id}`, bits: status.proof_bits });
   const { ticket } = await call(at, { method: "POST", body: { proof } });
   saved.set(`ticket:${run.id}`, ticket);
   if (!status.queue.seed) saved.set(`print:${run.id}`, status.queue.fingerprint);
@@ -203,6 +155,8 @@ const waitlistTerms = ({ from, to }) => call(`/api/runs/${run.id}/availability?f
 const endOf = (b) => ({ cancelled: "cancelled", chart_cancelled: "unconfirmed", expired: captured(b) ? "late" : "expired", released: captured(b) ? "late" : "" })[b?.status];
 const captured = (b) => ["refunding", "refund_delayed", "refunded", "review", "paid"].includes(b?.payment.state);
 
+// People with a ticket whose turn has not come.
+const waitingNow = () => (status?.queue.lanes ?? []).reduce((n, l) => n + Math.max(0, l.drawn + l.late - l.line), 0);
 const early = () => Date.parse(run.opens_at) > now();
 const journeyKey = () => `${journey.from}-${journey.to}`;
 // Nothing left to try for: no berths for this party, and no waitlist place.
@@ -225,14 +179,14 @@ async function readView() {
   if (status && Boolean(feed) === status.crowded) watchChart();
   if (status?.crowded && !early() && !document.hidden) showSnapshot(id);
 
-  const ticket = account && saved.get(`ticket:${id}`, null);
+  const ticket = session.account && saved.get(`ticket:${id}`, null);
   const own = ticket && !trouble ? await locate(ticket, status.queue) : null;
   if (own?.state === "queued") {
     const print = saved.get(`print:${id}`, "");
     if (print) own.checked = await fits(status.queue.seed, print);
   }
   const idle = own ? own.state !== "due" : !ticket;
-  if (account && idle && !trouble && asked === id && !view.booking && !view.past) {
+  if (session.account && idle && !trouble && asked === id && !view.booking && !view.past) {
     if (isOver()) return { name: "closed" };
     return own ? { name: own.state, place: own } : { name: "plan" };
   }
@@ -244,7 +198,7 @@ async function readView() {
     if (place.state === "admitted" && !place.verified && !saved.get(`code:${id}`, "")) await sendCode();
     return place;
   };
-  if (account) {
+  if (session.account) {
     drawNews();
     const { bookings } = await call("/api/bookings");
     const mine = bookings.filter((b) => b.run_id === run.id);
@@ -328,13 +282,13 @@ const screens = {
   plan: () => {
     const soon = early();
     return [
-      soon ? `Opens at ${time(run.opens_at)}` : "Booking is open",
+      soon ? `Opens at ${time(run.opens_at)}` : "Who is travelling?",
       h("p", {}, soon
         ? "Join now if you like. Everyone who joins before opening gets a random place, so there is no need to be first."
-        : `${run.class === "3A" ? "Three-tier AC" : "Sleeper"}, leaving ${day(run.origin_date)}. Join the queue and book when it is your turn.`),
+        : waitingNow() ? "Join the queue and book when it is your turn." : "Nobody is waiting. A one-time code comes next, then your berths."),
       hopeless() ? h("p", {}, FULL) : null,
       soon ? h("p", { className: "clock", id: "clock" }) : null,
-      journeyForm("Join the queue", joinQueue),
+      journeyForm(soon || waitingNow() ? "Join the queue" : "Continue", joinQueue),
     ];
   },
   closed: () => ["Booking has closed", h("p", {}, now() < Date.parse(run.chart_at) ? "The chart is about to be prepared for this train." : "The chart for this train is prepared.")],
@@ -377,7 +331,7 @@ const screens = {
   held: () => [
     { processing: "Payment sent. We are confirming it.", failed: "That payment failed", review: "We are checking your payment" }[view.booking.payment.state]
       ?? "These berths are yours for now",
-    h("p", { className: "berths" }, view.booking.berths.join("  ")),
+    berthList(),
     h("p", {}, `${station(view.booking.from)} to ${station(view.booking.to)}, ${rupees(view.booking.fare_paise)}. Held until ${time(view.booking.pay_by)}.`),
     ...payStep(),
   ],
@@ -397,12 +351,13 @@ const screens = {
   ],
   booked: () => quote ? cancelStep() : [
     view.booking.wl_number ? "Your waitlist ticket is confirmed" : "Ticket confirmed",
-    h("p", { className: "berths" }, view.booking.berths.join("  ")),
+    berthList(),
     h("p", {}, "PNR ", h("strong", { className: "pnr" }, view.booking.pnr)),
     h("p", {}, `${station(view.booking.from)} to ${station(view.booking.to)}, leaving ${day(run.origin_date)}. Paid ${rupees(view.booking.fare_paise)}.`),
     extraRefund(),
     h("p", { className: "quiet" }, "This is a fictional ticket. It is not valid for travel."),
-    now() < Date.parse(run.chart_at) ? plain("Cancel ticket", () => askToCancel(view.booking.id)) : null,
+    h("div", { className: "row" }, h("a", { href: `/trips?id=${view.booking.id}` }, "Open the ticket"),
+      now() < Date.parse(run.chart_at) ? plain("Cancel ticket", () => askToCancel(view.booking.id)) : null),
   ],
   cancelled: () => [
     "Ticket cancelled",
@@ -439,17 +394,12 @@ const startAgain = () => isOver() ? null : main("Start again", () => {
   else joinQueue();
 });
 
-const refundWords = ({ state, amount_paise, reference }) => ({
-  refunding: `${rupees(amount_paise)} is being refunded.`,
-  refunded: `${rupees(amount_paise)} was refunded.`,
-  refund_delayed: `Your refund needs our attention. ${rupees(amount_paise)} is still owed to you.`,
-  review: `We received ${rupees(amount_paise)} and a person has to check it.`,
-})[state] + ` Reference ${reference}.`;
+const berthList = () => h("div", { className: "berths" },
+  view.booking.berths.map((b) => h("p", {}, berthWords(b))), h("p", { className: "quiet" }, together(view.booking.berths)));
 
 const extraRefund = () => view.booking.payment.extra_refund ? h("p", {}, `You paid twice. ${refundWords(view.booking.payment.extra_refund)}`) : null;
 
 const isFull = () => saved.get(`full:${run.id}`) === `${journey.from}-${journey.to}`;
-const moment = (at) => new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(new Date(at));
 const parties = (n) => ({ 0: "Nobody is", 1: "1 party is" })[n] ?? `${n} parties are`;
 
 function waitlistOffer() {
@@ -508,12 +458,26 @@ function payStep() {
   ];
 }
 
+const STEPS = ["Passengers", "Your turn", "Pay", "Ticket"];
+const stepOf = (name) => ({ plan: 0, lapsed: 0, waiting: 1, queued: 1, admitted: 1, held: 2, wl_offered: 2, booked: 3, waitlisted: 3 })[name];
+
+function steps() {
+  const at = stepOf(view.name);
+  if (at === undefined) return null;
+  return h("ol", { className: "steps" }, STEPS.map((words, i) => {
+    const li = h("li", { className: i < at ? "done" : "" }, words);
+    if (i === at) li.setAttribute("aria-current", "step");
+    return li;
+  }));
+}
+
 function drawPanel() {
   const [headline, ...body] = screens[view.name]();
   const focused = panel.contains(document.activeElement);
-  panel.replaceChildren(h("h1", {}, headline), ...body.flat().filter(Boolean));
+  panel.replaceChildren(...[steps(), h("h1", {}, headline), ...body.flat()].filter(Boolean));
   if (notice) panel.querySelector("h1").after(h("p", { className: "error", role: "alert" }, notice));
   if (view.past) panel.append(h("p", { className: "quiet" }, `Your earlier booking: ${refundWords(view.past.payment)}`));
+  showFare();
   if (focused) panel.focus({ preventScroll: true });
   announce(headline);
 }
@@ -538,7 +502,7 @@ function journeyForm(label, submit, wait = "") {
   const keep = () => { saved.set("journey", journey); saved.drop(`attempt:${run.id}`); };
   const redraw = () => { keep(); shown = ""; drawPanel(); showFare(); };
   const stops = (name, title) => h("label", {}, title,
-    h("select", { name, onchange: (e) => { journey[name] = Number(e.target.value); keep(); check(); showFare(); } },
+    h("select", { name, onchange: (e) => { journey[name] = Number(e.target.value); keepRoute(); keep(); check(); showFare(); drawStrip(); drawSoon(); } },
       run.stations.map((s) => h("option", { value: s.position, selected: s.position === journey[name] }, s.name))));
   const to = stops("to", "To");
   const check = () => to.querySelector("select").setCustomValidity(journey.to > journey.from ? "" : "Choose a station further along the line.");
@@ -552,7 +516,6 @@ function journeyForm(label, submit, wait = "") {
         [["", "Choose"], ["F", "Female"], ["M", "Male"], ["X", "Other"]].map(([value, text]) => h("option", { value, selected: value === p.gender }, text)))));
   });
   check();
-  showFare();
   return h("form", { onsubmit: (e) => { e.preventDefault(); saved.drop(`full:${run.id}`); submit(); } },
     h("div", { className: "journey" }, stops("from", "From"), to),
     people,
@@ -583,6 +546,7 @@ const deadline = () => ({
 
 let lastLeft = Infinity;
 function tick() {
+  showFare();
   if (view.name === "queued" && $("ahead")) $("ahead").textContent = view.place.ahead.toLocaleString("en-IN");
   if (view.name === "queued" && $("left")) $("left").textContent = `${status.free[journeyKey()] ?? 0} berths are free for your journey.`;
   const el = $("clock");
@@ -615,6 +579,7 @@ function watchChart() {
   feed = null;
   grid = null;
   $("grid").replaceChildren();
+  plan.key = "";
   if (status?.crowded) {
     $("chart-state").textContent = "Many people are here, so the chart is a few seconds behind.";
     return;
@@ -638,10 +603,32 @@ function drawSoon() {
   due ||= setTimeout(() => {
     due = 0;
     if (!grid) return;
-    const b = view.booking;
-    const mine = new Set(["held", "booked"].includes(b?.status) ? b.berths : []);
-    drawChart($("grid"), run, grid, { outline: (berth, t) => mine.has(berth) && t.from === b.from && t.to === b.to });
+    const b = ["held", "booked"].includes(view.booking?.status) ? view.booking : null;
+    const mine = new Set(b?.berths);
+    if (seen === "chart") {
+      plan.key = "";
+      drawChart($("grid"), run, grid, { outline: (berth, t) => mine.has(berth) && t.from === b.from && t.to === b.to });
+      return;
+    }
+    const { from, to } = view.booking && LIVE.includes(view.booking.status) ? view.booking : journey;
+    if (to > from) plan.draw(run, grid, { from, to, mine });
   }, 120);
+}
+
+// The plan shows space, the chart shows time. Both draw the same grid.
+const plan = new CoachPlan($("grid"));
+let seen = saved.get("view", "plan");
+const KEYS = {
+  plan: [["free", "Free for you"], ["booked", "Taken on your stretch"], ["held", "Held"], ["yours", "Yours"]],
+  chart: [["swatch", "Free"], ["swatch booked", "Booked"], ["swatch held", "Held"], ["swatch yours", "Yours"]],
+};
+
+function drawViews() {
+  $("views").replaceChildren(...[["plan", "Coach plan"], ["chart", "By journey"]].map(([name, words]) => h("button", {
+    type: "button", ariaPressed: String(seen === name),
+    onclick: () => { seen = name; saved.set("view", name); $("grid").replaceChildren(); plan.key = ""; drawViews(); drawSoon(); $("views").querySelector("[aria-pressed=true]").focus(); },
+  }, words)));
+  $("key").replaceChildren(...KEYS[seen].map(([cls, words]) => h("li", {}, h("i", { className: seen === "plan" ? `berth sample ${cls}` : cls }, h("span", { className: "mark" })), words)));
 }
 
 // --- News ---
@@ -657,7 +644,7 @@ const NEWS = {
 async function drawNews() {
   let news = [];
   try {
-    if (account) news = (await call("/api/notifications")).notifications;
+    if (session.account) news = (await call("/api/notifications")).notifications;
   } catch {
     return;
   }
@@ -666,16 +653,35 @@ async function drawNews() {
   if ($("news").dataset.shown === id) return;
   $("news").dataset.shown = id;
   $("news").hidden = !unread.length;
-  $("news").replaceChildren(...unread.map((n) => h("p", {}, NEWS[n.kind], " ", n.run_id === run.id ? null : h("a", { href: `/?run=${n.run_id}` }, "Open it"))),
+  $("news").replaceChildren(...unread.map((n) => h("p", {}, NEWS[n.kind], " ", n.run_id === run.id ? null : h("a", { href: `/book?run=${n.run_id}` }, "Open it"))),
     plain("Hide", () => { saved.set("read", news[0].at); drawNews(); }));
 }
 
 // --- Frame ---
 
-function drawRuns() {
-  $("runs").replaceChildren(...runs.map((r) => h("button", {
-    type: "button", ariaPressed: String(r.id === run?.id), onclick: () => choose(r),
-  }, r.class === "3A" ? "3A" : "Sleeper")));
+// The strip says which train this is, and lets you change class.
+function drawStrip() {
+  const { from, to } = journey.to > journey.from ? journey : { from: 0, to: run.stations.length - 1 };
+  const [a, b] = [run.stations[from], run.stations[to]];
+  $("run").replaceChildren(
+    h("div", {}, h("p", { className: "name" }, run.train, " ", h("span", { className: "number" }, run.number)),
+      h("p", { className: "quiet" }, `${day(a.departs_at)}, ${a.name} ${shortTime(a.departs_at)} to ${b.name} ${shortTime(b.arrives_at)}`)),
+    journeyLine(run.stations, from, to),
+    h("div", { className: "switch", role: "group", ariaLabel: "Class" }, runs.map((r) => h("button", {
+      type: "button", ariaPressed: String(r.id === run.id), title: className(r.class), onclick: () => choose(r),
+    }, r.class === "3A" ? "3A" : "Sleeper"))),
+    h("a", { href: `/?from=${a.code}&to=${b.code}` }, "Change train"));
+}
+
+// Trains stop at different places, so the route is kept by station code and
+// turned into positions on the train on screen.
+const keepRoute = () => saved.set("route", { from: run.stations[journey.from].code, to: run.stations[journey.to].code });
+function useRoute() {
+  const route = saved.get("route", {});
+  const at = (code) => run.stations.findIndex((s) => s.code === code);
+  const [from, to] = [at(route.from), at(route.to)];
+  [journey.from, journey.to] = from >= 0 && to > from ? [from, to] : [0, run.stations.length - 1];
+  saved.set("journey", journey);
 }
 
 function choose(r) {
@@ -687,15 +693,18 @@ function choose(r) {
   quote = null;
   shown = "";
   lastLeft = Infinity;
-  history.replaceState(null, "", `?run=${r.id}`);
-  drawRuns();
+  history.replaceState(null, "", `/book?run=${r.id}`);
+  document.title = `${run.train}: book a berth`;
+  useRoute();
+  drawStrip();
+  drawViews();
   watchChart();
   refresh();
 }
 
 function drawAccount() {
-  if (account) {
-    $("account").replaceChildren(h("p", {}, "Your recovery code is ", h("code", {}, account.recovery_code),
+  if (session.account) {
+    $("account").replaceChildren(h("p", {}, "Your recovery code is ", h("code", {}, session.account.recovery_code),
       ". Keep it to open this booking on another device. It works once."));
     return;
   }
@@ -718,23 +727,24 @@ function drawAccount() {
 
 async function start() {
   drawAccount();
+  const asks = new URLSearchParams(location.search);
+  const wanted = asks.get("run");
+  if (!wanted) {
+    location.replace("/");
+    return;
+  }
+  if (asks.has("from") && asks.has("to")) saved.set("route", { from: asks.get("from"), to: asks.get("to") });
   try {
-    const wanted = new URLSearchParams(location.search).get("run");
-    // One tab per class: the run in the link, else the first that is open.
-    const all = (await call("/api/runs")).runs;
-    if (wanted && !all.some((r) => r.id === wanted)) {
-      const linked = await call(`/api/runs/${wanted}`).catch(() => null);
-      if (linked) all.unshift(linked);
-    }
-    const pick = (cls) => all.find((r) => r.class === cls && r.id === wanted) ?? all.findLast((r) => r.class === cls && r.status === "open") ?? all.find((r) => r.class === cls);
-    runs = ["3A", "SL"].map(pick).filter(Boolean);
-    if (!runs.length) {
-      panel.replaceChildren(h("h1", {}, "No trains right now"), h("p", {}, "Check back in a minute."));
-      return;
-    }
-    choose(runs.find((r) => r.id === wanted) ?? runs[0]);
+    const it = await call(`/api/runs/${wanted}`, { shared: true });
+    const all = (await call("/api/runs", { shared: true })).runs;
+    const other = all.find((r) => r.number === it.number && r.origin_date === it.origin_date && r.class !== it.class);
+    runs = [it, other].filter(Boolean).sort((a, b) => (a.class < b.class ? -1 : 1));
+    choose(it);
   } catch (e) {
-    panel.replaceChildren(h("h1", {}, "We are having trouble"), h("p", { className: "error" }, e.message), main("Try again", start));
+    const lost = e.code === "not_found";
+    panel.replaceChildren(h("h1", {}, lost ? "This train is not here" : "We are having trouble"),
+      lost ? h("p", {}, h("a", { href: "/" }, "Find a train")) : h("p", { className: "error" }, e.message),
+      lost ? "" : main("Try again", start));
   }
 }
 

@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/Siddhesh-source/flash-sale/migrations"
+	"github.com/Siddhesh-source/tatkal-booking-engine/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )

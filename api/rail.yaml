@@ -171,6 +171,22 @@ paths:
         '204': {description: Success}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+  /api/stations:
+    get:
+      summary: List every station that a train stops at
+      responses:
+        '200': {description: Success}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/search:
+    get:
+      summary: Find trains from one station to another, with what is left on each
+      parameters:
+        - {name: from, in: query, required: true, description: Station code, schema: {type: string}}
+        - {name: to, in: query, required: true, description: Station code, schema: {type: string}}
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Trains'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
   /api/runs:
     get:
       summary: List runs that are open or will open
@@ -361,6 +377,16 @@ paths:
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '429': {$ref: '#/components/responses/Problem'}
+  /api/bookings/{id}/ticket:
+    parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+    get:
+      summary: Your booking in full, with its train, passengers and history
+      security: [{passenger: []}]
+      responses:
+        '200': {description: Success, content: {application/json: {schema: {$ref: '#/components/schemas/Ticket'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
   /api/bookings/{id}/release:
     parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
     post:
@@ -451,6 +477,7 @@ components:
       properties:
         id: {type: string, format: uuid}
         train: {type: string}
+        number: {type: string}
         class: {type: string, enum: [3A, SL]}
         provider: {type: string, enum: [razorpay, fakepay]}
         origin_date: {type: string, format: date}
@@ -467,6 +494,62 @@ components:
               code: {type: string}
               name: {type: string}
               distance_km: {type: integer}
+              arrives_at: {type: string, format: date-time}
+              departs_at: {type: string, format: date-time}
+    Trains:
+      type: object
+      properties:
+        as_of: {type: string, format: date-time}
+        trains:
+          type: array
+          description: In order of departure
+          items:
+            type: object
+            properties:
+              number: {type: string}
+              train: {type: string}
+              origin_date: {type: string, format: date}
+              from: {type: integer, description: Your station's position on this train}
+              to: {type: integer}
+              departs_at: {type: string, format: date-time}
+              arrives_at: {type: string, format: date-time}
+              classes:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    run_id: {type: string, format: uuid}
+                    class: {type: string, enum: [3A, SL]}
+                    opens_at: {type: string, format: date-time}
+                    free_berths: {type: integer}
+                    fare_paise: {type: integer, description: For one passenger}
+                    waitlist_places: {type: integer}
+    Ticket:
+      allOf:
+        - {$ref: '#/components/schemas/Booking'}
+        - type: object
+          properties:
+            run: {$ref: '#/components/schemas/Run'}
+            passengers:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: {type: string}
+                  age: {type: integer}
+                  gender: {type: string, enum: [F, M, X]}
+                  berth: {type: string}
+                  kind: {type: string, enum: [LB, MB, UB, SL, SU]}
+            history:
+              type: array
+              description: Oldest first
+              items:
+                type: object
+                properties:
+                  at: {type: string, format: date-time}
+                  kind: {type: string, enum: [reserved, paid, payment_failed, confirmed, ended, refund_started, refunded]}
+                  amount_paise: {type: integer}
+                  reference: {type: string}
     Availability:
       type: object
       properties:

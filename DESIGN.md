@@ -11,19 +11,34 @@ promise shows: **one line, two passengers, never on the same stretch.**
 
 Everything around the chart stays quiet.
 
-## Layout
+## Pages
+
+| Page | Job |
+|---|---|
+| `/` | Pick two stations; one line per train with times, fares and what is left |
+| `/book?run=` | Passengers, your turn, pay, ticket, beside the coach |
+| `/trips`, `/trips?id=` | Your bookings, and one ticket with its history. The ticket prints |
+| `/rush` | Bots rush a train |
+
+## Booking page
 
 ```text
-┌ Demo Express  [3A] [Sleeper]            Fictional train. No real tickets. ┐
+┌ Tatkal booking   Trains  My trips  Opening rush        Fictional trains. ┐
+├ Demo Express F101   ○──●━━●━━●──○──○   [3A|Sleeper]        Change train ┤
 ├──────────────────────────────┬──────────────────────────────────────────┤
-│ JOURNEY PANEL                │ CHART            BCT ST BRC RTM KOTA MTJ NDLS
-│ One headline: where you are. │ B1-1  LB         ███████▒▒▒▒▒▒░░░░░░     │
-│ One sentence: what it means. │ B1-2  MB         ░░░░░░░░░░░░░░░░░░░     │
-│ One main action.             │ █ booked  ▒ held  □ free  ▣ yours        │
+│ Passengers  Your turn  Pay   │ BERTHS          [Coach plan|By journey]  │
+│ One headline: where you are. │ Bay 1         Bay 2         Bay 3        │
+│ One sentence: what it means. │ [ 3 ×][ 6  ]  [11  ][14  ]  [19 ×][22 ×] │
+│ One main action.             │ [ 2 ×][ 5  ]  [10 ✓][13  ]  [18 ×][21  ] │
 └──────────────────────────────┴──────────────────────────────────────────┘
 ```
 
-Below 900px the chart follows the panel. At 320px it keeps its columns and
+- **The coach plan shows space:** is this berth free on my stretch? Each berth
+  is a button of at least 44px. The thin line inside it is the whole route with
+  the taken parts filled, so a berth can be free for you and still carry someone.
+- **The chart by journey shows time.** It is one click away.
+
+Below 900px the berths follow the panel. At 320px the chart keeps its columns and
 shortens the station codes' spacing; nothing scrolls sideways.
 
 ## Tokens
@@ -49,7 +64,7 @@ shortens the station codes' spacing; nothing scrolls sideways.
 - The panel shows exactly one state from `docs/RAIL.md` §4.2, taken from the
   server. Refreshing gives the same screen.
 - State is never colour alone: booked is solid, held is striped, free is empty,
-  yours has an outline and a label. Each line also has a text description.
+  yours has a tick or an outline, and a label. Each line also has a text description.
 - The headline is announced when it changes. The countdown is announced at 5 min,
   2 min and 30 s only.
 - A disabled action says why. An error says what to do next.

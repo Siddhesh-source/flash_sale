@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Siddhesh-source/flash-sale/internal/booking"
-	"github.com/Siddhesh-source/flash-sale/internal/cashier"
-	"github.com/Siddhesh-source/flash-sale/internal/identity"
-	"github.com/Siddhesh-source/flash-sale/internal/razorpay"
-	"github.com/Siddhesh-source/flash-sale/internal/waitingroom"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/razorpay"
+	"github.com/Siddhesh-source/tatkal-booking-engine/internal/waitingroom"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -65,6 +65,7 @@ type API struct {
 	recent    recent[booking.Run]
 	statuses  recent[statusResponse]
 	snapshots recent[booking.Snapshot]
+	vacancies recent[booking.Vacancy]
 }
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
@@ -88,8 +89,19 @@ func (a *API) Router() http.Handler {
 	if err != nil {
 		panic(err) // the directory is compiled in
 	}
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "index.html") })
-	r.Get("/rush", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "rush.html") })
+	page := func(name string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) }
+	}
+	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("run") { // where links to a run used to point
+			http.Redirect(w, r, "/book?"+r.URL.RawQuery, http.StatusMovedPermanently)
+			return
+		}
+		page("trains.html")(w, r)
+	})
+	r.Get("/book", page("book.html"))
+	r.Get("/trips", page("trips.html"))
+	r.Get("/rush", page("rush.html"))
 	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	r.Get("/readyz", handle(a.readiness))
@@ -113,6 +125,8 @@ func (a *API) Router() http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(limit(newLimiter(120, 30)))
+			r.Get("/stations", handle(a.stations))
+			r.Get("/search", handle(a.search))
 			r.Get("/runs", handle(a.listRuns))
 			r.Get("/runs/{id}", handle(a.getRun))
 			r.Get("/runs/{id}/availability", handle(a.availability))
@@ -132,6 +146,7 @@ func (a *API) Router() http.Handler {
 			r.Post("/runs/{id}/waitlist", handle(a.book(true)))
 			r.Get("/bookings", handle(a.listBookings))
 			r.Get("/bookings/{id}", handle(a.getBooking))
+			r.Get("/bookings/{id}/ticket", handle(a.ticket))
 			r.Post("/bookings/{id}/release", handle(a.release))
 			r.Post("/bookings/{id}/payment", handle(a.startPayment))
 			r.Post("/bookings/{id}/payment/check", handle(a.checkPayment))

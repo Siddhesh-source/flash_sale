@@ -2,9 +2,11 @@
 
 Two providers speak the same protocol. Each run names the one it uses, and the page tells the passenger which it is. No real money can move: the server refuses to start with a live Razorpay key.
 
-## fakepay, on your machine
+**Visitors pay with Razorpay Test Mode.** `fakepay` is for tests, load runs and the bots of the opening rush, because Razorpay must not be load-tested.
 
-`cmd/fakepay` is a pretend provider. It needs no account.
+## fakepay, for tests and bots
+
+`cmd/fakepay` is a pretend provider. It needs no account. `DEMO_PROVIDER=fakepay` also puts it on visitor runs, to try faults by hand.
 
 ```bash
 export FAKEPAY_URL=http://127.0.0.1:8091 DEMO_PROVIDER=fakepay

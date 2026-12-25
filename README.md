@@ -1,12 +1,12 @@
 # Tatkal booking engine
 
-[![CI](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml/badge.svg)](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml)
+[![CI](https://github.com/Siddhesh-source/tatkal-booking-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Siddhesh-source/tatkal-booking-engine/actions/workflows/ci.yml)
 
 A Go and PostgreSQL booking engine for a fictional Tatkal train: 72 berths, and a crowd that arrives in the same minute.
 
 **Its promise:** no berth is sold twice on the same stretch of track, and every captured payment ends as a ticket, a waitlist place or a refund.
 
-**[Watch a recorded rush](https://siddhesh-source.github.io/flash_sale/)**, no installation needed.
+**[Watch a recorded rush](https://siddhesh-source.github.io/tatkal-booking-engine/)**, no installation needed.
 
 ![Bots fill a train within seconds of opening. Berths sold twice and payments lost both stay at zero.](docs/img/rush.gif)
 
@@ -21,7 +21,7 @@ A Go and PostgreSQL booking engine for a fictional Tatkal train: 72 berths, and 
 
 The conditions are in [A crowd of a million](#a-crowd-of-a-million).
 
-> **Status:** you can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. It runs locally; a public deployment comes next, then 100 trains ([plan](docs/PRODUCT.md)).
+> **Status:** you can search four fictional trains, book from a live coach plan, pay in Razorpay Test Mode, wait on the waitlist, cancel, and watch bots rush a train. It runs locally; a public deployment comes next, then 100 trains ([plan](docs/PRODUCT.md)).
 
 ## The problem
 
@@ -87,16 +87,22 @@ You need Go (see `go.mod`) and Docker.
 make infra-up            # Postgres and Redis
 export DATABASE_URL='postgres://user:pass@localhost:5432/flashsale?sslmode=disable'
 export SESSION_SECRET=$(openssl rand -hex 32)
-export FAKEPAY_URL=http://127.0.0.1:8091 DEMO_PROVIDER=fakepay
-export FAKEPAY_KEY_SECRET=$(openssl rand -hex 16) FAKEPAY_WEBHOOK_SECRET=$(openssl rand -hex 16)
-make run-fakepay &       # a pretend payment provider
+export RAZORPAY_KEY_ID=rzp_test_... RAZORPAY_KEY_SECRET=...   # from your Razorpay dashboard, in Test Mode
 make run                 # page and API on http://localhost:8080
-make rush                # 1,000 simulated clients; fails if a berth is sold twice
+```
+
+Find a train, enter the simulated code, hold a berth and pay in Razorpay Test Mode. No real money moves, and the server refuses live keys. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) has the setup.
+
+Thousands of bots cannot pay through Razorpay, so they pay `fakepay`, a pretend provider that speaks the same protocol. Tests, load runs and the opening rush use it. Visitors do not.
+
+```bash
+export FAKEPAY_URL=http://127.0.0.1:8091
+export FAKEPAY_KEY_SECRET=$(openssl rand -hex 16) FAKEPAY_WEBHOOK_SECRET=$(openssl rand -hex 16)
+make run-fakepay &
+make run
 ```
 
 Open <http://localhost:8080/rush> to watch 600 bots rush a train of their own every few minutes. Press "Try to sell a berth twice" to see Postgres refuse. With `OPERATOR_PASSWORD` set, you can also lose payment messages, fail payments and stop holds from expiring.
-
-To book yourself, open the main page, join the queue, enter the simulated code, hold a berth and pay. No real money moves. [`docs/PAYMENTS.md`](docs/PAYMENTS.md) shows how to make payments go wrong and how to use Razorpay Test Mode.
 
 The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.0.1:9091`, not on the public port.
 
