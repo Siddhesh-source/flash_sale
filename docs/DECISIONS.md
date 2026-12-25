@@ -678,3 +678,55 @@ Date: 2026-12-25 · Phase: 19 · Status: decided by the owner
 Context: `fakepay` was the first thing in the README, and old runs that use it could still be offered.
 Choice: Razorpay Test Mode wherever a person pays. `fakepay` only for tests, CI, load runs and the bots of the opening rush, because Razorpay must not be load-tested.
 Consequences: search lists only runs of the configured provider. Trying the site needs a free Razorpay test key.
+
+## D-104: Limits across trains lock the account, then the address
+Date: 2026-12-25 · Phase: 20 · Status: accepted
+Context: a booking locks its run. Two bookings on two trains hold two locks and cannot see each other, so both could pass the same limit.
+Options: (A) count without a lock; (B) lock the account row and an advisory key for the address, after the run; (C) counters in Redis.
+Choice: B, always in the order run, account, address. An account may have 4 live bookings; an address 6 on one train and 24 in all.
+Why: A is wrong under load. C would make Redis decide who gets a berth. One fixed order cannot deadlock.
+Consequences: people behind one address wait for each other for the length of a hold. A test asks 50 trains at once.
+
+## D-105: Runs come from a timetable in the repository
+Date: 2026-12-25 · Phase: 20 · Status: accepted
+Choice: 100 trains in one text file, parsed and checked at startup. Each server adds the runs of the next dates under one advisory lock, and the schema allows one run for a train, date and class. Berths come half an hour before a run opens. One featured run opens every 15 minutes, chosen by arithmetic from the date.
+Why: no admin screen, no scheduler to run once, and every server works out the same answer. Late berths keep the tables small.
+Consequences: the stops of a train cannot change once it has runs. Old runs are kept, about 7 MB a date.
+
+## D-106: One budget of admissions for all trains
+Date: 2026-12-25 · Phase: 20 · Status: accepted
+Context: each run had its own rate, so 100 open trains would admit 100 times as many people.
+Options: (A) divide by the number of open runs; (B) share by who looked last; (C) a shared clock that moves by the budget divided by the runs with people waiting.
+Choice: C, in the queue script. B was built first and let runs get more than the budget when they were looked at in turn.
+Consequences: runs share keys, so the queue needs one Redis primary, not a cluster. The rewrite also fixed a line that could save up turns over a long quiet spell.
+
+## D-107: Search and status answer for one journey
+Date: 2026-12-25 · Phase: 20 · Status: accepted
+Choice: `/status` needs `from` and `to`, and the list of all runs is gone. Summaries are kept in memory for each run and rebuilt only when its revision has changed.
+Why: a list of every pair of stations grows with the square of the stops, and a crowd reads it every few seconds.
+Consequences: a cache holds one answer for each journey instead of one for each run.
+
+## D-108: Choose berths by an exact search
+Date: 2026-12-25 · Phase: 21 · Status: accepted
+Context: D-097 set the order of the rules. A greedy choice can miss the best set.
+Options: (A) greedy; (B) try every combination; (C) dynamic programming over coaches, bays and who has a berth so far.
+Choice: C. It equals B on 3,000 small trains and takes 257 µs at P99 for four coaches.
+Consequences: two targets are missed in the hardest demand, and with journeys that cluster at the ends the old rule kept 2 to 3 points more groups together. Both are published. Keeping whole bays free for groups gained 0.1 to 0.2 points and was dropped.
+
+## D-109: Reasons are codes, and only true ones
+Date: 2026-12-25 · Phase: 21 · Status: accepted
+Choice: each passenger gets one code, saved with the booking and worded by the page. "Not free" and "free, but away from your party" are different codes. A test holds every reason against the berths.
+Why: a reason that is sometimes wrong is worse than none.
+Consequences: we never ask why someone needs a lower berth, because the answer may be medical.
+
+## D-110: Picking berths needs an empty queue
+Date: 2026-12-25 · Phase: 21 · Status: accepted
+Choice: a passenger may pick berths while nobody waits. If one is gone, nothing is held and the nearest free set is offered. The same lock and constraint apply. While people wait, the server refuses with `picking_closed`.
+Why: in a crowd a picked berth is usually gone, and the turn is spent on finding out.
+
+## D-111: Refresh statistics when berths are added
+Date: 2026-12-25 · Phase: 20 · Status: accepted
+Context: on a new database each hold read the whole table of berths, because connections had planned while it was empty.
+Options: (A) wait for autovacuum; (B) `ANALYZE` in the transaction that adds berths; (C) force custom plans.
+Choice: B. Holds over 100 trains went from 278 to 650 a second to 1,411 to 1,628.
+Why: A leaves the first minutes slow. C plans every query again, under the lock.

@@ -95,45 +95,71 @@ With cold connections, two runs at 100/s had a hold P99 of about 840 ms.
 
 **After accounts and client limits were added** (same day, same laptop, 1 run at 100/s): 108 held, hold P50 3.1 ms and P99 5.0 ms, refusal P99 2.5 ms, 0 failed, 0 double-sold. This still measures the engine alone, not the HTTP API.
 
-### Choosing berths: best fit against first fit
+### Choosing berths
 
-Measured on 2026-12-24 on the same laptop. No database: this compares only the choice.
+Measured on 2026-12-25 on the same laptop. No database: this compares only the choice.
 
 ```bash
 make bench
 ```
 
-3,000 simulated trains for each row, 72 berths and 6 legs, random journeys, parties of 1 to 4. Both ways get the same requests.
+2,000 simulated trains for each row, 6 legs, parties of 1 to 4. Each passenger needs a lower berth with a chance of 15%. All three ways get the same requests. "Now" is `chooseBerths`. "Tightest gap" is what it replaced, and "first fit" takes the first free berth. Both are kept in the tests for this comparison.
 
-| Demand | Choice | Seat-legs sold | Long journeys served | Groups in one bay |
-|---|---|---:|---:|---:|
-| 150 parties | best fit | 89.93% | 38.86% | 83.85% |
-| 150 parties | first fit | 89.79% | 38.67% | 65.53% |
-| 1,000 parties | best fit | 99.96% | 5.85% | 83.85% |
-| 1,000 parties | first fit | 99.96% | 5.82% | 64.74% |
-| 1,000 parties, 1 in 5 gives its berths back | best fit | 99.76% | 7.10% | 78.59% |
-| 1,000 parties, 1 in 5 gives its berths back | first fit | 99.76% | 6.96% | 58.53% |
+**Groups in one bay, and lower berths for the people who need them:**
 
-A long journey is 4 legs or more. **Best fit does not sell noticeably more.** Its real gain is that groups sit together more often.
+| Demand | Groups: now | Tightest gap | First fit | Lower: now | Tightest gap | First fit |
+|---|---:|---:|---:|---:|---:|---:|
+| 75 parties, 1 coach | 92.99% | 85.01% | 67.16% | 99.35% | 38.10% | 37.67% |
+| 150 parties, 1 coach | 89.22% | 83.91% | 65.37% | 98.52% | 37.86% | 37.70% |
+| 150, end to end | 90.08% | 92.38% | 70.12% | 97.28% | 37.69% | 37.45% |
+| 300 parties, 2 coaches | 89.89% | 87.70% | 63.10% | 99.32% | 37.77% | 37.61% |
+| 300, 2 coaches, end to end | 90.13% | 93.11% | 67.45% | 98.23% | 37.77% | 37.53% |
+| 1,000 parties, 1 coach | **86.64%** | 83.92% | 64.69% | 98.16% | 37.77% | 37.58% |
+| 1,000, 1 in 5 gives its berths back | **84.89%** | 78.64% | 58.59% | **96.40%** | 37.83% | 37.55% |
 
-### Berth choice, a design probe
+**What it costs.** Seat-legs sold, and journeys of 4 legs or more that were served:
 
-Measured on 2026-12-25 on the same laptop, with a throwaway prototype that is not in the repository. It guides a plan (`docs/PRODUCT.md` §6) and describes **nothing that is built**.
+| Demand | Sold: now | Tightest gap | First fit | Long: now | Tightest gap | First fit |
+|---|---:|---:|---:|---:|---:|---:|
+| 75 parties, 1 coach | 78.52% | 78.95% | 78.80% | 74.99% | 75.96% | 75.79% |
+| 150 parties, 1 coach | 89.71% | 89.87% | 89.75% | 38.30% | 38.85% | 38.69% |
+| 150, end to end | 86.89% | 87.05% | 86.91% | 22.35% | 22.49% | 22.47% |
+| 300 parties, 2 coaches | 90.65% | 90.68% | 90.65% | 38.93% | 39.25% | 39.17% |
+| 300, 2 coaches, end to end | 87.68% | 87.77% | 87.71% | 22.36% | 22.49% | 22.47% |
+| 1,000 parties, 1 coach | 99.95% | 99.95% | 99.95% | 5.75% | 5.84% | 5.81% |
+| 1,000, 1 in 5 gives its berths back | 99.72% | 99.72% | 99.73% | 6.89% | 7.08% | 6.94% |
 
-2,000 simulated trains for each row, 6 legs, random journeys, parties of 1 to 4. Each passenger needs a lower berth with a chance of 15%. "Today" is `chooseBerths`. The prototype puts a party in one bay first, then gives lower berths to those who need them.
+"End to end" means that journeys cluster at the ends of the route, as real ones do. The other rows use random journeys.
 
-| Demand | Choice | Seat-legs sold | Long journeys served | Groups in one bay | Lower berth when needed |
-|---|---|---:|---:|---:|---:|
-| 75 parties, 1 coach | today | 78.95% | 75.96% | 85.01% | 78.93% |
-| 75 parties, 1 coach | prototype | 78.44% | 74.82% | 92.63% | 99.30% |
-| 150 parties, 1 coach | today | 89.87% | 38.85% | 83.91% | 78.07% |
-| 150 parties, 1 coach | prototype | 89.68% | 38.18% | 88.81% | 98.33% |
-| 1,000 parties, 1 coach | today | 99.95% | 5.84% | 83.92% | 77.33% |
-| 1,000 parties, 1 coach | prototype | 99.95% | 5.74% | 86.32% | 97.85% |
-| 300 parties, 2 coaches | today | 90.68% | 39.25% | 87.70% | 78.55% |
-| 300 parties, 2 coaches | prototype | 90.63% | 38.87% | 89.44% | 99.23% |
+| Target | Result |
+|---|---|
+| At least 88% of groups in one bay | **Met** up to 300 parties. **Missed** with 1,000 parties for one coach: 86.64%, and 84.89% when some give their berths back |
+| At least 97% of needed lower berths | **Met**, except 96.40% when some give their berths back |
+| At most 0.5 points fewer seat-legs sold | **Met.** The most is 0.43 points |
+| At most 1 ms at P99 for four coaches | **Met:** 257 µs |
 
-The last column counts lower berths in the party, whoever gets them. Today's code does not match them to people, so its real figure is lower. The clock was too coarse to compare speed.
+- **It is not better everywhere.** With journeys that cluster at the ends, the old way kept 2 to 3 points more groups together, because a tight gap also keeps bays whole. The new way gives those points to people who need a lower berth.
+- **Nobody sells more by choosing well.** The three ways differ by less than half a point of seat-legs.
+- Tried and dropped: keeping whole bays free for groups. It gained 0.1 to 0.2 points of groups in one bay.
+
+### Holds over many trains, local
+
+Measured on 2026-12-25 on the same laptop, engine and database only. 32 workers each hold berths and give them back. Three repeats. Each step also saves a new user and a release, so a hold alone is cheaper than this suggests.
+
+```bash
+go test -run '^$' -bench BenchmarkHolds -benchtime 8s -count 3 ./internal/booking
+```
+
+| | Holds a second | P99 |
+|---|---:|---:|
+| Everyone wants one train | 166 to 175 | 264 to 637 ms |
+| Spread over 100 trains | 1,411 to 1,628 | 20 to 31 ms |
+
+One train is the limit, because its bookings take turns. The queue admits 100 people a second for all trains together, which is below what the busiest single train can take.
+
+**A slow start, found here.** The first runs managed only 278 to 650 holds a second over 100 trains. Connections had planned their queries while the table of berths was empty, so every hold read all of it: 146,000 full reads. Adding berths now also refreshes the statistics, and connections plan again.
+
+**Disk:** a date has 200 runs and 28,800 berths and takes about 7 MB before anyone books. Runs are kept, so that is about 210 MB a month.
 
 ### Rated load, hosted
 

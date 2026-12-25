@@ -73,6 +73,8 @@ sequenceDiagram
 
 ## 4. Trains, routes and dates
 
+> **Built** (phase 20). [`RAIL.md` §6.6](RAIL.md#66-many-trains) describes it.
+
 - **100 fictional trains** over about 60 real cities on about 12 corridors, both directions. Names and numbers are invented. No IRCTC or Indian Railways names, data or logo.
 - **One file in the repository** lists corridors, stops, distances and times. A test checks it: 100 trains, times that only go forward, no city twice on a train, 62 legs at most, and at least three trains between each pair of the ten biggest cities that share a corridor.
 - **Dates:** each train runs daily, with the next three days on sale, in 3A and Sleeper, two coaches each. That is 200 runs and 28,800 berths for each date.
@@ -127,6 +129,8 @@ Berths left are advice, not a promise, and the page says when it last looked. On
 
 ## 6. Choosing berths
 
+> **Built** (phase 21). The rules are in [`RAIL.md` §6.5](RAIL.md#65-choosing-berths) and the measurements, misses included, in [`BENCHMARKS.md`](BENCHMARKS.md#choosing-berths). The text below is the plan as it was approved.
+
 This is the heart of a booking engine, and today it is the plainest part. `chooseBerths` looks for the tightest gap, then for company in the same bay. Three things are missing:
 
 - **It never looks at age.** A passenger of 70 can get an upper berth while a lower one is free.
@@ -146,7 +150,7 @@ This is the heart of a booking engine, and today it is the plainest part. `choos
 
 ### A first trial
 
-A throwaway prototype of rules 1, 2, 3, 5 and 6, on 2,000 simulated trains with 150 parties each, where 15% of passengers need a lower berth ([details](BENCHMARKS.md#berth-choice-a-design-probe)):
+A throwaway prototype of rules 1, 2, 3, 5 and 6, on 2,000 simulated trains with 150 parties each, where 15% of passengers need a lower berth. The final code was measured again:
 
 | | Today | Prototype |
 |---|---:|---:|

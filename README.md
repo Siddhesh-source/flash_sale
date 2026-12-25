@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Siddhesh-source/tatkal-booking-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Siddhesh-source/tatkal-booking-engine/actions/workflows/ci.yml)
 
-A Go and PostgreSQL booking engine for a fictional Tatkal train: 72 berths, and a crowd that arrives in the same minute.
+A Go and PostgreSQL booking engine for 100 fictional Tatkal trains, and a crowd that arrives in the same minute.
 
 **Its promise:** no berth is sold twice on the same stretch of track, and every captured payment ends as a ticket, a waitlist place or a refund.
 
@@ -17,11 +17,11 @@ A Go and PostgreSQL booking engine for a fictional Tatkal train: 72 berths, and 
 | **0** berths sold twice, **0** captured payments lost | 1,000,000 simulated visitors, one laptop |
 | **47 ms** to hold a berth, P99 | in the same run |
 | **About 20 requests a second** caused by waiting | the same with 10,000 and with 1,000,000 visitors |
-| **53 safety checks**, each removed once | a test failed every time |
+| **63 safety checks**, each removed once | a test failed every time |
 
 The conditions are in [A crowd of a million](#a-crowd-of-a-million).
 
-> **Status:** you can search four fictional trains, book from a live coach plan, pay in Razorpay Test Mode, wait on the waitlist, cancel, and watch bots rush a train. It runs locally; a public deployment comes next, then 100 trains ([plan](docs/PRODUCT.md)).
+> **Status:** you can search 100 fictional trains by date, state wishes or pick berths on a live coach plan, pay in Razorpay Test Mode, wait on the waitlist, cancel, and watch bots rush a train. It runs locally; a public deployment comes next ([plan](docs/PRODUCT.md)).
 
 ## The problem
 
@@ -42,6 +42,7 @@ Meera                  ███████████████████
 
 - **Postgres decides who gets a berth.** Every change to a train locks one row first, so changes happen one at a time. An exclusion constraint refuses overlapping berths, and a check at commit refuses a ticket without a berth, even if the Go code is wrong.
 - **One function settles money.** Webhooks, polling, the browser's reply and a comparison with the provider all end there. It decides once per payment, so the order of the news does not matter.
+- **Berths are chosen for people.** A party sits together if any bay can hold it, and lower berths go to those who need them. Each passenger is told why they got their berth. The choice is exact and [measured](docs/BENCHMARKS.md#choosing-berths), including where it does worse.
 - **Freed berths go to the waitlist first.** The transaction that frees a berth also gives it to the next party that fits. Nobody can get in between.
 - **Nobody is cancelled on terms they did not see.** Cancelling sends back the quoted refund. If anything has changed, nothing is cancelled.
 - **Every change is live and in order.** Each transaction on a train writes one numbered event. The browser applies each number once, and asks for what it missed.
@@ -116,7 +117,7 @@ The API is described in [`api/rail.yaml`](api/rail.yaml). Metrics are on `127.0.
 | `OPERATOR_PASSWORD` | Operator sign-in; off when unset |
 | `API_ADDR` [`:8080`], `METRICS_ADDR` [`127.0.0.1:9091`] | Where to listen |
 | `DATABASE_CONNS` [`20`] | Warm database connections |
-| `ADMISSION_RATE` [`100`] | People admitted from the queue each second |
+| `ADMISSION_RATE` [`100`] | People admitted from the queue each second, for all trains together |
 | `FRONT_PLACES_PER_ADDRESS` [`4`] | Queue tickets of one address that go in front; more wait behind |
 | `TURN_PAUSE_SECONDS` [`10`] | Start of a turn in which nobody can book, so that bots win nothing by being fast |
 | `TRUSTED_PROXIES` | Networks of your own proxies or CDN, such as `10.0.0.0/8`. Only they may name the client in `X-Forwarded-For` |
