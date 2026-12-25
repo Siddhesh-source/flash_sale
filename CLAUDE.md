@@ -3,7 +3,7 @@
 A Go booking engine for a fictional Tatkal train. Its promise: **no berth is sold twice on the same stretch of track, and no captured payment is lost**, and we can prove it. It grew out of a flash-sale engine, which has been removed.
 
 ## Before any task
-Read `docs/RAIL.md` (scope, and the source of truth for phases 11 to 17), `docs/OVERHAUL.md` (background: the removed flash-sale engine), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
+Read `docs/RAIL.md` (the engine, and the source of truth for phases 11 to 17), `docs/PRODUCT.md` (the source of truth for phases 18 to 29, and their order), `docs/OVERHAUL.md` (background: the removed flash-sale engine), `docs/PROGRESS.md` (where we are) and `docs/DECISIONS.md` (what's settled). Build prompts are in `prompt.md`; do one phase at a time.
 
 ## Rules
 - **Correctness first,** then proof, then speed, then features.

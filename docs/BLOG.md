@@ -4,17 +4,19 @@ Five posts, written from real work on this project. `docs/CONTENT.md` holds the 
 
 ## The five posts
 
-Each post makes **one claim** and backs it with evidence from this repo. Read in order, they tell the whole backend story; each also stands alone.
+Each post makes **one claim** and backs it with evidence from this repo. Each stands alone.
 
-| # | Title (working) | The one claim | Reader takes away | Domain it answers | Needs phases | Status |
-|---|---|---|---|---|---|---|
-| 1 | **Seven ways my flash sale oversold** | "Atomic" pieces don't make an atomic system; the bugs live between the steps. | A checklist of race conditions to look for in any reserve/confirm/release flow | Edge cases and failures; programming fundamentals | 1, 3, 4 | Outline + audit facts ready |
-| 2 | **One state machine, enforced twice** | Use Redis as a fast gate and Postgres as the hard invariant, so neither has to be perfect. | How to split speed from correctness, and how to order writes and compensate | Architecture decisions and trade-offs; API design | 2, 3, 5 | Design ready; code pending |
-| 3 | **The safety net that oversold** | Background jobs (expiry, reconciliation, events) are where correctness quietly breaks. | Lossless expiry with a sorted set, compare-and-set reconciliation, the transactional outbox | Reliability and graceful failure | 4 | Design ready; code pending |
-| 4 | **Proving it never oversells** | Tests that check *histories* (linearizability) under injected faults beat tests that check outcomes. | How to use Porcupine and Toxiproxy on a real service, and how to prove the tests can fail | Edge cases, failures; production readiness | 6 | Pending |
-| 5 | **50,000 users, 1,000 items: what Redis actually buys** | Measure the trade-off: three designs, one stampede, plus what happens past capacity. | Honest benchmarking, load shedding, measuring before optimizing | Scale; trade-offs; design to deployment | 7, 8, 9 | Pending |
+| # | Title (working) | The one claim | Reader takes away | Evidence we have | Status |
+|---|---|---|---|---|---|
+| 1 | **One berth, two passengers** | Let the database refuse the impossible, and the code can be simple. | Exclusion constraints, checks at commit, one lock per run | `docs/RAIL.md` §6, lock probes, the refused double sale | Ready to draft |
+| 2 | **A million people in a queue that stores nothing** | Waiting can cost the same for ten thousand people and for a million. | Signed tickets, a draw anyone can check, one public status | Three crowd runs in `docs/BENCHMARKS.md` | Ready to draft |
+| 3 | **Your payment arrived. Your berth did not wait.** | Money needs one place where it is decided, whatever order the news comes in. | Idempotent settlement, saved webhooks, comparing with the provider | All event orders, fault tests | Ready to draft |
+| 4 | **Can your tests fail?** | A test that has never failed proves nothing. | Remove each guard and expect red | `cmd/guards`, and the weak test it found | Ready to draft |
+| 5 | **A fair draw is not a fair sale** | Fairness in the queue is lost in the last ten milliseconds. | Bot limits, and where they stop working | Bot shares before and after the pause | Ready to draft |
 
-**Publishing order:** 1 → 2 → 3 → 4 → 5. Post 1 can be published as soon as phases 3 and 4 have fixed the bugs, because its facts come from the audit, which is already done.
+**Publishing order:** 1 and 2 with the landing page, then 3, 4 and 5.
+
+**The first plan** had five posts about the flash-sale engine, which has been removed. Their drafts stay in `docs/CONTENT.md`. "Seven ways my flash sale oversold" is still true as a story about an audit, and can become a sixth post.
 
 ## Conventions
 
@@ -39,7 +41,7 @@ These are drawn from established technical-writing guidance: Google's developer 
 - **Define every term on first use** (linearizable, idempotent, hash tag). Assume a smart reader who wasn't in the room.
 - **Show the smallest code that makes the point,** usually 5–20 lines, with a comment on the key line. Link to the full file at a commit hash.
 - **Numbers come with their conditions:** hardware, versions and a link to `docs/BENCHMARKS.md`. No number without a source.
-- **Honesty is the hook:** say what was wrong, including your own mistakes. Post 1 *is* a bug report on our own code.
+- **Honesty is the hook:** say what was wrong, including your own mistakes. Post 4 is built on a weak test of our own.
 - **Length:** 1,200–2,000 words, or about 8–10 minutes of reading. Split rather than pad.
 
 ### Diagrams

@@ -81,8 +81,8 @@ An hour on a real account answers this. Do it before writing the rest.
 
 | # | Work | Done when |
 |---|---|---|
-| 6 | Delete old rushes; about 25 an hour are kept for good now | The disk stays the same size over a week |
-| 7 | Erase passenger details and raw webhooks 30 days after the run | A test proves it, and the payment comparison still passes |
+| 6 | Run a rush only while someone watches. Old rushes are kept | With no visitors, the disk does not grow over a week |
+| 7 | Erase names, addresses and contact fields, also in raw webhooks, 30 days after the journey. Bookings stay | A test proves it, and the payment comparison still passes |
 | 8 | Save fakepay's ledger. It is lost on restart, and live rushes need it | A restart in the middle of a rush loses no payment |
 | 9 | Backups to S3 with point-in-time recovery, and a rehearsed restore | Restored from before a capture and before a refund; time and data loss written down |
 | 10 | Alarms: double sale, unplaced payment, overdue money, site down, disk, memory | Each one is triggered once on purpose |

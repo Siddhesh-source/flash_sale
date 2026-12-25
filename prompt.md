@@ -1,6 +1,8 @@
 # Build prompts
 
-Ten prompts, one per phase of `docs/OVERHAUL.md` §9. Run them **in order**, one per session. Paste the **ground rules** and then the phase prompt. A phase is done only when its "Done when" list is fully true.
+**Current work: "Product phases (18 to 29)" at the end.** Phases 1 to 17 are done and stay as a record.
+
+One prompt per phase. Run them **in order**, one per session. Paste the **ground rules** and then the phase prompt. A phase is done only when its "Done when" list is fully true.
 
 ---
 
@@ -582,6 +584,8 @@ Done when
 
 # Rail phases (11 to 17)
 
+Phase 17 became the crowd of a million (`docs/RAIL.md` §21). The release moved to phase 18.
+
 These replace the UI productization track and product phases above. The scope is `docs/RAIL.md`; section numbers below refer to it. Run one phase per session. Paste the ground rules first, with these changes:
 
 - Read `docs/RAIL.md` too.
@@ -706,19 +710,394 @@ Done when
 - docs/BENCHMARKS.md separates old and new engines, and each §15 target is marked met or not.
 ```
 
-## Phase 17: Production readiness and release
+---
+
+# Product phases (18 to 29)
+
+The scope is `docs/PRODUCT.md`; section numbers below refer to it unless another file is named. Paste the ground rules first, with the changes listed under "Rail phases". **The order of work is not the order of the numbers:**
+
+| Step | Phases, in order | You can stop here with |
+|---|---|---|
+| A. Front door | done outside the phases | A repository that shows its best work |
+| B. Live | 18 | One train, on a public link |
+| C. Full stack | 19, 20, 21, 24 | 100 trains, coach plan, React pages, guest accounts |
+| D. Depth | 22, 23, 26, 29 | Limiter, sign-in, load across trains, operations |
+| E. Finish | 25, 27, 28 | PDF, landing page, extras |
+
+Extra rules for these phases:
+
+- **Each phase starts with its riskiest question** and answers it before the rest is built.
+- **New rules get a guard** in `cmd/guards`: take the rule away and a named test must fail.
+- **Migrations only add** until nothing reads the old columns. The version before must still run on the new schema.
+- **Nothing is deleted** except names, email addresses and contact fields, 30 days after the journey.
+- Fictional trains only. No IRCTC or Indian Railways names, data or logo. Razorpay in Test Mode only, and never under load.
+
+## Phase 18: Live
 
 ```text
-Goal: a deployed system someone else could operate.
+Goal: today's product on a public link, run the way a service should be.
+Needs from the owner: the AWS account and the date it was opened; a new Razorpay test key and
+webhook secret, entered by the owner into Parameter Store.
+Read: docs/AWS.md. Reuse the Dockerfile on the local branch feat/free-deployment.
+
+First question: can CloudFront reach a server in a public subnet that accepts nothing else?
+(docs/AWS.md §4.) Answer it on the account before writing the rest.
 
 Do
-1. Finish §14 and §15: headers, erasure, alerts, runbooks, separate migrations (R12).
-2. Build the image and deploy to the host the owner chose.
-3. Rehearse a rolling deploy, a secret rotation and the §15 restore.
-4. Run /cso and fix what it confirms.
-5. Rewrite the README and write a three-minute demo script.
+1. Budget alerts at $10, $20 and $60, before any other resource.
+2. Dockerfile for ARM, non-root, built in CI. CI starts the image and asks /healthz.
+3. Terraform for network, server, CloudFront, S3 and permissions, with remote state.
+4. Deploy from GitHub Actions with short-lived credentials. No stored AWS keys.
+5. Migrations as a locked step before the new version starts (docs/RAIL.md §15, R12).
+6. CloudFront: keep /api/runs/*/status and /snapshot for one second; never cache anything
+   with a session. Set TRUSTED_PROXIES and check that a made-up address header changes nothing.
+7. Run a rush only while someone watches, so that the disk grows with visitors, not with time.
+8. Save fakepay's ledger. Until 7 and 8 are done, /rush plays the recording and RUSH_BOTS is 0.
+9. Erase passenger names and contact fields, also inside saved webhooks, 30 days after the
+   journey. Keep bookings, amounts, IDs and hashes.
+10. Backups to S3 with point-in-time recovery. Rehearse a restore from before a capture and
+    from before a refund.
+11. Alarms: double sale, unplaced payment, overdue money, site down, disk, memory.
+12. Runbooks: Redis loss, webhooks off, failed refund, item in review, restore, new secrets.
+13. Security headers, then /cso. Fix what it confirms.
 
 Done when
-- The public link completes a sandbox payment and issues a ticket.
-- Every README claim links to a test or a benchmark.
+- A visitor on the public link books, pays with a test card and sees a ticket.
+- `destroy` then `apply` brings the site back, and one command returns to the version before.
+- A failed migration leaves the old version running.
+- The restore is timed, and the time and the data lost are written down.
+- Each alarm was triggered once on purpose.
+- A test proves the erasure, and the comparison with the provider still passes after it.
+```
+
+## Phase 19: Design
+
+```text
+Goal: the owner sees and approves the product before it is built.
+Needs from the owner: a look at three pages on a phone and a laptop.
+
+First question: does the coach plan (§9) read at a glance at 320 px?
+
+Do
+1. Update DESIGN.md: the line as the one idea, type, colours for light and dark, spacing,
+   three motions, and the words we use. It now allows fonts we serve and motion.
+2. Choose one display and one text family with open licences. Together at most 100 kB.
+   Check Devanagari cover for names.
+3. Make clickable pages with made-up data: trains on a route, coach plan with berths filling
+   and the reason shown, ticket. Plain HTML; it may be thrown away.
+4. Draw every state of each page: loading, empty, full, waitlist, queue, paused, error, expired.
+5. Check contrast in both themes, and use without a mouse.
+6. Ask three people, without help: "Is berth 12 free for you? Who sits next to you?"
+
+Done when
+- The owner approved the three pages. Changes asked for are listed and done.
+- Every state has a picture, at 320, 768 and 1440 px.
+- No state depends on colour alone.
+```
+
+## Phase 20: 100 trains
+
+```text
+Goal: the engine sells 100 trains at once, and nobody can escape a limit by changing trains.
+
+First question: how do limits hold across trains? Bookings lock their run, so two bookings on
+two trains do not see each other. Lock the account and then the address after the run, always
+in that order, and count in a statement after the locks. Ending a booking needs no such lock,
+because it only lowers the count. Write the failing test first: one account, 50 trains, at once.
+
+Do
+1. Schema: shared cities; trains with a number; stops with arrival, departure and day offset;
+   runs per train, date and class. Keep existing runs working.
+2. The seed file (§4): 100 invented trains, about 60 cities, about 12 corridors, both ways.
+   Loading it twice changes nothing.
+3. A daily job creates the runs of a new date, with berths only when it goes on sale. Two
+   servers running it together make one set.
+4. Opening times (§4): open now, featured every 15 minutes, 10:00 and 11:00 IST.
+5. Caps per account and per address across runs. Decide the numbers from the seed, record why.
+6. One admission budget for the system, shared by runs with people waiting (§7). Decide the
+   budget by measuring, not by guessing.
+7. One saved summary per run. Rebuild it only when the revision moved, at most once a second.
+8. GET /api/search: from, to, date. Trains that stop at both in the right order, with times,
+   fare, berths left and the time of the summary. Public and cacheable. Bad input gets a clear
+   answer.
+9. The public status takes a journey and answers for that journey only.
+10. Look at every job that walks over runs (expiry, charting, comparison with the provider)
+    with 600 runs open. One slow run must not hold up the others.
+11. Measure how much disk one date takes, and write down how long the server lasts.
+12. The rush screen and the double-sell button keep working on a train of their own.
+
+Done when
+- The seed test passes: 100 trains, times only go forward, no city twice, 62 legs at most,
+  three trains or more between each pair of the ten biggest cities on a shared corridor.
+- The random booking test runs on many trains together; no overlap, no deadlock.
+- One account or address with many requests at once on 50 trains never passes its cap.
+- Search answers match a plain, slow query for random routes.
+- With nobody there, the database does no work for summaries.
+```
+
+## Phase 21: Berth choice
+
+```text
+Goal: berths a person would have chosen, and a true reason for each (§6).
+
+First question: does the gain hold with uneven demand? Extend BenchmarkBerthChoice with trips
+that cluster at the ends of the route, and with ages. Measure before changing the engine.
+
+Do
+1. Rewrite chooseBerths in the order of §6. Keep it one function without a database.
+2. Give each berth to a person, not only to the party. Today they are matched by order.
+3. Ask for wishes: lower, upper, side, none, and "I need a lower berth". Never ask why.
+4. Return reasons as codes. Save them with the booking and show them before payment.
+5. Say before payment when a party is split, and how.
+6. Tapped berths when no queue is open. The server checks the queue, not the page. If one is
+   gone, hold nothing and offer the nearest set.
+7. The waitlist uses the same function and also saves reasons.
+8. Try keeping whole bays for groups. Keep it only if the numbers are better.
+
+Done when
+- For random coaches, the answer is as good on rules 1 to 3 as a search of every combination.
+- The same coach and request always give the same berths.
+- A test checks every reason against the berths given.
+- 200 people tap one berth: one holds it, and 199 get another offer or a clear refusal.
+- At least 88% of groups in one bay, 97% of needed lower berths, at most 0.5 points fewer
+  seat-legs sold, at most 1 ms P99 for four coaches. Misses are published.
+- The numbers replace the design probe in docs/BENCHMARKS.md.
+```
+
+## Phase 22: Distributed rate limiter
+
+```text
+Goal: limits that hold for all servers together (§7).
+
+First question: what does one check cost with a real Redis, and can it share a round trip?
+
+Do
+1. internal/ratelimit: GCRA in one Lua script, with the clock of Redis and keys that expire.
+2. Several limits in one call. If one refuses, none is counted. Keys share a hash slot, or the
+   doc says why a cluster is not supported.
+3. One table of limits in code: route, who is counted, rate, burst, and what happens without
+   Redis.
+4. Without Redis: the limit in each server, as today, and stricter for sign-in. A short timeout
+   and a pause after failures, so a dead Redis does not slow every request.
+5. RateLimit and Retry-After headers. Look up the current text of the standard first.
+6. The page counts down and tries again by itself, spread out so that all do not return at once.
+7. Metrics: allowed, refused, fallback in use, time per check. No addresses in labels.
+
+Done when
+- The five proofs in §7 pass, the first with three real server processes.
+- An address behind one IPv6 /64 counts once, as today.
+- Every limit in the table has a guard.
+- The added time per request is in docs/BENCHMARKS.md.
+```
+
+## Phase 23: Accounts
+
+```text
+Goal: real sign-in, without a wall for people who only want to look (§3).
+Needs from the owner: a Google OAuth client and an email sender (SES or another). Both
+secrets go to Parameter Store and .env, never to Git or chat.
+
+First question: how does a guest become an account without losing or stealing bookings?
+Write down each case before coding: new account; account that exists; two guests; a booking
+that is held at that moment.
+
+Do
+1. Sessions in an HttpOnly, Secure, SameSite=Lax cookie. Check Origin on every change. New
+   session ID at sign-in. Move people from the old browser storage, then delete it there.
+2. A sessions table: list devices, sign one out, sign all out.
+3. Google with go-oidc: state, nonce, PKCE. We compare the nonce, because the library does not.
+   Only redirect to our own pages afterwards.
+4. Email code: six digits, ten minutes, five tries, saved as a hash, one use. The answer is
+   the same whether or not the address has an account.
+5. Accounts join by provider ID, never by an address that was not checked.
+6. Guests wait in the back lane while a queue is open.
+7. The code at the start of a turn goes by email to signed-in people. If email is slow or down,
+   say so and offer another way before the turn runs out.
+8. A second factor for operators.
+9. Download my data, and delete my account. Bookings stay without a name.
+10. A local pretend identity provider for tests, as fakepay is for money.
+11. Update api/rail.yaml, docs/RAIL.md §14 and the privacy text on the page.
+
+Done when
+- Tests refuse: wrong state, nonce, audience, expired token, reused code, foreign Origin,
+  redirect to another site, and joining by an unchecked address.
+- A session that was signed out cannot book.
+- Joining and waiting still make no database call.
+- Google down: email and guest still work. Email down: Google and guest still work.
+- A security review of sign-in has no serious finding open.
+```
+
+## Phase 24: Product pages
+
+```text
+Goal: the workflow in §5, in React and TypeScript, as approved in phase 19.
+
+First question: do the event rules survive the move? Port "apply each revision once, ask for
+what was missed" first, and run the existing lost, repeated and cut event test against it.
+
+Do
+1. web/: Vite, React, TypeScript in strict mode. Look up current versions first. Few
+   dependencies, each with a reason in DECISIONS.
+2. `go build` works without Node, with a small stand-in page. CI and the image build the real one.
+3. Types generated from api/rail.yaml. CI fails when they are old, and when the server's answers
+   do not match the description.
+4. Pages: search, trains, train, booking, ticket, trips. Each state has its own address.
+5. Search: cities by name or code, swap, dates, recent routes. Sort and filter. When a train is
+   full: waitlist, other dates, next train.
+6. The coach plan, with the chart one tap away.
+7. Queue, code, hold with the time left, payment, late payment, refund, each with its own words.
+8. The money timeline on the ticket. Saved passengers for signed-in people, if phase 23 is done.
+9. Browser tests with Playwright. Failures too: reload in every state, pay and close the tab,
+   offline in the queue, hold runs out while paying, two tabs.
+10. Pictures of every state at 320, 768 and 1440 px, compared in CI. axe on each.
+11. The content security policy stays strict: our origin and Razorpay only.
+12. Remove the old pages when the new ones pass. The recorded rush must still work without a server.
+
+Done when
+- Every state passes a browser test with a reload, at 320 px and by keyboard.
+- Budgets hold in CI: at most 150 kB of compressed script before booking, main content in
+  2.5 s on a mid-range phone profile, no serious axe finding.
+- Five people book without help. What stopped them is written down and fixed.
+```
+
+## Phase 25: PDF, verify page and email
+
+```text
+Goal: a ticket worth keeping, that nobody can fake and nobody can take for a real one (§8).
+Needs from the owner: approval of the printed ticket. Email needs the sender of phase 23.
+
+First question: which library joins Devanagari letters correctly? Try fpdf and gopdf with real
+names before drawing anything. If neither can, decide with the owner, and never print wrong names.
+
+Do
+1. Draw the ticket as approved: A4, embedded fonts, real text, readable in black and white.
+2. The QR holds a link with the PNR, a key number and a signature. Its key is not the session key.
+   Old tickets still pass after a new key.
+3. /verify shows valid, cancelled or unknown, train and berth, and no names. Limited per address.
+4. GET /api/bookings/{id}/ticket.pdf for the owner only, made on request, with a time limit.
+   At most a few at once, so that PDFs cannot starve bookings.
+5. Cancelled and waitlisted versions. "Not valid for travel" on every page.
+6. Calendar file, with the right time zone.
+7. Email after payment, from the event in the same transaction. Sent at least once; a repeat
+   must not confuse. Failure never touches the booking.
+
+Done when
+- The same booking gives the same bytes, and a picture test guards the layout.
+- Long names, four passengers, split bays and Hindi names fit.
+- A changed code fails; a cancelled ticket says so; another user gets "not found".
+- Two programs other than ours read the QR code and the text.
+- PDF P99 is at most 1 s under load, and hold P99 does not move.
+```
+
+## Phase 26: Load across all trains
+
+```text
+Goal: evidence that every train works under load (§10).
+
+First question: is the laptop still able to tell the server's limits from the load tool's?
+Watch both. If the tool is the limit, say so and use fewer visitors or a second machine.
+
+Do
+1. Teach cmd/load to search, choose, book, pay and fetch the PDF, over 100 trains, with even
+   and uneven demand.
+2. Test visitors sign in through code that is only in a load-test build. The public image
+   does not contain it, and CI checks that.
+3. Run the six tests in §10: 10,000 first, then 100,000, then 1,000,000. Stop at a failure.
+4. Count double sales, unplaced payments and tickets for each train, with the separate query.
+5. Compare a quiet train alone and beside a rush.
+6. Kill a server and restart Redis in the middle, with fakepay faults on.
+7. Repeat the runs that carry a headline number three times.
+8. The report: one small chart per train, all 100 on one page.
+9. The same on layout C in docs/AWS.md for a day, if the credit allows. Destroy it that day.
+
+Done when
+- Every target in §10 is marked met or not. A miss gets a cause.
+- 100 of 100 trains sold a ticket.
+- docs/BENCHMARKS.md has the commands, the machine, the raw results and the limits.
+- Laptop and AWS numbers are apart.
+```
+
+## Phase 27: Landing page and README
+
+```text
+Goal: a stranger understands the project in 30 seconds and wants to see more (§9).
+
+First question: does the drag puzzle work on a phone and with a keyboard? If not, tap instead.
+
+Do
+1. The seven parts of §9, in that order, with real demos and real numbers.
+2. Plain HTML that reads without JavaScript. The puzzle and the replay load afterwards.
+3. Each number links to its test and stands beside what was simulated.
+4. A picture for shared links, a title and a description.
+5. README again: new pictures, the clip of the full path, a diagram of the running system.
+6. A demo script of three minutes, and a recording of it.
+7. A page for the interview: the five questions of §16 with links into the code. The owner
+   writes the answers in their own words.
+8. The first two blog posts (docs/BLOG.md).
+
+Done when
+- Four of five new people say what it does after 30 seconds.
+- Main content in 2.5 s on a mid-range phone profile, and no jumps while loading.
+- Every claim links to a test or a benchmark.
+```
+
+## Phase 28: Extras
+
+```text
+Goal: the features of §11 that make the engine more original. One at a time, each finished
+before the next. Stop whenever the time is better spent on applications.
+
+28a. Other choices when full
+- Next train, next day, nearby city, from the saved summaries. No new load on bookings.
+- Done when the suggestions match a slow query and are never full at the time of the summary.
+
+28b. Swap for a better berth
+- When a lower berth or a place in the bay comes free, offer it for a short time. Swap in one
+  transaction under the run lock. The waitlist goes first.
+- Done when, with offers, cancellations and charting at random, nobody is ever without a berth.
+
+28c. Change berth on the way
+- First question: write the new rule as a constraint at commit: the berths of a passenger cover
+  the whole journey, without gap or overlap. If the database cannot refuse a bad ticket alone,
+  do not build it.
+- Offer it only when no single berth fits. At most one change, at a station with a long enough
+  stop, and the whole party changes together. Say it before payment, on the ticket and the PDF.
+- Done when direct SQL cannot save a gap or an overlap, the replay and the audit know the new
+  rule, and the gain in seats sold is measured against today.
+
+28d. Status page
+- Real health and past incidents, served from outside the server it reports on.
+- Done when it is right while the site is down.
+
+28e. Hindi, if time allows
+- Page, ticket and email. A person who reads Hindi checks it. Done when no text is cut at 320 px.
+```
+
+## Phase 29: Operate it
+
+```text
+Goal: find a problem quickly, and prove that the service survives a bad day (§16, step D).
+
+First question: can one trace cross the webhook? The request ends before the payment arrives, so
+save the trace context with the booking and link to it.
+
+Do
+1. OpenTelemetry traces from request to hold, order, webhook, settlement and ticket. Look up the
+   current Go library first. No names or addresses in traces. Sample, but keep every error.
+2. Two targets with alarms on how fast the allowance is used: bookings answered in time, and
+   payments settled in time. Numbers from docs/RAIL.md §15.
+3. One dashboard that answers: are people booking, is money settling, is the queue moving?
+4. The operator console: all trains, queues, money to review, faults to switch on. Every action
+   is recorded with who and when.
+5. Follow a payment: one page with every step from order to ticket, for operators.
+6. Deploy and migrate during a rush, with two servers. Finish requests, move live viewers over.
+7. A failure day on a test copy, never on the public site: kill a server, fill the disk, stop
+   Redis, cut the provider, restore the database. Write down what broke, and fix it.
+
+Done when
+- From a PNR to the failing step takes under two minutes, tried by someone else.
+- No booking fails because of a deployment during a rush.
+- Each failure has a short report: what users saw, how we noticed, how long, what changed.
+- Each alarm links to a runbook that was followed once.
+- The added time of tracing is measured.
 ```

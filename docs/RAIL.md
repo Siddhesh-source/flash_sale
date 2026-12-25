@@ -42,6 +42,8 @@ A berth is harder to sell than a flash-sale item, because it is not one unit: on
 
 ## 2. Scope
 
+**Changed on 2026-12-25:** the owner approved [`PRODUCT.md`](PRODUCT.md), which brings in train search, about 100 fictional trains, real sign-in, email and a PDF ticket. The table describes what is built today. Everything else in the right-hand column stays out.
+
 | In | Out |
 |---|---|
 | One fictional train, several dates, two classes (3A and SL) | Train search and connections |
@@ -518,7 +520,7 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 
 In CI, a missing service **fails** the suite instead of skipping it. Tests also check that work happened, so an engine that refuses everything cannot pass.
 
-`make guards` takes away 46 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
+`make guards` takes away 53 guards one at a time, in Go, SQL, Lua and JavaScript, in a copy of the code. For each, a named test must fail with the expected message. CI runs it. One guard is not on the list: the idempotency key on refunds. fakepay refuses to return more than was paid, so no test can show the key working alone.
 
 **Benchmarks.** Old numbers describe the old engine and stay in a separate section. The old comparison between Postgres and Redis was also not like for like: the Postgres version only updated a counter, while the Redis version created full reservations.
 
@@ -560,6 +562,7 @@ Every phase ends with green tests, updated docs and something to show in under t
 | 16 | Full proof suite and benchmarks | Evidence for every claim |
 | 17 | **Done.** A crowd of a million: draw, public status, bot limits (§21) | One million simulated visitors, with the same proofs |
 | 18 | Security review, operations, deployment, README | A public link |
+| 19 to 29 | The product: see [`PRODUCT.md`](PRODUCT.md) §12 and §16 | |
 
 The new engine was built beside the old one, which was removed in phase 14.
 

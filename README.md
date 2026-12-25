@@ -1,12 +1,27 @@
-# flash-sale
+# Tatkal booking engine
 
 [![CI](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml/badge.svg)](https://github.com/Siddhesh-source/flash_sale/actions/workflows/ci.yml)
 
-A Go booking engine for a fictional Tatkal train, where many people want few berths at the same moment.
+A Go and PostgreSQL booking engine for a fictional Tatkal train: 72 berths, and a crowd that arrives in the same minute.
 
 **Its promise:** no berth is sold twice on the same stretch of track, and every captured payment ends as a ticket, a waitlist place or a refund.
 
-> **Status: in progress.** You can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. A public deployment is still to come ([progress](docs/PROGRESS.md)).
+**[Watch a recorded rush](https://siddhesh-source.github.io/flash_sale/)**, no installation needed.
+
+![Bots fill a train within seconds of opening. Berths sold twice and payments lost both stay at zero.](docs/img/rush.gif)
+
+*600 bots rush one train on a local server, shown at about twice the real speed. Each row is a berth; a gap in the bar is where one passenger leaves and the next one boards.*
+
+| | |
+|---|---|
+| **0** berths sold twice, **0** captured payments lost | 1,000,000 simulated visitors, one laptop |
+| **47 ms** to hold a berth, P99 | in the same run |
+| **About 20 requests a second** caused by waiting | the same with 10,000 and with 1,000,000 visitors |
+| **53 safety checks**, each removed once | a test failed every time |
+
+The conditions are in [A crowd of a million](#a-crowd-of-a-million).
+
+> **Status:** you can book, pay in a sandbox, wait on the waitlist, cancel, and watch bots rush a train. It runs locally; a public deployment comes next, then 100 trains ([plan](docs/PRODUCT.md)).
 
 ## The problem
 
@@ -18,6 +33,10 @@ Asha       ██████████████████████
 Ravi                             ████████████████████████    allowed
 Meera                  ██████████████████████                refused
 ```
+
+**Try to break it.** The rush screen has a button that skips our own checks and writes the double sale straight to the database:
+
+![After pressing "Try to sell a berth twice", the page shows the refusal from Postgres, which names the constraint.](docs/img/refused.png)
 
 ## How it works
 
@@ -125,11 +144,12 @@ migrations           schema, applied on startup
 
 ## Documentation
 
+- [`docs/PRODUCT.md`](docs/PRODUCT.md): what comes next, and why
 - [`docs/RAIL.md`](docs/RAIL.md): scope and design
 - [`docs/PAYMENTS.md`](docs/PAYMENTS.md): payment setup and the sandbox checklist
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md): measurements, with old and new engines kept apart
 - [`docs/PROGRESS.md`](docs/PROGRESS.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md): where it stands and why
-- [`docs/OVERHAUL.md`](docs/OVERHAUL.md): the flash-sale engine this grew out of, now removed
+- [`docs/OVERHAUL.md`](docs/OVERHAUL.md): the flash-sale engine this grew out of, now removed. The repository keeps its name
 
 ## License
 
