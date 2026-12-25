@@ -419,6 +419,35 @@ func (a *API) getBooking(w http.ResponseWriter, r *http.Request) error {
 	return a.writeBooking(w, r, b)
 }
 
+type ticketResponse struct {
+	bookingResponse
+	Run        booking.Run    `json:"run"`
+	Passengers []booking.Seat `json:"passengers"`
+	History    []booking.Step `json:"history"`
+}
+
+func (a *API) ticket(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	t, err := a.bookings.Ticket(r.Context(), id, userID(r))
+	if err != nil {
+		return err
+	}
+	run, err := a.recent.get(r.Context(), t.Booking.RunID, a.bookings.GetRun)
+	if err != nil {
+		return err
+	}
+	money, err := a.bookings.MoneyFor(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	out, m := present(t.Booking), money[id]
+	out.Payment = &m
+	return writeJSON(w, http.StatusOK, ticketResponse{bookingResponse: out, Run: run, Passengers: t.Seats, History: t.History})
+}
+
 func (a *API) release(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {

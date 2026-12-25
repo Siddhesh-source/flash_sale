@@ -65,6 +65,7 @@ type API struct {
 	recent    recent[booking.Run]
 	statuses  recent[statusResponse]
 	snapshots recent[booking.Snapshot]
+	vacancies recent[booking.Vacancy]
 }
 
 func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room, ready func(context.Context) error,
@@ -113,6 +114,8 @@ func (a *API) Router() http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(limit(newLimiter(120, 30)))
+			r.Get("/stations", handle(a.stations))
+			r.Get("/search", handle(a.search))
 			r.Get("/runs", handle(a.listRuns))
 			r.Get("/runs/{id}", handle(a.getRun))
 			r.Get("/runs/{id}/availability", handle(a.availability))
@@ -132,6 +135,7 @@ func (a *API) Router() http.Handler {
 			r.Post("/runs/{id}/waitlist", handle(a.book(true)))
 			r.Get("/bookings", handle(a.listBookings))
 			r.Get("/bookings/{id}", handle(a.getBooking))
+			r.Get("/bookings/{id}/ticket", handle(a.ticket))
 			r.Post("/bookings/{id}/release", handle(a.release))
 			r.Post("/bookings/{id}/payment", handle(a.startPayment))
 			r.Post("/bookings/{id}/payment/check", handle(a.checkPayment))
