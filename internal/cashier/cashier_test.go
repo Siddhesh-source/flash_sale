@@ -294,6 +294,9 @@ func TestSavedWebhookSurvivesACrash(t *testing.T) {
 	_, err = New(s.store).applyEvents(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, booking.Booked, s.status(b))
+	var kept int
+	require.NoError(t, db.QueryRow(t.Context(), `SELECT sum(length(body)) FROM payment_events WHERE processed_at IS NOT NULL`).Scan(&kept))
+	assert.Zero(t, kept, "an applied webhook keeps nothing about the payer")
 }
 
 func TestWebhooksNeedASignature(t *testing.T) {
