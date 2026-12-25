@@ -150,7 +150,8 @@ func TestBotsNeedAddresses(t *testing.T) {
 		}
 		share := 100 * float64(bots) / float64(won)
 		t.Logf("%-40s bots won %.2f%%, people on shared addresses %.2f%%", name, share, 100*float64(shared)/float64(won))
-		assert.InDelta(t, winners*draws, won, winners*draws*0.05, name)
+		// The number of winners is random too, with a deviation of about 55. This is five of them.
+		assert.InDelta(t, winners*draws, won, 275, name)
 		assert.LessOrEqual(t, share, tc.most, name)
 	}
 }
