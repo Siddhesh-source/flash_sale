@@ -49,11 +49,16 @@ type Rules struct {
 	ReviewLimit time.Duration // a review or refund open longer is overdue
 	RefundLimit time.Duration
 
-	// Limits per client address on one run, so free guest accounts cannot
-	// lock up a train. People behind one shared address share them.
-	MaxLivePerClient    int
-	MaxExpiredPerClient int
-	ExpiredWindow       time.Duration
+	// Limits on bookings that are live on trains without a chart yet. An account
+	// has one for all trains. An address, which many people may share, has one
+	// for each train and one for all trains, so free guest accounts lock up
+	// neither. Holds it let expire count for a while too.
+	MaxLivePerAccount    int
+	MaxLivePerClient     int // on one train
+	MaxExpiredPerClient  int
+	MaxLiveEverywhere    int // of one address, on all trains
+	MaxExpiredEverywhere int
+	ExpiredWindow        time.Duration
 }
 
 // DefaultRules returns the demo rules. Per-kilometre fares are fictional.
@@ -73,9 +78,12 @@ func DefaultRules() Rules {
 		ReviewLimit: 24 * time.Hour,
 		RefundLimit: 7 * 24 * time.Hour,
 
-		MaxLivePerClient:    6,
-		MaxExpiredPerClient: 6,
-		ExpiredWindow:       30 * time.Minute,
+		MaxLivePerAccount:    4, // there and back, with one change
+		MaxLivePerClient:     6,
+		MaxExpiredPerClient:  6,
+		MaxLiveEverywhere:    24, // six accounts' worth: a big household, or a small office
+		MaxExpiredEverywhere: 12,
+		ExpiredWindow:        30 * time.Minute,
 
 		Tariffs: map[Class]Tariff{
 			ThreeAC: {PerKm: 120, TatkalPercent: 30, TatkalMin: 300_00, TatkalMax: 400_00},

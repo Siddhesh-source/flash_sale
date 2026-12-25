@@ -48,8 +48,16 @@ h2 { font: 600 1.25rem/1.2 var(--sign); }
 .clock { font: 600 2.25rem/1.1 var(--mono); }
 .clock.late { color: var(--signal); }
 .berths { margin-top: .5rem; }
-.berths p { font: 600 1.25rem/1.4 var(--mono); }
-.berths p.quiet { font: 1rem/1.5 var(--text); }
+.berths ul { margin-bottom: .375rem; padding: 0; list-style: none; }
+.berths li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; padding: .25rem 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+.berths li b { font: 600 1.125rem/1.5 var(--mono); }
+.berths small, .ticket td small { color: var(--ink-soft); font: .875rem/1.4 var(--text); }
+.berths li small { flex-basis: 100%; }
+.ticket td small { display: block; }
+.split { padding-left: .75rem; border-left: 3px solid var(--ink); }
+#panel .picks { margin-top: .75rem; }
+#grid > .switch { margin-bottom: .625rem; }
+.picks b { font: 600 .9375rem var(--mono); }
 .error { padding-left: .75rem; border-left: 3px solid var(--signal); color: var(--signal); }
 
 #news { padding: .75rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--rule); background: var(--band); }
@@ -61,6 +69,9 @@ h2 { font: 600 1.25rem/1.2 var(--sign); }
 form { display: grid; gap: .875rem; margin-top: 1rem; }
 fieldset { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem 6.5rem; gap: .5rem; margin: 0; padding: 0; border: 0; }
 legend { margin-bottom: .25rem; padding: 0; font-weight: 600; }
+fieldset .wish { grid-column: 1; }
+.needs { display: flex; grid-column: 2 / -1; align-items: center; align-self: end; gap: .5rem; min-height: 2.75rem; cursor: pointer; }
+.needs input { flex: none; width: 1.5rem; min-height: 1.5rem; margin: 0; accent-color: var(--go); }
 .journey { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
 label { display: grid; gap: .25rem; font-size: .875rem; }
 input, select { width: 100%; min-height: 2.75rem; padding: 0 .625rem; border: 1px solid var(--ink-soft); border-radius: 0; background: #fff; color: var(--ink); font: 1rem var(--text); }
@@ -147,6 +158,10 @@ header a { color: var(--go); }
 .route .stretch { top: .25rem; height: 6px; background: var(--go); }
 .route span { position: absolute; top: 0; padding-top: 1rem; transform: translateX(-50%); color: var(--ink-soft); font: .75rem/1.25rem var(--mono); }
 .route span::before { content: ""; position: absolute; top: .125rem; left: 50%; width: .625rem; height: .625rem; margin-left: -.3125rem; border: 2px solid var(--rule); border-radius: 50%; background: var(--paper); }
+@media (max-width: 700px) {
+  .route.many span:not(.named) { font-size: 0; }
+  .route.many span:not(.named)::before { top: .125rem; }
+}
 .route span.on { color: var(--ink); }
 .route span.on::before { border-color: var(--go); }
 
@@ -182,6 +197,8 @@ header a { color: var(--go); }
 .berth.yours { z-index: 0; border-color: var(--go); outline: 0; background: var(--go); color: #fff; }
 .berth.yours .kind { color: #fff; }
 .berth.yours .mark::before { content: "✓"; }
+.berth.chosen { outline: 3px solid var(--go); outline-offset: -3px; }
+.berth.chosen .mark::before { content: "✓"; color: var(--go); }
 .mini { position: absolute; inset: auto .4375rem .3125rem; height: 4px; background: var(--rule); }
 .mini .part { border: 0; background: var(--ink); }
 .mini .part.held { background: var(--ink-soft); }
@@ -191,6 +208,10 @@ header a { color: var(--go); }
 .find, .mine { display: block; max-width: 84rem; }
 #search { display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem minmax(0, 1fr); align-items: end; gap: .5rem .75rem; margin: 0 0 1.25rem; }
 #search h1, #search .main { grid-column: 1 / -1; margin: 0; }
+#dates { grid-column: 1 / -1; flex-wrap: wrap; }
+.next { margin-bottom: 1rem; }
+.next a { color: var(--go); }
+.next .pnr { font-size: 1rem; }
 #swap { min-height: 2.75rem; padding: 0; border: 1px solid var(--ink-soft); background: none; color: var(--go); font: 1.125rem var(--text); cursor: pointer; }
 #swap:hover { background: var(--band); }
 #found { font-weight: 600; }
@@ -239,6 +260,7 @@ a.main:hover { background: var(--ink); }
 .ticket .route span::before { background: #fff; }
 .ticket table { width: 100%; border-collapse: collapse; }
 .ticket th, .ticket td { padding: .375rem .5rem .375rem 0; border-bottom: 1px solid var(--rule); text-align: left; overflow-wrap: anywhere; }
+.ticket th:first-child, .ticket td:first-child { min-width: 4.5rem; overflow-wrap: break-word; }
 .ticket th { color: var(--ink-soft); font-size: .875rem; font-weight: 400; }
 .ticket td.pnr { font-size: 1rem; }
 .history ol { margin: .5rem 0 1rem; padding: 0; list-style: none; }

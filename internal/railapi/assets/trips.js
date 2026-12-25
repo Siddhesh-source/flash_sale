@@ -2,7 +2,7 @@
 
 import { $, h } from "./dom.js";
 import { call, className, day, lasts, moment, now, refundWords, rupees, session, shortTime, signIn } from "./api.js";
-import { berthWords, together } from "./coach.js";
+import { berthWords, together, whyWords } from "./coach.js";
 import { journeyLine } from "./line.js";
 
 const page = $("page");
@@ -86,7 +86,8 @@ async function ticket(id) {
       journeyLine(run.stations, t.from, t.to),
       h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Age", "Berth"].map((x) => h("th", { scope: "col" }, x)))),
         h("tbody", {}, t.passengers.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, `${p.age}, ${GENDER[p.gender]}`),
-          h("td", { className: "pnr" }, p.berth ? berthWords(p.berth) : live ? "Waiting" : "None"))))),
+          h("td", { className: "pnr" }, p.berth ? berthWords(p.berth) : live ? "Waiting" : "None",
+            p.berth && whyWords(p) ? h("small", {}, whyWords(p)) : null))))),
       t.berths.length > 1 ? h("p", { className: "quiet" }, together(t.berths)) : null,
       h("p", {}, `Fare ${rupees(t.fare_paise)}`),
       h("p", { className: "quiet" }, "This is a fictional ticket. It is not valid for travel.")),

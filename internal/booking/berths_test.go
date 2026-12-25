@@ -34,14 +34,14 @@ func TestChooseBerths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, numbers(chooseBerths(tt.berths, tt.from, tt.to, legs, tt.n)))
+			assert.Equal(t, tt.want, numbers(chooseBerths(tt.berths, tt.from, tt.to, legs, make([]person, tt.n))))
 		})
 	}
 }
 
 func TestEveryLegHasRoomSpotsFragmentation(t *testing.T) {
 	berths := []berth{{number: 1, taken: 0b01}, {number: 2, taken: 0b10}}
-	assert.Nil(t, chooseBerths(berths, 0, 2, 2, 1))
+	assert.Nil(t, chooseBerths(berths, 0, 2, 2, make([]person, 1)))
 	assert.True(t, everyLegHasRoom(berths, 0, 2, 1))
 	assert.False(t, everyLegHasRoom(berths, 0, 2, 2))
 }

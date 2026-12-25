@@ -27,6 +27,18 @@ export function together(berths) {
   return `${apart ? "Split over" : berths.length > 1 ? "Together in" : "In"} ${places.join(", ")}.`;
 }
 
+const WHY = {
+  lower_by_age: () => "Lower berth, because of age",
+  lower_as_needed: () => "Lower berth, as needed",
+  lower_not_free: () => "Needs a lower berth, but no other was free",
+  lower_apart: () => "Needs a lower berth. One was free, but only away from the rest of you",
+  as_wished: (p) => `${p.wish === "side" ? "Side" : p.wish === "upper" ? "Upper" : "Lower"} berth, as wished`,
+  wish_not_free: (p) => `No other ${p.wish} berth was free`,
+  wish_apart: (p) => `Wished for ${p.wish}. One was free, but only away from the rest of you`,
+};
+// whyWords says why a passenger got their berth, or nothing.
+export const whyWords = (p) => WHY[p.reason]?.(p) ?? "";
+
 // stateOf looks only at the part of the berth that the journey needs.
 export function stateOf(taken, from, to) {
   const inTheWay = taken.filter((t) => t.from < to && t.to > from);
@@ -34,11 +46,13 @@ export function stateOf(taken, from, to) {
   return inTheWay.some((t) => t.status === "booked") ? "booked" : "held";
 }
 
-const SAYS = { free: "free on your stretch", booked: "taken on your stretch", held: "held by someone on your stretch", yours: "yours" };
+const SAYS = { free: "free on your stretch", booked: "taken on your stretch", held: "held by someone on your stretch", yours: "yours", chosen: "free, and picked by you" };
 
 export class CoachPlan {
-  constructor(into) {
+  // onpick is told when someone presses a berth that is free for them.
+  constructor(into, onpick = () => {}) {
     this.into = into;
+    this.onpick = onpick;
     this.coach = "";
     this.picked = "";
     this.key = "";
@@ -46,8 +60,8 @@ export class CoachPlan {
 
   // draw changes the buttons in place, so a live change does not take the
   // keyboard away from someone who is reading a berth.
-  draw(run, grid, { from, to, mine }) {
-    Object.assign(this, { run, grid, from, to, mine });
+  draw(run, grid, { from, to, mine, chosen = new Set() }) {
+    Object.assign(this, { run, grid, from, to, mine, chosen });
     const coaches = [...new Set(grid.list().map((b) => split(b.berth).coach))];
     if (!coaches.includes(this.coach)) this.coach = coaches[0];
     const key = `${run.id} ${this.coach}`;
@@ -58,8 +72,8 @@ export class CoachPlan {
     let free = 0;
     for (const [name, button] of this.buttons) {
       const { taken } = grid.berths.get(name);
-      const state = mine.has(name) ? "yours" : stateOf(taken, from, to);
-      if (state === "free") free++;
+      const state = this.stateAt(name);
+      if (state === "free" || state === "chosen") free++;
       button.className = `berth ${state}`;
       button.ariaLabel = `Berth ${split(name).number}, ${KINDS[kindOf(name)].toLowerCase()}, ${SAYS[state]}`;
       button.ariaPressed = String(name === this.picked);
@@ -67,6 +81,18 @@ export class CoachPlan {
     }
     this.count.textContent = `${free} of ${this.buttons.size} free in coach ${this.coach}, ${run.stations[from].name} to ${run.stations[to].name}`;
     this.describe();
+  }
+
+  stateAt(name) {
+    if (this.mine.has(name)) return "yours";
+    const state = stateOf(this.grid.berths.get(name).taken, this.from, this.to);
+    return state === "free" && this.chosen.has(name) ? "chosen" : state;
+  }
+
+  press(name) {
+    this.picked = this.picked === name ? "" : name;
+    if (["free", "chosen"].includes(this.stateAt(name))) this.onpick(name);
+    this.draw(this.run, this.grid, this);
   }
 
   build(coaches) {
@@ -86,7 +112,7 @@ export class CoachPlan {
         h("div", { className: "bunks" }, AS_SEEN.map((nth) => {
           const name = berths.find((b) => (split(b).number - 1) % 8 === nth - 1);
           if (!name) return h("span");
-          const button = h("button", { type: "button", onclick: () => { this.picked = this.picked === name ? "" : name; this.draw(this.run, this.grid, this); } },
+          const button = h("button", { type: "button", onclick: () => this.press(name) },
             h("b", {}, String(split(name).number)), h("span", { className: "kind" }, kindOf(name)), h("span", { className: "mark" }), h("span", { className: "mini" }));
           this.buttons.set(name, button);
           return button;
@@ -111,7 +137,7 @@ export class CoachPlan {
     const name = (position) => this.run.stations[position].name;
     let words = "Pick a berth to see where it is taken.";
     if (berth) {
-      const state = this.mine.has(this.picked) ? "yours" : stateOf(berth.taken, this.from, this.to);
+      const state = this.stateAt(this.picked);
       const parts = berth.taken.map((t) => `${t.status === "booked" ? "Taken" : "Held"} ${name(t.from)} to ${name(t.to)}.`);
       words = `${berthWords(this.picked)}: ${SAYS[state]}. ${parts.join(" ") || "Nobody has any part of it."}`;
     }

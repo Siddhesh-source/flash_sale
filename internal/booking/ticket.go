@@ -14,6 +14,8 @@ type Seat struct {
 	Passenger
 	Berth string `json:"berth,omitempty"` // empty while waiting and once the booking has ended
 	Kind  string `json:"kind,omitempty"`
+
+	Reason string `json:"reason,omitempty"` // why this berth, as a code
 }
 
 // Step is one thing that happened to a booking or its money.
@@ -39,12 +41,12 @@ func (s *Store) Ticket(ctx context.Context, id, userID uuid.UUID) (Ticket, error
 	}
 	t := Ticket{Booking: b}
 	reads := &pgx.Batch{}
-	reads.Queue(`SELECT p.name, p.age, p.gender, coalesce(b.coach || '-' || b.number, ''), coalesce(b.kind, '')
+	reads.Queue(`SELECT p.name, p.age, p.gender, p.needs_lower, p.wish, p.reason, coalesce(b.coach || '-' || b.number, ''), coalesce(b.kind, '')
 		FROM passengers p LEFT JOIN allocations a ON a.passenger_id = p.id AND a.active LEFT JOIN berths b ON b.id = a.berth_id
 		WHERE p.booking_id = $1 ORDER BY b.coach, b.number, p.id`, id).Query(func(rows pgx.Rows) (err error) {
 		t.Seats, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Seat, error) {
 			var p Seat
-			err := row.Scan(&p.Name, &p.Age, &p.Gender, &p.Berth, &p.Kind)
+			err := row.Scan(&p.Name, &p.Age, &p.Gender, &p.NeedsLower, &p.Wish, &p.Reason, &p.Berth, &p.Kind)
 			return p, err
 		})
 		return err

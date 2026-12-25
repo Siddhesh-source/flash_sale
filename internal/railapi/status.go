@@ -3,6 +3,7 @@ package railapi
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -11,12 +12,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// recent remembers an answer per run for a second. When it is too old, one
+// recent remembers an answer per key for a second. When it is too old, one
 // caller reads it again and the others wait for that, so the crowd's size does
 // not matter to the database.
-type recent[T any] struct {
+type recent[K comparable, T any] struct {
 	mu   sync.Mutex
-	runs map[uuid.UUID]*answer[T]
+	kept map[K]*answer[T]
 }
 
 type answer[T any] struct {
@@ -25,17 +26,20 @@ type answer[T any] struct {
 	read  time.Time
 }
 
-const recentFor = time.Second
+const (
+	recentFor  = time.Second
+	recentKeys = 5000 // several times more runs than are ever on sale
+)
 
-func (c *recent[T]) get(ctx context.Context, run uuid.UUID, read func(context.Context, uuid.UUID) (T, error)) (T, error) {
+func (c *recent[K, T]) get(ctx context.Context, key K, read func(context.Context, K) (T, error)) (T, error) {
 	c.mu.Lock()
-	if c.runs == nil || len(c.runs) >= 1000 { // more runs than we ever have open
-		c.runs = map[uuid.UUID]*answer[T]{}
+	if c.kept == nil || len(c.kept) >= recentKeys {
+		c.kept = map[K]*answer[T]{}
 	}
-	a := c.runs[run]
+	a := c.kept[key]
 	if a == nil {
 		a = &answer[T]{}
-		c.runs[run] = a
+		c.kept[key] = a
 	}
 	c.mu.Unlock()
 
@@ -47,8 +51,13 @@ func (c *recent[T]) get(ctx context.Context, run uuid.UUID, read func(context.Co
 	// The answer is for everyone who waits, so it must not end with the first.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	value, err := read(ctx, run)
+	value, err := read(ctx, key)
 	if err != nil {
+		c.mu.Lock()
+		if c.kept[key] == a { // or made-up keys would push out real ones
+			delete(c.kept, key)
+		}
+		c.mu.Unlock()
 		return value, err
 	}
 	a.value, a.read = value, time.Now()
@@ -59,16 +68,23 @@ func (c *recent[T]) get(ctx context.Context, run uuid.UUID, read func(context.Co
 // from a cache instead of each holding a stream open.
 const crowdedAt = 1000
 
-// statusResponse is all that a waiting page needs. It is the same for everyone,
-// so a cache in front of us can answer.
+// statusResponse is all that a waiting page needs. It is the same for everyone
+// with the same journey, so a cache in front of us can answer. It does not list
+// the other journeys: a long route has hundreds, and a crowd reads this every
+// few seconds.
 type statusResponse struct {
+	runStatus
+	booking.Vacancy
+}
+
+type runStatus struct {
 	Now       time.Time        `json:"now"`
 	State     string           `json:"state"`
 	OpensAt   time.Time        `json:"opens_at"`
 	ProofBits int              `json:"proof_bits"`
 	Crowded   bool             `json:"crowded"`
 	Queue     waitingroom.Line `json:"queue"`
-	booking.Vacancy
+	left      *booking.Summary
 }
 
 func (a *API) status(w http.ResponseWriter, r *http.Request) error {
@@ -76,24 +92,47 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	from, to, err := journeyIn(r)
+	if err != nil {
+		return err
+	}
 	s, err := a.statuses.get(r.Context(), id, a.readStatus)
 	if err != nil {
 		return err
 	}
-	return writePublic(w, s)
+	left, ok := s.left.Vacancy(from, to)
+	if !ok {
+		return errJourney
+	}
+	return writePublic(w, statusResponse{s, left})
 }
 
-func (a *API) readStatus(ctx context.Context, id uuid.UUID) (statusResponse, error) {
+var errJourney = newProblem(http.StatusBadRequest, "invalid_request", "from and to must be station positions on this train, in the order it stops.")
+
+func journeyIn(r *http.Request) (from, to int, err error) {
+	from, err1 := strconv.Atoi(r.URL.Query().Get("from"))
+	to, err2 := strconv.Atoi(r.URL.Query().Get("to"))
+	if err1 != nil || err2 != nil || from < 0 || to <= from || to > 62 {
+		return 0, 0, errJourney
+	}
+	return from, to, nil
+}
+
+func (a *API) readStatus(ctx context.Context, id uuid.UUID) (runStatus, error) {
 	run, err := a.recent.get(ctx, id, a.bookings.GetRun)
 	if err != nil {
-		return statusResponse{}, err
+		return runStatus{}, err
 	}
-	s := statusResponse{Now: time.Now(), State: run.Status, OpensAt: run.OpensAt, ProofBits: a.cfg.ProofBits}
-	if s.Vacancy, err = a.bookings.Vacancy(ctx, id); err != nil {
-		return statusResponse{}, err
+	s := runStatus{Now: time.Now(), State: run.Status, OpensAt: run.OpensAt, ProofBits: a.cfg.ProofBits}
+	left, err := a.summaries.Of(ctx, id)
+	if err != nil {
+		return runStatus{}, err
+	}
+	if s.left = left[id]; s.left == nil {
+		return runStatus{}, booking.ErrNotFound
 	}
 	if s.Queue, err = a.room.Line(ctx, id); err != nil {
-		return statusResponse{}, err
+		return runStatus{}, err
 	}
 	tickets := uint64(0)
 	for _, l := range s.Queue.Lanes {

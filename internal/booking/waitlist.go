@@ -12,7 +12,8 @@ import (
 // waiting is a paid party on the waitlist.
 type waiting struct {
 	Booking
-	passengers []uuid.UUID
+	ids        []uuid.UUID // of the passengers
+	passengers []Passenger
 }
 
 // promote gives free berths to waiting parties in number order. One that does
@@ -23,7 +24,9 @@ type waiting struct {
 // written already.
 func promote(ctx context.Context, tx pgx.Tx, run lockedRun, writes *pgx.Batch) ([]Change, error) {
 	rows, err := tx.Query(ctx, `SELECT `+bookingColumns+`,
-			ARRAY(SELECT p.id FROM passengers p WHERE p.booking_id = k.id ORDER BY p.id)
+			ARRAY(SELECT p.id FROM passengers p WHERE p.booking_id = k.id ORDER BY p.id),
+			(SELECT json_agg(json_build_object('age', p.age, 'gender', p.gender, 'needs_lower', p.needs_lower, 'wish', p.wish) ORDER BY p.id)
+			 FROM passengers p WHERE p.booking_id = k.id)
 		FROM bookings k WHERE k.run_id = $1 AND k.status = 'waitlisted' ORDER BY k.wl_number`, run.id)
 	if err != nil {
 		return nil, fmt.Errorf("read waitlist: %w", err)
@@ -31,7 +34,7 @@ func promote(ctx context.Context, tx pgx.Tx, run lockedRun, writes *pgx.Batch) (
 	parties, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (waiting, error) {
 		var w waiting
 		var err error
-		w.Booking, err = scanBooking(row, &w.passengers)
+		w.Booking, err = scanBooking(row, &w.ids, &w.passengers)
 		return w, err
 	})
 	if err != nil || len(parties) == 0 {
@@ -48,19 +51,22 @@ func promote(ctx context.Context, tx pgx.Tx, run lockedRun, writes *pgx.Batch) (
 
 	var changes []Change
 	for _, w := range parties {
-		chosen := chooseBerths(berths, w.From, w.To, run.legCount, len(w.passengers))
+		chosen := chooseBerths(berths, w.From, w.To, run.legCount, partyOf(w.passengers))
 		if chosen == nil {
 			continue
 		}
-		w.Berths = nil
+		w.Berths = labels(chosen)
+		var reasons []string
+		w.Seating, reasons = explain(berths, w.From, w.To, w.passengers, chosen, false)
+		writes.Queue(`UPDATE bookings SET seating = $2 WHERE id = $1`, w.ID, w.Seating)
 		for i, c := range chosen {
-			w.Berths = append(w.Berths, c.String())
 			for j := range berths {
 				if berths[j].id == c.id {
 					berths[j].taken |= legMask(w.From, w.To)
 				}
 			}
-			writes.Queue(insertAllocation, run.id, w.ID, w.passengers[i], c.id, w.From, w.To)
+			writes.Queue(insertAllocation, run.id, w.ID, w.ids[i], c.id, w.From, w.To)
+			writes.Queue(`UPDATE passengers SET reason = $2 WHERE id = $1`, w.ids[i], reasons[i])
 		}
 		booked, err := bookNow(writes, w.Booking)
 		if err != nil {
@@ -179,22 +185,13 @@ func (s *Store) ChartDue(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("find runs to chart: %w", err)
 	}
-	charted := 0
-	var failures []error
-	for _, id := range runs {
-		var changed bool
-		err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-			var err error
-			changed, err = s.chart(ctx, tx, id)
-			return err
-		})
-		if err != nil {
-			failures = append(failures, fmt.Errorf("chart run %s: %w", id, err))
-		} else if changed {
-			charted++
+	return s.eachRun(ctx, runs, "chart", func(tx pgx.Tx, id uuid.UUID) (int, error) {
+		changed, err := s.chart(ctx, tx, id)
+		if err != nil || !changed {
+			return 0, err
 		}
-	}
-	return charted, errors.Join(failures...)
+		return 1, nil
+	})
 }
 
 // chart closes a run for good, in one transaction: unpaid bookings end, freed
