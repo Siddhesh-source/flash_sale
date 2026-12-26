@@ -1,12 +1,38 @@
 package railapi
 
 import (
+	"math"
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+)
+
+// rule is one limit: so many requests at once, and so many a second after that.
+type rule struct {
+	name             string
+	burst, perSecond float64
+}
+
+// Every limit on requests.
+var (
+	guestRule        = rule{"guest", 30, 1} // guests on one shared network count as one address
+	secretRule       = rule{"secret", 5, 0.1}
+	googleRule       = rule{"google", 20, 0.5}
+	googleReturnRule = rule{"google-return", 20, 0.5}
+	emailRule        = rule{"email", 5, 0.1}
+	emailCodeRule    = rule{"email-code", 10, 0.2}
+	signOutRule      = rule{"sign-out", 10, 0.5}
+	operatorRule     = rule{"operator", 5, 0.1}
+	readRule         = rule{"read", 120, 30}
+	streamRule       = rule{"stream", 10, 1}
+	doubleSellRule   = rule{"double-sell", 5, 0.5}
+	accountRule      = rule{"account", 30, 5}
+	bookingCodeRule  = rule{"booking-code", 5, 0.1}
+	downloadRule     = rule{"download", 3, 0.05}
 )
 
 // limiter is a token bucket per caller, kept in this process. It works
@@ -62,15 +88,17 @@ func (l *limiter) dropFull(now time.Time) {
 	}
 }
 
-// limit applies l per user when the caller is signed in, else per address.
-func limit(l *limiter) func(http.Handler) http.Handler {
+// limit applies a rule per user when the caller is signed in, else per address.
+func (a *API) limit(rl rule) func(http.Handler) http.Handler {
+	alone := newLimiter(rl.burst, rl.perSecond)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			caller := clientIP(r)
 			if s, ok := sessionFrom(r.Context()); ok && !s.Operator {
 				caller = s.UserID.String()
 			}
-			if !l.allow(caller, time.Now()) {
+			if !alone.allow(caller, time.Now()) {
+				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(1/rl.perSecond))))
 				writeError(w, r, errRateLimited)
 				return
 			}
