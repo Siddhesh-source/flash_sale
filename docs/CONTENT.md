@@ -701,6 +701,6 @@ For the queue post, or one about moving a page to React.
 For a post about limits, or the one about Seki.
 - A limit of 5 guesses at a recovery code, kept in each server's memory, let 15 of 30 through with three servers. Counted together it let 5 through.
 - With Redis stopped, 60 of 60 reads went on, and 6 of 30 guesses came through: each server alone, at half its limit.
-- Being the first user of our own service was worth more than reading its guide. The install command fetched a version without the SDK, a required setting was not described as such, and the SDK pulled newer database and metrics libraries into this project.
+- Being the first user of our own service was worth more than reading its guide. The install command fetched a version without the SDK, a required setting was not described as such, and the SDK pulled newer database and metrics libraries into this project. The SDK is now a module of its own, and the diff of `go.mod` is a few lines.
 - A service that hangs is worse than one that is down: each request would wait for the whole timeout. The server now asks again only after a second.
 - Diagram idea: three servers with a bucket each, then one bucket for all three.

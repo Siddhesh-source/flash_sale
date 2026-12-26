@@ -837,4 +837,4 @@ Context: `docs/PRODUCT.md` §7 planned a package in this repository. The owner m
 Options: (A) a package here; (B) Seki inside this process; (C) Seki as a service, asked over gRPC.
 Choice: C. If it is away, degraded or knows no such limit, the server counts by itself as before, and asks again after a second.
 Why: a limiter must never take the site down. The limits stay one table in Go, and a test keeps the policies of Seki equal to it.
-Consequences: one more process to run, and about a millisecond for each limited request on one machine. The Go SDK brings gRPC and newer versions of pgx and the Prometheus client. Postgres still decides every cap on bookings.
+Consequences: one more process to run, and about a millisecond for each limited request on one machine. The Go SDK brings gRPC. Postgres still decides every cap on bookings.
