@@ -4,7 +4,7 @@ GO := go
 -include .env
 export
 
-.PHONY: web web-check web-test run run-fakepay run-fakeid rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
+.PHONY: web web-check web-test run run-seki run-fakepay run-fakeid rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
 
 ## web: build the pages, which the server then carries (needs Node 22.18 or later)
 web: web/node_modules
@@ -103,3 +103,7 @@ psql:
 ## help: show this help
 help:
 	@grep -E '^##' Makefile | sed 's/## /  /'
+
+## run-seki: count requests for all servers together (needs Redis; then set SEKI_ADDRESS=127.0.0.1:8094 and SEKI_TOKEN=seki_local)
+run-seki:
+	$(GO) run github.com/Siddhesh-source/seki/cmd/seki@$$($(GO) list -m -f '{{.Version}}' github.com/Siddhesh-source/seki) -config deploy/seki/seki.json
