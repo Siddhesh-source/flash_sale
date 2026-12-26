@@ -141,14 +141,15 @@ func TestLiveGridMatchesTheDatabase(t *testing.T) {
 			Revision int64
 			Berths   json.RawMessage
 			Seen     struct {
-				Opened, Lost, Repeated, Cut int
-				LostLast                    bool
+				Opened, Lost, Repeated, Cut, Skipped int
+				LostLast                             bool
 			}
 		}
 		require.NoError(t, json.Unmarshal(v.out.Bytes(), &got), v.out.String())
 		t.Logf("revision %d, %+v", got.Revision, got.Seen)
 		assert.Equal(t, final.Revision, got.Revision)
 		assert.JSONEq(t, string(final.Berths), string(got.Berths))
+		assert.Zero(t, got.Seen.Skipped, "changes that the page missed without noticing")
 		assert.Positive(t, got.Seen.Lost)
 		assert.Positive(t, got.Seen.Repeated)
 		assert.True(t, got.Seen.LostLast)

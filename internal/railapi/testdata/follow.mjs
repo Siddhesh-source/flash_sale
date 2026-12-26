@@ -8,7 +8,7 @@ const [base, run, seed] = process.argv.slice(2);
 let state = Number(seed);
 const chance = (p) => (state = (state * 48271) % 2147483647) / 2147483647 < p;
 
-const seen = { opened: 0, lost: 0, repeated: 0, cut: 0, lostLast: false };
+const seen = { opened: 0, lost: 0, repeated: 0, cut: 0, lostLast: false, skipped: 0 };
 let target = Infinity;
 let grid = null;
 
@@ -19,6 +19,12 @@ function open(url) {
   const listeners = {};
   const stop = new AbortController();
   const emit = (name, data) => { if (!stop.signal.aborted) listeners[name]?.({ data }); };
+  // Told of a later change than the next one, the page has to connect again.
+  const change = (fields) => {
+    const gap = grid && Number(fields.id) > grid.revision + 1;
+    emit(fields.event, fields.data);
+    if (gap && !stop.signal.aborted) seen.skipped++;
+  };
   const fail = () => emit("error");
   (async () => {
     const res = await fetch(base + url, { signal: stop.signal });
@@ -34,9 +40,11 @@ function open(url) {
           if (Number(fields.id) === target && !seen.lostLast) { seen.lostLast = true; continue; }
           if (target === Infinity) {
             if (chance(0.05)) { seen.lost++; continue; }
-            if (chance(0.05)) { seen.repeated++; emit(fields.event, fields.data); }
+            if (chance(0.05)) { seen.repeated++; change(fields); }
             if (chance(0.03)) { seen.cut++; fail(); return; }
           }
+          change(fields);
+          continue;
         }
         emit(fields.event, fields.data);
       }
