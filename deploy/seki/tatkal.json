@@ -1,0 +1,19 @@
+{
+  "namespace": "tatkal",
+  "policies": [
+    {"accounting":"atomic","algorithm":{"burst":30,"limit":1,"type":"token_bucket","window":"1s"},"id":"guest","match":{"caller":"*","limit":"guest"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":5,"limit":1,"type":"token_bucket","window":"10s"},"id":"secret","match":{"caller":"*","limit":"secret"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":20,"limit":5,"type":"token_bucket","window":"10s"},"id":"google","match":{"caller":"*","limit":"google"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":20,"limit":5,"type":"token_bucket","window":"10s"},"id":"google-return","match":{"caller":"*","limit":"google-return"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":5,"limit":1,"type":"token_bucket","window":"10s"},"id":"email","match":{"caller":"*","limit":"email"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":10,"limit":2,"type":"token_bucket","window":"10s"},"id":"email-code","match":{"caller":"*","limit":"email-code"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":10,"limit":5,"type":"token_bucket","window":"10s"},"id":"sign-out","match":{"caller":"*","limit":"sign-out"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":5,"limit":1,"type":"token_bucket","window":"10s"},"id":"operator","match":{"caller":"*","limit":"operator"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":120,"limit":30,"type":"token_bucket","window":"1s"},"id":"read","match":{"caller":"*","limit":"read"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":10,"limit":1,"type":"token_bucket","window":"1s"},"id":"stream","match":{"caller":"*","limit":"stream"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":5,"limit":5,"type":"token_bucket","window":"10s"},"id":"double-sell","match":{"caller":"*","limit":"double-sell"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":30,"limit":5,"type":"token_bucket","window":"1s"},"id":"account","match":{"caller":"*","limit":"account"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":5,"limit":1,"type":"token_bucket","window":"10s"},"id":"booking-code","match":{"caller":"*","limit":"booking-code"},"on_failure":{"mode":"closed"},"profile":"standard"},
+    {"accounting":"atomic","algorithm":{"burst":3,"limit":5,"type":"token_bucket","window":"100s"},"id":"download","match":{"caller":"*","limit":"download"},"on_failure":{"mode":"closed"},"profile":"standard"}
+  ]
+}

@@ -830,3 +830,11 @@ Choice: keep refusing. The window opens and works; allowing inline styles would 
 Date: 2026-12-25 · Phase: 24 · Status: accepted
 Choice: up to eight, saved when the person ticks a box, part of the data download, and erased with the account. Guests have none.
 Why: a guest's browser may be a shared one.
+
+## D-128: The distributed limiter is a service of its own
+Date: 2026-12-26 · Phase: 22 · Status: accepted
+Context: `docs/PRODUCT.md` §7 planned a package in this repository. The owner made it a project of its own, Seki, and this engine its first user.
+Options: (A) a package here; (B) Seki inside this process; (C) Seki as a service, asked over gRPC.
+Choice: C. If it is away, degraded or knows no such limit, the server counts by itself as before, and asks again after a second.
+Why: a limiter must never take the site down. The limits stay one table in Go, and a test keeps the policies of Seki equal to it.
+Consequences: one more process to run, and about a millisecond for each limited request on one machine. The Go SDK brings gRPC. Postgres still decides every cap on bookings.

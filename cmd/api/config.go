@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	seki "github.com/Siddhesh-source/seki/sdk/go"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/fakepay"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/mail"
@@ -73,6 +74,26 @@ func loopback(u *url.URL) bool {
 	return u.Hostname() == "localhost" || err == nil && ip.IsLoopback()
 }
 
+// limits connects to Seki, which counts requests for all servers. Without
+// SEKI_ADDRESS each server counts alone.
+func (cfg *config) limits(getenv func(string) string, errs *[]error) {
+	address := getenv("SEKI_ADDRESS")
+	if address == "" {
+		return
+	}
+	client, err := seki.New(seki.Options{
+		Address: address, Token: getenv("SEKI_TOKEN"),
+		Plaintext: loopback(&url.URL{Host: address}), // elsewhere the token would be read on the way
+		Timeout:   100 * time.Millisecond,
+		Fallback:  seki.Closed(), // never used as an answer: the server then counts by itself
+	})
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("SEKI_ADDRESS: %w", err))
+		return
+	}
+	cfg.api.Seki = client
+}
+
 func secureURL(text string) bool {
 	u, err := url.Parse(text)
 	return err == nil && u.Host != "" && u.Path == "" && (u.Scheme == "https" || u.Scheme == "http" && loopback(u))
@@ -118,6 +139,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		},
 	}
 	cfg.signIn(getenv, &errs)
+	cfg.limits(getenv, &errs)
 	for _, text := range strings.FieldsFunc(getenv("TRUSTED_PROXIES"), func(c rune) bool { return c == ',' || c == ' ' }) {
 		p, err := netip.ParsePrefix(text)
 		if err != nil || p.Bits() == 0 {
