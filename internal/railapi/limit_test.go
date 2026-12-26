@@ -69,7 +69,7 @@ func startSeki(t *testing.T) (address string, stop func()) {
 		}
 		t.Skip("TEST_REDIS_URL not set")
 	}
-	version, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Version}}", "github.com/Siddhesh-source/seki").Output()
+	version, err := os.ReadFile("../../deploy/seki/version")
 	require.NoError(t, err)
 	folder := t.TempDir()
 	install := exec.CommandContext(t.Context(), "go", "install", "github.com/Siddhesh-source/seki/cmd/seki@"+strings.TrimSpace(string(version)))

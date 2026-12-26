@@ -106,4 +106,4 @@ help:
 
 ## run-seki: count requests for all servers together (needs Redis; then set SEKI_ADDRESS=127.0.0.1:8094 and SEKI_TOKEN=seki_local)
 run-seki:
-	$(GO) run github.com/Siddhesh-source/seki/cmd/seki@$$($(GO) list -m -f '{{.Version}}' github.com/Siddhesh-source/seki) -config deploy/seki/seki.json
+	$(GO) run github.com/Siddhesh-source/seki/cmd/seki@$$(cat deploy/seki/version) -config deploy/seki/seki.json

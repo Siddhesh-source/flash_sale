@@ -63,6 +63,8 @@ type sharedLimits struct {
 	resume atomic.Int64 // Unix time in ns: until then nobody asks
 }
 
+// The client pauses only while nobody answers. This also covers a Seki that
+// answers without its Redis, and keeps the log short.
 const sekiPause = time.Second
 
 // decide reports ok only if Seki has counted the request for all servers. If
