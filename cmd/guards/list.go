@@ -200,7 +200,7 @@ var guards = []guard{
 		"internal/railapi", "TestEmailCodes", "wrong_code"},
 	{"other sites cannot act for people", one("internal/railapi/api.go", ", a.foreign.Handler)", ")"),
 		"internal/railapi", "TestRequestsFromOtherSitesAreRefused", "foreign_origin"},
-	{"waiting asks the database nothing", one("internal/railapi/api.go", "r.Use(a.signedIn(sessionCookie), limit", "r.Use(a.signedIn(sessionCookie), a.notSignedOut, limit"),
+	{"waiting asks the database nothing", one("internal/railapi/api.go", "r.Use(a.signedIn(sessionCookie), a.limit(accountRule)", "r.Use(a.signedIn(sessionCookie), a.notSignedOut, a.limit(accountRule)"),
 		"internal/railapi", "TestJoiningAndWaitingAskTheDatabaseNothing", "sessions"},
 	{"operators need a second factor", one("internal/identity/operator.go", "\treturn ErrUnauthorized\n", "\treturn nil\n"),
 		"internal/railapi", "TestOperatorsNeedTwoFactors", "unauthorized"},
