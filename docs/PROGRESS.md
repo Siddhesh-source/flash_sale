@@ -26,9 +26,9 @@ Current phase: **Phase 18**, live on AWS. It waits for the account, its opening 
 | 19 | Design | Built, waiting for the owner to look (2026-12-25) | Trains, coach plan, trips and ticket as real pages; search and ticket endpoints; four trains |
 | 20 | 100 trains | Done (2026-12-25) | `timetable.txt`, `calendar.go`, limits and one admission budget across trains, search by date |
 | 21 | Berth choice | Done, two targets missed in the hardest demand (2026-12-25) | Exact choice, wishes, reasons, picked berths. Numbers in `docs/BENCHMARKS.md` |
-| 22 | Distributed rate limiter | Planned | |
+| 22 | Distributed rate limiter | Started (2026-12-26) | A service of its own, Seki, instead of `internal/ratelimit`. All request limits use it. Open: several limits in one call, `RateLimit` headers, the countdown on the page, guards, a benchmark for `docs/BENCHMARKS.md` |
 | 23 | Accounts | Built (2026-12-25) | `internal/identity`, `internal/mail`, `cmd/fakeid`, `/account`. Open: the redirect address in the Google console, then one sign-in with real Google and one real email |
-| 24 | Product pages | Planned | After 19, 20 and 21 |
+| 24 | Product pages | Built (2026-12-25) | `web/`, `internal/railapi/pages.go`. Open: five people book without help. The picture job in CI has not run on a hosted machine yet |
 | 25 | PDF, verify page, email | Planned | |
 | 26 | Load across all trains | Planned | After 22 and 23 |
 | 27 | Landing page | Planned | After 26, because it quotes its numbers |
@@ -44,7 +44,6 @@ New plan in `docs/BLOG.md`: five posts about this engine, all with evidence read
 Ideas parked for after the current phase. Nothing here is built without moving it into a phase first.
 
 - **Later:** key rotation for sessions.
-- **Later:** generated OpenAPI clients and richer schema validation; CI currently checks route coverage.
 
 - **Later (rail):** RAC, partly confirmed bookings, other quotas, train cancellation, Premium Tatkal, and email or SMS notifications.
 
@@ -56,14 +55,15 @@ Ideas parked for after the current phase. Nothing here is built without moving i
 - Not run: the `/design-review` skill. The screens were checked by hand and with axe instead.
 - Grafana and Prometheus setup went with the old metrics. Phase 18 needs new alerts and dashboards for the `rail_*` and `http_*` metrics.
 - The rush page still names itself "Demo Express" and has no site navigation.
+- Razorpay sets a few inline styles that our policy refuses. The payment window works without them.
 - Bots with one address each still win about twice their share. Closing that gap needs proof that a person is one person, such as a checked phone number.
 - The queue was tested only with a stand-in Redis at 100,000 and more. Run it once with real Redis on the chosen host.
 - The CDN needs a cache rule for `/api/runs/*/status` and `/snapshot`; JSON is not cached by default. Check that it keeps an answer for one second.
 - fakepay forgets its ledger when it restarts. Hosting it needs a file or its own database.
-- Automated browser tests for every passenger state (`docs/RAIL.md` §4.2), once the payment states exist.
 
 ## Log
 
+- **2026-12-26, phase 22 (first slice):** The 14 request limits can count for all servers through Seki. Tried with three real servers: 5 of 30 guesses at a recovery code came through instead of 15, and reads went on while Redis was stopped. Also seen: `TestRandomLifeOfARun` fails about once in 12 runs, with and without this change, when nobody moves up from the waitlist.
 - **2026-12-25, phases 20 and 21:** A hundred trains run every day, found by date, with a countdown to the next opening. Limits and the admission budget hold across trains. Berths are chosen by an exact search that puts parties together and gives lower berths to those who need them, and each passenger is told why. While nobody waits, people can pick berths themselves. Three problems were found on the way: the queue could save up turns over a long quiet spell; one guard had lost its test after the rewrite; and on a new database every hold read the whole table of berths. All tests pass on a new database, lint is clean, 63 of 63 guards are noticed (four in a second run), and every page is clean with axe at 320, 768 and 1440 px. Booked by hand up to the payment step. **Not done:** a payment through Razorpay on the new pages, a load run over HTTP across all trains (phase 26), and a check with uneven demand from real trips. Targets missed: groups in one bay with 1,000 parties for one coach, and lower berths when one party in five gives its berths back.
 - **2026-12-25, phase 19:** A first redesign in yellow was rejected and dropped. The original look stays, tighter. New: search over four fictional trains, a coach plan, a trips page and a ticket with its history, with the endpoints behind them. The repository and module are now `tatkal-booking-engine`. Search lists only runs of the configured provider, so a visitor is never offered pretend payment on a Razorpay site. Checked: all tests on a fresh database, lint, 53 of 53 guards, and every page with axe at 320, 768 and 1440 px. Booked by hand up to Razorpay's Test Mode window; the payment itself was completed only with fakepay, earlier the same day.
 - **2026-12-25, front door:** The README opens with a clip of a real rush, the recorded rush, four numbers and the refused double sale. Added a changelog, a new blog plan and full briefs for phases 18 to 29. Writing the briefs found two gaps: no phase owned traces and alarms (now phase 29), and limits across trains cannot rely on the lock of one run. The GitHub description, topics and first release wait for the owner.

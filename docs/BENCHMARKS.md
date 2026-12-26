@@ -286,6 +286,18 @@ What this does not show:
 
 The limits do not stop bots. They make them buy addresses. With an address each, bots are still about twice as lucky as people, because they press the button first when the pause ends. The two runs without the pause also had about 1% of requests refused, because the load tool opened too many connections at once; their raw files were not kept.
 
+## Page weight and speed (2026-12-25)
+
+`web/tests/speed.spec.ts`, one run on one laptop, with an empty cache each time. The browser imitates a mid-range phone: processor slowed four times, 1.6 Mbit/s down, 150 ms delay. The test fails above 150 kB of compressed script or 2.5 s to the main content.
+
+| Page | Script, compressed | Main content |
+|---|---:|---:|
+| `/search` | 75.6 kB | 1.50 s |
+| `/trains` | 78.1 kB | 1.75 s |
+| `/trains/{run}` | 80.8 kB | 0.83 s |
+
+React is most of the script. Real phones and networks were not measured.
+
 ## Guests in one lane or three (2026-12-25)
 
 900 people and 100 bots, all guests, arrive over five seconds for one coach of 72 berths. The bots share two addresses. One laptop, `cmd/load`, fakepay and a stand-in Redis, two runs each.

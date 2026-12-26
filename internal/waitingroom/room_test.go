@@ -76,7 +76,7 @@ func TestTheDrawCanBeChecked(t *testing.T) {
 	before, err := r.Line(t.Context(), run)
 	require.NoError(t, err)
 	assert.Len(t, before.Fingerprint, 64)
-	opens := time.Now().Add(400 * time.Millisecond)
+	opens := time.Now().Add(2 * time.Second) // a busy machine needs a while for the joins
 	all := make([]guest, 50)
 	for i := range all {
 		all[i] = join(t, r, run, opens)
@@ -105,7 +105,7 @@ func TestTheDrawCanBeChecked(t *testing.T) {
 func TestLineMovesAtTheRateAndLosesNobody(t *testing.T) {
 	r := newRoom(t, 20, time.Minute)
 	run := uuid.New()
-	opens := time.Now().Add(400 * time.Millisecond)
+	opens := time.Now().Add(2 * time.Second) // a busy machine needs a while for the joins
 	all := make([]guest, 30)
 	for i := range all {
 		all[i] = join(t, r, run, opens)

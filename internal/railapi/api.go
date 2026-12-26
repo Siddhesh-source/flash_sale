@@ -3,17 +3,16 @@ package railapi
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"time"
 
+	seki "github.com/Siddhesh-source/seki/sdk/go"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
@@ -36,9 +35,6 @@ var (
 	}, []string{"route", "method"})
 )
 
-//go:embed assets
-var assets embed.FS
-
 type Config struct {
 	Secret           string // signs sessions, challenges and address hashes
 	OperatorPassword string // empty turns operator sign-in off
@@ -49,6 +45,8 @@ type Config struct {
 	// TrustedProxies may name the client in X-Forwarded-For. From anyone else
 	// the header is ignored, or a bot could have a new address each time.
 	TrustedProxies []netip.Prefix
+
+	Seki *seki.Client // counts requests for all servers; nil lets each server count alone
 
 	PublicURL string           // where people reach this site, without a slash at the end
 	Google    *identity.Google // nil turns this way in off
@@ -69,6 +67,7 @@ type API struct {
 	ready     func(context.Context) error
 	feed      *feed
 	summaries *booking.Summaries
+	shared    *sharedLimits // nil without Seki
 
 	recent    recent[uuid.UUID, booking.Run]
 	statuses  recent[uuid.UUID, runStatus]
@@ -82,7 +81,12 @@ func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room,
 	cash *cashier.Cashier, providers []*razorpay.Client, cfg Config) *API {
 	foreign := http.NewCrossOriginProtection()
 	foreign.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeError(w, r, errForeign) }))
+	var shared *sharedLimits
+	if cfg.Seki != nil {
+		shared = &sharedLimits{seki: cfg.Seki}
+	}
 	return &API{
+		shared:   shared,
 		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg, feed: newFeed(bookings),
 		summaries: booking.NewSummaries(bookings),
 		cashier:   cash, origins: scriptOrigins(providers),
@@ -99,40 +103,21 @@ func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Use(a.realAddress, middleware.RequestID, observe, recoverPanics, a.secureHeaders, a.foreign.Handler)
 
-	files, err := fs.Sub(assets, "assets")
-	if err != nil {
-		panic(err) // the directory is compiled in
-	}
-	page := func(name string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) }
-	}
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("run") { // where links to a run used to point
-			http.Redirect(w, r, "/book?"+r.URL.RawQuery, http.StatusMovedPermanently)
-			return
-		}
-		page("trains.html")(w, r)
-	})
-	r.Get("/book", page("book.html"))
-	r.Get("/trips", page("trips.html"))
-	r.Get("/account", page("account.html"))
-	r.Get("/rush", page("rush.html"))
-	r.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServerFS(files)))
+	pages(r)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	r.Get("/readyz", handle(a.readiness))
 
-	// Guests on one shared network count as one address here.
-	r.With(limit(newLimiter(30, 1))).Post("/auth/guest", handle(a.createGuest))
-	secrets := limit(newLimiter(5, 0.1))
+	r.With(a.limit(guestRule)).Post("/auth/guest", handle(a.createGuest))
+	secrets := a.limit(secretRule)
 	r.Get("/auth/session", handle(a.whoAmI))
 	r.With(secrets).Post("/auth/move", handle(a.moveSession))
 	r.With(secrets).Post("/auth/recover", handle(a.recoverGuest))
-	r.With(limit(newLimiter(20, 0.5))).Get("/auth/google", a.startGoogle)
-	r.With(limit(newLimiter(20, 0.5))).Get("/auth/google/callback", a.finishGoogle)
-	r.With(limit(newLimiter(5, 0.1))).Post("/auth/email", handle(a.emailCode))
-	r.With(limit(newLimiter(10, 0.2))).Post("/auth/email/verify", handle(a.checkEmailCode))
-	r.With(limit(newLimiter(10, 0.5))).Post("/auth/sign-out", handle(a.signOut))
-	r.With(limit(newLimiter(5, 0.1))).Post("/auth/operator", handle(a.signInOperator))
+	r.With(a.limit(googleRule)).Get("/auth/google", a.startGoogle)
+	r.With(a.limit(googleReturnRule)).Get("/auth/google/callback", a.finishGoogle)
+	r.With(a.limit(emailRule)).Post("/auth/email", handle(a.emailCode))
+	r.With(a.limit(emailCodeRule)).Post("/auth/email/verify", handle(a.checkEmailCode))
+	r.With(a.limit(signOutRule)).Post("/auth/sign-out", handle(a.signOut))
+	r.With(a.limit(operatorRule)).Post("/auth/operator", handle(a.signInOperator))
 	r.Post("/auth/operator/sign-out", handle(a.signOutOperator))
 	r.Post("/webhooks/{provider}", handle(a.webhook)) // the signature is the only way in
 	r.Route("/admin", func(r chi.Router) {
@@ -147,7 +132,7 @@ func (a *API) Router() http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
-			r.Use(limit(newLimiter(120, 30)))
+			r.Use(a.limit(readRule))
 			r.Get("/stations", handle(a.stations))
 			r.Get("/search", handle(a.search))
 			r.Get("/openings", handle(a.openings))
@@ -156,17 +141,17 @@ func (a *API) Router() http.Handler {
 			r.Get("/runs/{id}/snapshot", handle(a.snapshot))
 			r.Get("/runs/{id}/status", handle(a.status))
 			r.Get("/rush", handle(a.currentRush))
-			r.With(limit(newLimiter(10, 1))).Get("/runs/{id}/stream", handle(a.stream))
-			r.With(limit(newLimiter(5, 0.5))).Post("/runs/{id}/double-sell", handle(a.doubleSell))
+			r.With(a.limit(streamRule)).Get("/runs/{id}/stream", handle(a.stream))
+			r.With(a.limit(doubleSellRule)).Post("/runs/{id}/double-sell", handle(a.doubleSell))
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(a.signedIn(sessionCookie), limit(newLimiter(30, 5)))
+			r.Use(a.signedIn(sessionCookie), a.limit(accountRule))
 			r.Get("/runs/{id}/queue", handle(a.queuePosition))
 			r.Post("/runs/{id}/queue", handle(a.joinQueue))
 
 			r = r.With(a.notSignedOut) // everything below reads the database anyway
 			r.Post("/runs/{id}/otp/verify", handle(a.checkCode))
-			r.With(limit(newLimiter(5, 0.1))).Post("/runs/{id}/otp", handle(a.sendCode))
+			r.With(a.limit(bookingCodeRule)).Post("/runs/{id}/otp", handle(a.sendCode))
 			r.Post("/runs/{id}/bookings", handle(a.book(false)))
 			r.Post("/runs/{id}/waitlist", handle(a.book(true)))
 			r.Get("/bookings", handle(a.listBookings))
@@ -182,7 +167,9 @@ func (a *API) Router() http.Handler {
 			r.Get("/account", handle(a.account))
 			r.Delete("/account", handle(a.deleteAccount))
 			r.Post("/account/recovery-code", handle(a.newRecoveryCode))
-			r.With(limit(newLimiter(3, 0.05))).Get("/account/data", handle(a.download))
+			r.Get("/account/passengers", handle(a.savedPassengers))
+			r.Put("/account/passengers", handle(a.savePassengers))
+			r.With(a.limit(downloadRule)).Get("/account/data", handle(a.download))
 			r.Delete("/account/devices", handle(a.endAllDevices))
 			r.Delete("/account/devices/{id}", handle(a.endDevice))
 		})

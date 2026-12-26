@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.png binary
+web/src/schema.d.ts linguist-generated
+web/package-lock.json linguist-generated

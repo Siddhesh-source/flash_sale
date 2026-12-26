@@ -4,7 +4,23 @@ GO := go
 -include .env
 export
 
-.PHONY: run run-fakepay run-fakeid rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
+.PHONY: web web-check web-test run run-seki run-fakepay run-fakeid rush record site test verify guards load bench lint fmt tidy infra-up infra-down psql help
+
+## web: build the pages, which the server then carries (needs Node 22.18 or later)
+web: web/node_modules
+	cd web && npm run build
+
+web/node_modules: web/package.json web/package-lock.json
+	cd web && npm ci
+	touch web/node_modules
+
+## web-check: check that the generated types fit api/rail.yaml and that everything compiles
+web-check: web/node_modules
+	cd web && npm run check
+
+## web-test: drive the pages in a browser (needs TEST_DATABASE_URL, TEST_REDIS_URL and make web)
+web-test: web/node_modules
+	cd web && npx playwright install --only-shell chromium && npm test
 
 ## run: run the booking server and its page (see docs/PAYMENTS.md for its settings)
 run:
@@ -27,13 +43,8 @@ record:
 	$(GO) run ./cmd/record -commit "$$(git rev-parse HEAD)"
 
 ## site: build the static site, which plays the recording, in _site
-site:
-	mkdir -p _site/assets
-	cp internal/railapi/assets/styles.css internal/railapi/assets/rush.js internal/railapi/assets/dom.js \
-		internal/railapi/assets/chart.js internal/railapi/assets/live.js _site/assets/
-	sed 's/data-source="live"/data-source="recording"/' internal/railapi/assets/rush.html > _site/index.html
-	grep -q 'data-source="recording"' _site/index.html
-	cp site/recording.json _site/
+site: web/node_modules
+	cd web && npm run site
 
 ## test: run the tests with the race detector (needs TEST_DATABASE_URL and TEST_REDIS_URL)
 test:
@@ -92,3 +103,7 @@ psql:
 ## help: show this help
 help:
 	@grep -E '^##' Makefile | sed 's/## /  /'
+
+## run-seki: count requests for all servers together (needs Redis; then set SEKI_ADDRESS=127.0.0.1:8094 and SEKI_TOKEN=seki_local)
+run-seki:
+	$(GO) run github.com/Siddhesh-source/seki/cmd/seki@$$(cat deploy/seki/version) -config deploy/seki/seki.json

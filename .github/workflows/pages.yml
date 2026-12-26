@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "internal/railapi/assets/**"
+      - "web/**"
       - "site/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -27,6 +27,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - uses: actions/configure-pages@v5
 

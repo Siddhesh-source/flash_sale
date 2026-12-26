@@ -39,6 +39,10 @@ func run() error {
 		return err
 	}
 
+	if cfg.api.Seki != nil {
+		defer cfg.api.Seki.Close()
+	}
+
 	if err := migrations.UpURL(ctx, cfg.databaseURL); err != nil {
 		return err
 	}

@@ -687,3 +687,20 @@ For a post about accounts.
 - Names, addresses and devices were gone after deletion, and a test proved it. The test looked at the tables we had thought of.
 - The review asked where else an email could be. Payment webhooks carry what the payer typed at checkout, and we kept every one for good.
 - We now drop the body when it is applied. Data we do not have needs no deletion.
+
+### Field note, 2026-12-25: zero divided by zero is right now
+For the queue post, or one about moving a page to React.
+- The page waits longer when more people are ahead: people divided by speed. A slow line reports its speed as 0. With nobody ahead that is 0/0, and a browser treats "not a number" milliseconds as none. The page asked about 13 times in 200 ms until the rate limiter stopped it.
+- The old page had the same line. Nobody saw it, because the screen looked right. A browser test found it through a refused request.
+- Every browser test now fails if the server ever answers "too many requests".
+- Axe called a green word on a green button "incomplete", not wrong. A person looking at the pictures saw an empty button. Our test now treats that as a failure.
+- A test for "guests cannot save passengers" stayed green without the rule: its guest had no row in the database, so nothing could be saved anyway. The guard run showed it.
+- Diagram idea: one booking, with a reload arrow on every state.
+
+### Field note, 2026-12-26: three servers, three times the guesses
+For a post about limits, or the one about Seki.
+- A limit of 5 guesses at a recovery code, kept in each server's memory, let 15 of 30 through with three servers. Counted together it let 5 through.
+- With Redis stopped, 60 of 60 reads went on, and 6 of 30 guesses came through: each server alone, at half its limit.
+- Being the first user of our own service was worth more than reading its guide. The install command fetched a version without the SDK, a required setting was not described as such, and the SDK pulled newer database and metrics libraries into this project. The SDK is now a module of its own, and the diff of `go.mod` is a few lines.
+- A service that hangs is worse than one that is down: each request would wait for the whole timeout. The server now asks again only after a second.
+- Diagram idea: three servers with a bucket each, then one bucket for all three.

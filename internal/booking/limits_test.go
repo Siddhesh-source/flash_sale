@@ -67,7 +67,7 @@ func TestLimitsHoldAcrossTrains(t *testing.T) {
 			r.RunID = mine[0].RunID
 		}
 		return r
-	}, ErrAccountLimit), "room again")
+	}, ErrAccountLimit), "one account, with room again")
 	for _, run := range runs {
 		if run != mine[1].RunID {
 			assertSound(t, s, run)

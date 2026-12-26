@@ -37,13 +37,8 @@ func (r HoldRequest) validate(maxParty int) error {
 	if len(r.Passengers) < 1 || len(r.Passengers) > maxParty {
 		return fmt.Errorf("%w: a booking has 1 to %d passengers", ErrInvalid, maxParty)
 	}
-	for _, p := range r.Passengers {
-		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 200 || p.Age < 0 || p.Age > 125 || (p.Gender != "F" && p.Gender != "M" && p.Gender != "X") {
-			return fmt.Errorf("%w: each passenger needs a name, an age and a gender of F, M or X", ErrInvalid)
-		}
-		if p.Wish != "" && p.Wish != "lower" && p.Wish != "upper" && p.Wish != "side" {
-			return fmt.Errorf("%w: a wish is lower, upper or side", ErrInvalid)
-		}
+	if err := checkPassengers(r.Passengers); err != nil {
+		return err
 	}
 	if len(r.Berths) > 0 {
 		if r.Waitlist || len(r.Berths) != len(r.Passengers) {
@@ -51,6 +46,18 @@ func (r HoldRequest) validate(maxParty int) error {
 		}
 		if different := slices.Compact(slices.Sorted(slices.Values(r.Berths))); len(different) != len(r.Berths) {
 			return fmt.Errorf("%w: pick different berths", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+func checkPassengers(list []Passenger) error {
+	for _, p := range list {
+		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 200 || p.Age < 0 || p.Age > 125 || (p.Gender != "F" && p.Gender != "M" && p.Gender != "X") {
+			return fmt.Errorf("%w: each passenger needs a name, an age and a gender of F, M or X", ErrInvalid)
+		}
+		if p.Wish != "" && p.Wish != "lower" && p.Wish != "upper" && p.Wish != "side" {
+			return fmt.Errorf("%w: a wish is lower, upper or side", ErrInvalid)
 		}
 	}
 	return nil

@@ -1,6 +1,6 @@
 # Rail booking UI
 
-Source of truth for the pages served by `cmd/api`.
+Source of truth for the pages in `web/`, which `cmd/api` serves.
 
 ## Idea
 
@@ -15,9 +15,13 @@ Everything around the chart stays quiet.
 
 | Page | Job |
 |---|---|
-| `/` | Pick two stations; one line per train with times, fares and what is left |
-| `/book?run=` | Passengers, your turn, pay, ticket, beside the coach |
-| `/trips`, `/trips?id=` | Your bookings, and one ticket with its history. The ticket prints |
+| `/search` | Pick two stations and a day |
+| `/trains` | One line per train with times, fares and what is left. Sorting and filters are in the address |
+| `/trains/{run}` | Stops and berths of one train |
+| `/book/{run}` | Passengers, your turn, pay, ticket, beside the coach |
+| `/tickets/{pnr}` | The ticket, your money step by step, what happened. It prints |
+| `/trips` | Coming up, refunds under way, earlier, saved passengers |
+| `/account` | Sign in, devices, your data |
 | `/rush` | Bots rush a train |
 
 ## Booking page
@@ -70,6 +74,8 @@ shortens the station codes' spacing; nothing scrolls sideways.
 - A disabled action says why. An error says what to do next.
 - Simulated things say so where they appear: the one-time code, the train and
   the payment provider.
+- When the server cannot be reached, the last screen stays, and says how old it is.
+- What a button shows is how it is announced, so voice control can press it.
 - Cancelling takes two steps, and the second states the refund.
 - News about a booking that is not on screen is a strip under the header.
 
