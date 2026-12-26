@@ -510,7 +510,7 @@ The numbers in this sketch are placeholders, and the built page is arranged a li
 - **Operators** sign in with a password and an authenticator code, each code once. Their cookie is separate and lasts eight hours.
 - **Deleting an account** removes the name, address, devices and passenger names. Bookings and payments stay. It is refused while a ticket or hold is open.
 - **Startup refuses** default secrets, `rzp_live_` keys, and `fakepay` on visitor runs unless `DEMO_PROVIDER=fakepay` asks for it.
-- **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Request limits are kept in each process, so they work without Redis; several replicas each allow their own share. Behind a proxy, the real client address must reach the API (phase 17).
+- **Limits** cover guest creation, OTP attempts, recovery, bookings, unpaid holds and the double-sell button. Request limits count for all servers together, in [Seki](https://github.com/Siddhesh-source/seki), our own rate limiter, if `SEKI_ADDRESS` is set. While it or its Redis is away, each server counts by itself, and allows half as many guesses at codes and passwords. Without `SEKI_ADDRESS`, each replica allows its own share. The table is in `internal/railapi/limit.go`. Behind a proxy, the real client address must reach the API (phase 17).
 - **Tokens** are never accepted in URLs. WebSockets check the origin and use a short-lived, single-use ticket.
 - **Card and UPI details** go only to the provider's Checkout.
 - **Personal data** stays out of logs, metrics, the audit log and public events. The body of a payment webhook is dropped once it is applied. Passenger details should go 30 days after the run; that job is not built yet.
