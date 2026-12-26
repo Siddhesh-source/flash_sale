@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	seki "github.com/Siddhesh-source/seki/sdk/go"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/booking"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/cashier"
 	"github.com/Siddhesh-source/tatkal-booking-engine/internal/identity"
@@ -45,6 +46,8 @@ type Config struct {
 	// the header is ignored, or a bot could have a new address each time.
 	TrustedProxies []netip.Prefix
 
+	Seki *seki.Client // counts requests for all servers; nil lets each server count alone
+
 	PublicURL string           // where people reach this site, without a slash at the end
 	Google    *identity.Google // nil turns this way in off
 	// SendMail sends one message. nil turns email codes off.
@@ -64,6 +67,7 @@ type API struct {
 	ready     func(context.Context) error
 	feed      *feed
 	summaries *booking.Summaries
+	shared    *sharedLimits // nil without Seki
 
 	recent    recent[uuid.UUID, booking.Run]
 	statuses  recent[uuid.UUID, runStatus]
@@ -77,7 +81,12 @@ func New(bookings *booking.Store, users *identity.Users, room *waitingroom.Room,
 	cash *cashier.Cashier, providers []*razorpay.Client, cfg Config) *API {
 	foreign := http.NewCrossOriginProtection()
 	foreign.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeError(w, r, errForeign) }))
+	var shared *sharedLimits
+	if cfg.Seki != nil {
+		shared = &sharedLimits{seki: cfg.Seki}
+	}
 	return &API{
+		shared:   shared,
 		bookings: bookings, users: users, room: room, ready: ready, cfg: cfg, feed: newFeed(bookings),
 		summaries: booking.NewSummaries(bookings),
 		cashier:   cash, origins: scriptOrigins(providers),
